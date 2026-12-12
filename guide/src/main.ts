@@ -626,7 +626,7 @@ async function start(): Promise<void> {
   if (!hasKey(settings)) {
     ui.setStatus('idle', 'API 키를 넣어 주세요')
     ui.setCaptureNote(
-      '해설을 만들려면 Groq 또는 Gemini 무료 키가 필요합니다. 아래 “설정 · API 키와 해설 엔진”을 열어 넣어 주세요.',
+      '해설을 만들려면 Groq 또는 Gemini 무료 키가 필요합니다. 아래 “설정 · API 키 · 중계 서버”를 열어 넣어 주세요.',
       'error',
     )
     const box = document.querySelector('#settings-box') as HTMLDetailsElement | null
