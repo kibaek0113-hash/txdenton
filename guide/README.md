@@ -54,6 +54,32 @@
   “Even 앱 화면에서는 기기 보안상 음성 읽기가 지원되지 않아 안경 화면과 폰 텍스트로 해설을 보여 드립니다.” 라고
   안내하고, 해설은 안경 요약과 폰 텍스트로 끝까지 보여 줍니다. Chrome/Safari 로 열면 음성 읽기가 그대로 됩니다.
 
+### 안경 화면 자동 비우기 (`autoClearSec`, 1.0.2)
+
+- **안경 화면** 카드에서 `끄기 · 15초 · 30초(기본) · 1분 · 2분` 중에 고릅니다.
+- 해설이 렌즈에 뜬 뒤 그 시간이 지나면 **안경 화면만** 조용한 대기 화면으로 비웁니다.
+  폰의 **지난 해설**은 그대로 남고, 안경 다리를 톡 눌러 다음 장을 볼 때마다 시간이 다시 시작합니다.
+- 새 사진 · 🧹 지금 안경 비우기 · 앱을 벗어날 때 타이머는 취소됩니다.
+
+### 잠금 없이 사진 받기 (Vercel 중계 + MacroDroid, 1.0.2)
+
+폰을 주머니에 넣거나 잠근 상태에서도 사진을 받아 해설합니다. 설정의 **중계 서버 · 잠금 없이 사진 받기**에
+값을 넣으면 **찍기** 카드에 `📡 잠금없이 사진 받기 (2분 대기)` 버튼이 나타납니다.
+
+1. **중계 서버 주소** — Vercel에 올린 이 저장소의 `api/relay.js` 주소 (`https://txdenton.vercel.app`).
+   뒤의 `/api/relay` 는 붙여도 됩니다. **중계 서버 확인** 버튼이 `action=health` 로 연결과 저장소(KV/메모리)를
+   확인해 줍니다. Upstash Redis를 붙이지 않으면 서버리스 인스턴스가 바뀔 때 사진이 사라질 수 있습니다.
+2. **내 토큰** — **토큰 만들기**로 32자 난수를 만들어 폰에 저장합니다(6자 이상). 같은 값을 MacroDroid
+   매크로에도 넣으면 그 폰만 사진을 올릴 수 있습니다.
+3. **MacroDroid** — 2분마다 `GET …/api/relay?action=poll&token=<토큰>` 을 돌려 본문이 `1` 이면 카메라로 찍어
+   `POST …/api/relay?action=photo&token=<토큰>` (본문은 `image/jpeg` 원본, `multipart`, `{"imageBase64":…}` 모두 가능)
+   로 올립니다.
+4. 앱은 `action=arm&seconds=120` 으로 방을 열고 1.5초마다 `action=poll&format=json` 을 봅니다. `hasPhoto: true` 가
+   되면 `action=photo&raw=1&consume=1` 로 사진을 받아 **폰 사진과 똑같이** 줄이고 해설합니다(안경 + 폰 + 이어폰).
+   안경 다리를 톡 누르면 2분 더 기다리고, 취소·시간 만료·앱 이탈 때는 `action=disarm` 으로 방을 닫습니다.
+5. **MacroDroid 이어폰 읽기 웹훅** (선택) — Even 앱 웹뷰에는 음성 엔진이 없습니다. 이 주소를 넣으면 해설 본문을
+   `GET <웹훅>?text=<해설>` 로 보내고, MacroDroid가 폰의 음성으로 읽어 이어폰으로 들려줍니다.
+
 ### 폰 화면
 
 - 찍은 사진 썸네일, 제목, 렌즈에 뜬 요약, 자세한 해설(문단), 읽어 주는 문장
@@ -77,7 +103,7 @@
 
 ```bash
 npm install
-npm test        # vitest 213 tests
+npm test        # vitest 274 tests
 npm run build   # tsc --noEmit + vite build
 npm run dev     # http://localhost:5174 브라우저 미리보기
 ```
@@ -88,6 +114,8 @@ npm run dev     # http://localhost:5174 브라우저 미리보기
 - `src/camera.ts` — 라이브 카메라(안경 다리 셔터)
 - `src/photo.ts` — 사진·프레임 축소(1280px JPEG)
 - `src/tts.ts` — 한국어 음성 읽기
+- `src/autoclear.ts` — 안경 화면 자동 비우기 타이머
+- `src/relay.ts` — Vercel 중계 클라이언트(arm/poll/photo/disarm)와 MacroDroid 웹훅
 - `src/glasses.ts` — Even Hub SDK 브리지(렌즈 페이지, 탭 이벤트, 저장소)
 - `src/ui.ts`, `index.html`, `src/styles.css` — 폰 화면
 - `src/main.ts` — 전체 연결

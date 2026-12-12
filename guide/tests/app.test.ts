@@ -339,3 +339,16 @@ describe('🧹 지금 안경 비우기', () => {
     expect(document.querySelector('#capture-note')?.textContent).toContain('지난 해설')
   })
 })
+
+describe('a relay photo that cannot be explained', () => {
+  it('keeps the failure message instead of claiming success', async () => {
+    explain.mockRejectedValueOnce(new Error('Groq가 이 사진을 읽지 못했습니다.'))
+    document.querySelector<HTMLButtonElement>('#relay-btn')?.click()
+    expect(
+      await waitFor(() => (document.querySelector('#capture-status')?.textContent ?? '') === '실패', 8_000),
+    ).toBe(true)
+    const note = document.querySelector('#capture-note')?.textContent ?? ''
+    expect(note).toContain('Groq가 이 사진을 읽지 못했습니다')
+    expect(note).not.toContain('해설했습니다')
+  }, 20_000)
+})

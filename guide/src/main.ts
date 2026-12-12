@@ -191,8 +191,9 @@ function stopVoice(): void {
 }
 
 // ── Explaining one photo ──────────────────────────────────────────────────
-async function analyze(dataUrl: string): Promise<void> {
-  if (busy) return
+/** Explains one photo; true only when the lens actually got an explanation. */
+async function analyze(dataUrl: string): Promise<boolean> {
+  if (busy) return false
   busy = true
   // A new photo replaces whatever the lens had, so the old countdown is void.
   autoClear.cancel()
@@ -232,12 +233,14 @@ async function analyze(dataUrl: string): Promise<void> {
     )
     ui.setStatus('ok', `완료 · ${result.provider === 'groq' ? 'Groq' : 'Gemini'} · ${modeInfo(settings.mode).tag}`)
     speakNarration(entry)
+    return true
   } catch (err) {
     const message = err instanceof Error ? err.message : '해설을 만들지 못했습니다.'
     ui.setStatus('error', message)
     ui.setCaptureStatus('실패', 'error')
     ui.setCaptureNote(message, 'error')
     await paintLens(lensStatus([modeInfo(settings.mode).tag, '해설 실패']), '휴대폰 화면을 확인하세요.')
+    return false
   } finally {
     busy = false
     ui.setShutterBusy(false)
@@ -418,8 +421,11 @@ async function pollRelayOnce(): Promise<void> {
         ui.setCaptureNote('중계로 사진이 왔지만 열지 못했습니다. 다시 시도해 주세요.', 'error')
         return
       }
-      await analyze(dataUrl)
-      ui.setCaptureNote('중계로 받은 사진을 해설했습니다. 안경 다리를 톡 누르면 다음 장입니다.', 'ok')
+      // The phone's own note is only replaced when the explanation arrived:
+      // a failed one already said what went wrong.
+      if (await analyze(dataUrl)) {
+        ui.setCaptureNote('중계로 받은 사진을 해설했습니다. 안경 다리를 톡 누르면 다음 장입니다.', 'ok')
+      }
       return
     }
     if (!status.armed && Date.now() >= relayDeadline) {
