@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   DEFAULT_TTS_RATE,
   MAX_PENDING,
+  NO_TTS_TEXT,
   TTS_SAMPLE,
   clampTtsRate,
   hasKoreanVoice,
@@ -144,7 +145,9 @@ describe('voice reading', () => {
     expect(speak('안녕하세요')).toBe(false)
     const r = testSpeak()
     expect(r.ok).toBe(false)
-    expect(r.message).toContain('이 화면에서는')
+    expect(r.message).toBe(NO_TTS_TEXT)
+    expect(r.message).toContain('안경과 화면 글자로')
+    expect(r.message).not.toContain('Even 앱에서 열어')
     expect(() => stopSpeaking()).not.toThrow()
   })
 

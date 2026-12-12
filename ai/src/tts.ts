@@ -17,6 +17,15 @@ export const KOREAN_VOICE_TAG = 'ko-KR'
 /** Short sample for the 소리 테스트 button; a tap also unlocks WebView audio. */
 export const TTS_SAMPLE = '안녕하세요. 지금부터 답변을 이어폰으로 들려드릴게요.'
 
+/**
+ * Said when this host has no speech engine at all — the Even Android WebView is
+ * the usual one, where `window.speechSynthesis` is blocked for security. It is
+ * the screen's limit, not the wearer's mistake, so the line says what still
+ * works instead of sending someone already in the Even app to go there.
+ */
+export const NO_TTS_TEXT =
+  'Even 앱 화면에서는 기기 보안상 음성 읽기가 지원되지 않아 안경과 화면 글자로 답을 보여 드립니다.'
+
 interface Item {
   text: string
   rate: number
@@ -173,7 +182,7 @@ export function testSpeak(rate = DEFAULT_TTS_RATE): TtsTestResult {
   if (!speechAvailable()) {
     return {
       ok: false,
-      message: '이 화면에서는 음성 읽기를 쓸 수 없어요. 휴대폰의 Even 앱에서 열어 보세요.',
+      message: NO_TTS_TEXT,
     }
   }
   stopSpeaking()

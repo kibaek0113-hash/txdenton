@@ -5,7 +5,7 @@ import { getTextWidth } from '@evenrealities/pretext'
 import type { Turn } from './conversation'
 import { bodyGeometry } from './glasses'
 import { pageTag } from './lens'
-import { clampTtsRate, hasKoreanVoice, speechAvailable, type TtsTestResult } from './tts'
+import { clampTtsRate, hasKoreanVoice, speechAvailable, NO_TTS_TEXT, type TtsTestResult } from './tts'
 import { DEFAULT_SETTINGS, type Settings } from './settings'
 
 export type StatusKind = 'idle' | 'busy' | 'ok' | 'error'
@@ -93,6 +93,11 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
     current = { ...current, micSource }
     handlers.onPrefs({ micSource })
   })
+  $<HTMLInputElement>('#set-web').addEventListener('change', (e) => {
+    const web = (e.target as HTMLInputElement).checked
+    current = { ...current, web }
+    handlers.onPrefs({ web })
+  })
 
   $('#replay-btn').addEventListener('click', () => handlers.onReplay())
   $('#stop-btn').addEventListener('click', () => {
@@ -134,6 +139,7 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
       geminiKey: $<HTMLInputElement>('#set-key').value.trim(),
       geminiModel: $<HTMLInputElement>('#set-model').value.trim() || DEFAULT_SETTINGS.geminiModel,
       micSource: $<HTMLSelectElement>('#set-mic').value as Settings['micSource'],
+      web: $<HTMLInputElement>('#set-web').checked,
       autoStop: $<HTMLInputElement>('#set-autostop').checked,
       silenceMs: Number($<HTMLInputElement>('#set-silence').value),
       ttsOn: $<HTMLInputElement>('#set-tts').checked,
@@ -148,6 +154,8 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
     const box = $<HTMLInputElement>('#set-tts')
     box.checked = false
     box.disabled = true
+    // Do not let the app act as if it will read what this screen cannot read.
+    current = { ...current, ttsOn: false }
     $('#replay-btn').setAttribute('disabled', '')
     $('#tts-test-btn').setAttribute('disabled', '')
   }
@@ -174,6 +182,7 @@ function fillForm(s: Settings): void {
   $<HTMLInputElement>('#set-key').value = s.geminiKey
   $<HTMLInputElement>('#set-model').value = s.geminiModel
   $<HTMLSelectElement>('#set-mic').value = s.micSource
+  $<HTMLInputElement>('#set-web').checked = s.web
   $<HTMLInputElement>('#set-autostop').checked = s.autoStop
   $<HTMLInputElement>('#set-silence').value = String(s.silenceMs)
   $('#silence-label').textContent = silenceLabel(s.silenceMs)
@@ -264,7 +273,7 @@ export function showAnswer(answer: UiAnswer, meta: string): void {
   replay.disabled = !speechAvailable()
   $<HTMLButtonElement>('#stop-btn').disabled = true
   $('#answer-note').textContent = !speechAvailable()
-    ? '이 화면에서는 소리로 읽을 수 없어요. 안경과 이 화면으로 확인해 주세요.'
+    ? '이 화면은 음성 읽기를 지원하지 않아 답변을 안경과 이 화면 글자로 보여 드립니다.'
     : current.ttsOn
       ? '이어폰으로 읽고 있어요. 안경에는 요약이 떠 있어요.'
       : '“답변을 이어폰으로 읽어 주기”를 켜면 소리로도 들을 수 있어요.'
@@ -293,8 +302,10 @@ export function setTtsBusy(speaking: boolean): void {
 export function showTtsAvailability(s: Settings): void {
   const el = $('#tts-note')
   if (!speechAvailable()) {
-    el.textContent = '이 화면에서는 음성 읽기를 쓸 수 없어요. 휴대폰의 Even 앱에서 열어 보세요.'
-    el.dataset.kind = 'error'
+    // A limit of the screen, said without a red alarm and without blaming the
+    // wearer for being in the Even app when they already are.
+    el.textContent = NO_TTS_TEXT
+    el.dataset.kind = ''
     return
   }
   el.dataset.kind = ''

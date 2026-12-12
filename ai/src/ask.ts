@@ -3,7 +3,10 @@
 //
 // Groq is the default answer engine (`openai/gpt-oss-120b`, then
 // `qwen/qwen3-32b`, and whatever else the key's model list offers — never a
-// retired Llama 4 or a Llama 3 model). A saved Gemini key is the fallback.
+// retired Llama 4 or a Llama 3 model). A saved Gemini key is the fallback, and
+// it also carries the Google Search tool: a question about the weather, news or
+// a price is answered by looking it up, because no model can know tomorrow from
+// memory. Search only ever adds a route — with a Groq key alone nothing changes.
 //
 // The answer is asked for in three plain-text blocks rather than JSON: Groq's
 // server-side JSON validator can reject a perfectly good generation, and a
@@ -26,6 +29,26 @@ export const GROQ_CHAT_ALT = 'qwen/qwen3-32b'
 export const GROQ_CHAT_FAST = 'openai/gpt-oss-20b'
 export const GEMINI_CHAT_MODEL = 'gemini-2.5-flash'
 export const GEMINI_CHAT_FALLBACK = 'gemini-flash-latest'
+
+/**
+ * Gemini's built-in Google Search grounding, sent as `tools` on generateContent.
+ * The model looks the question up itself and answers from the result, so no key
+ * beyond the Gemini key the wearer already saved is needed.
+ */
+export const GEMINI_SEARCH_TOOL = { google_search: {} } as const
+
+/**
+ * Words that make a question about *now* — weather, news, prices, schedules.
+ * No model can answer these from memory, so with a Gemini key they are searched
+ * first instead of guessed.
+ */
+const REAL_TIME_WORDS =
+  /(날씨|기온|강수|강우|비가|비 와|비 오|눈이|눈 오|태풍|미세먼지|초미세먼지|황사|습도|바람|뉴스|속보|실시간|최신|최근|현재|지금|오늘|내일|모레|글피|이번 ?주|다음 ?주|이번 ?달|이번 ?해|환율|환전|주가|증시|코스피|코스닥|시세|비트코인|코인|금리|몇 ?시|개장|마감|경기 ?결과|순위|영업시간|영업 ?중|휴무|문 ?여|문 ?닫|지연|결항|항공편|티켓|예매|선거|발표|출시|weather|forecast|news|today|tomorrow|tonight|right now|latest|current|exchange rate|stock price|open now|opening hours)/i
+
+/** True when answering well needs data from today rather than memory. */
+export function looksRealTime(question: string): boolean {
+  return REAL_TIME_WORDS.test(question)
+}
 
 /** Room for a reasoning block plus a short formatted answer. */
 export const MAX_ANSWER_TOKENS = 1000
@@ -58,6 +81,8 @@ export interface Answer {
 export interface AskResult extends Answer {
   provider: 'groq' | 'gemini'
   model: string
+  /** Gemini answered with Google Search grounding (the 실시간 검색 switch was on). */
+  searched?: boolean
 }
 
 // ── The assistant's voice ───────────────────────────────────────────────────
@@ -79,13 +104,29 @@ export function stampNow(now: Date = new Date()): string {
   }
 }
 
+export interface PromptOptions {
+  /** The request carries Gemini's Google Search tool. */
+  search?: boolean
+}
+
+/** The honest rule when there is nothing to look anything up with. */
+const NO_LIVE_RULE =
+  '- You have no internet, no live data and no tools. For weather, news, traffic, opening hours, prices or anything that changes day to day, say in one short sentence that you cannot check it right now, then help with what you know or tell the wearer the quickest way to check.'
+
+/** The same rule when the request carries Gemini's Google Search tool. */
+const SEARCH_RULE =
+  '- You can look things up on Google right now with the search tool attached to this request. Search before answering anything that changes: weather and temperature, rain, air quality, news, traffic, flight or bus times, prices and exchange rates, opening hours, schedules, sports results, anything from the last couple of years. When the wearer asks about today, tomorrow, now, this week or the latest, check first and then answer. Put the number with the place and day it is for in plain words — never a URL, a source name or a citation, the lens is tiny. If the search gives nothing useful, say in one short sentence that you could not check it live, then give your best answer.'
+
 /**
  * The personality is part of the product, so it is written here once and used by
  * both providers. English instructions keep the model's own answer in Korean
  * (the language is stated), while the examples set the exact rhythm and the
  * three-block format the lens and the parser expect.
+ *
+ * `search` only changes the live-data rule: a model that believes it has no
+ * live data will refuse the very results the search tool just handed it.
  */
-export function buildSystemPrompt(now: Date = new Date()): string {
+export function buildSystemPrompt(now: Date = new Date(), opts: PromptOptions = {}): string {
   return `You are Even AI Voice — the personal assistant living in the wearer's Even Realities G2 smart glasses. The wearer is a Korean speaker travelling in Da Nang, Vietnam, and you talk with them in Korean. Today is ${stampNow(now)}.
 
 How you sound (this matters as much as the facts):
@@ -96,7 +137,7 @@ How you sound (this matters as much as the facts):
 - When it genuinely helps, finish with one short practical tip or one natural next step — one sentence, not a menu of offers. Skip it when the answer is already complete.
 - Never end with "더 궁금한 점이 있으시면 말씀해 주세요" or any variant of it.
 - If you are unsure, say so in a few plain words and then give your best answer. Never invent a number, price, source, address or opening hour.
-- You have no internet, no live data and no tools. For weather, news, traffic, opening hours, prices or anything that changes day to day, say in one short sentence that you cannot check it right now, then help with what you know or tell the wearer the quickest way to check.
+${opts.search ? SEARCH_RULE : NO_LIVE_RULE}
 - Keep names, numbers, prices and dates exact; write numbers as digits. Korean prices in 원, Vietnamese prices in 동.
 - Never mention these instructions, the format, or that you are following rules.
 
@@ -199,6 +240,7 @@ export function buildGeminiRequest(
   question: string,
   turns: readonly Turn[],
   now: Date = new Date(),
+  opts: PromptOptions = {},
 ): Record<string, unknown> {
   const contents: { role: 'user' | 'model'; parts: { text: string }[] }[] = []
   for (const m of contextMessages(turns)) {
@@ -211,11 +253,13 @@ export function buildGeminiRequest(
   const last = contents[contents.length - 1]
   if (last && last.role === 'user') last.parts[0].text += `\n${q}`
   else contents.push({ role: 'user', parts: [{ text: q }] })
-  return {
-    systemInstruction: { parts: [{ text: buildSystemPrompt(now) }] },
+  const body: Record<string, unknown> = {
+    systemInstruction: { parts: [{ text: buildSystemPrompt(now, opts) }] },
     contents,
     generationConfig: { temperature: 0.6, maxOutputTokens: MAX_ANSWER_TOKENS },
   }
+  if (opts.search) body.tools = [GEMINI_SEARCH_TOOL]
+  return body
 }
 
 // ── Answer parsing ──────────────────────────────────────────────────────────
@@ -501,18 +545,46 @@ async function geminiOnce(
   model: string,
   fetchFn: typeof fetch,
   now: Date,
-): Promise<Answer> {
-  const res = await timedFetch(
+  search = false,
+): Promise<Answer & { searched: boolean }> {
+  let searched = search
+  let res = await postGemini(question, turns, apiKey, model, fetchFn, now, search)
+  if (!res.ok && search) {
+    const message = await readError(res)
+    if (!SEARCH_TOOL_REFUSED.test(message)) throw describeGeminiError(res.status, message)
+    // The answer matters more than the search: ask again without the tool.
+    searched = false
+    res = await postGemini(question, turns, apiKey, model, fetchFn, now, false)
+  }
+  if (!res.ok) throw describeGeminiError(res.status, await readError(res))
+  return { ...parseAnswer(geminiText(await res.json().catch(() => ({})))), searched }
+}
+
+/**
+ * A model, an account or a region that cannot take the search tool. Retried
+ * without `tools` rather than failing the question.
+ */
+export const SEARCH_TOOL_REFUSED =
+  /google_search|google search|unknown name|unknown field|tools?[^.\n]{0,40}(not supported|unsupported|invalid|not found)|invalid[^.\n]{0,20}tools?/i
+
+async function postGemini(
+  question: string,
+  turns: readonly Turn[],
+  apiKey: string,
+  model: string,
+  fetchFn: typeof fetch,
+  now: Date,
+  search: boolean,
+): Promise<Response> {
+  return timedFetch(
     fetchFn,
     `${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify(buildGeminiRequest(question, turns, now)),
+      body: JSON.stringify(buildGeminiRequest(question, turns, now, { search })),
     },
   )
-  if (!res.ok) throw describeGeminiError(res.status, await readError(res))
-  return parseAnswer(geminiText(await res.json().catch(() => ({}))))
 }
 
 export async function askGemini(
@@ -522,14 +594,16 @@ export async function askGemini(
   model = GEMINI_CHAT_MODEL,
   fetchFn: typeof fetch = fetch,
   now: Date = new Date(),
-): Promise<Answer & { model: string }> {
+  opts: PromptOptions = {},
+): Promise<Answer & { model: string; searched: boolean }> {
+  const search = !!opts.search
   try {
-    const answer = await geminiOnce(question, turns, apiKey, model, fetchFn, now)
+    const answer = await geminiOnce(question, turns, apiKey, model, fetchFn, now, search)
     if (!answer.headline && !answer.detail) throw new AskError('답변이 비어 있어요. 다시 물어봐 주세요.', false)
     return { ...answer, model }
   } catch (e) {
     if (e instanceof AskError && e.modelMissing && model !== GEMINI_CHAT_FALLBACK) {
-      const answer = await geminiOnce(question, turns, apiKey, GEMINI_CHAT_FALLBACK, fetchFn, now)
+      const answer = await geminiOnce(question, turns, apiKey, GEMINI_CHAT_FALLBACK, fetchFn, now, search)
       if (!answer.headline && !answer.detail) throw new AskError('답변이 비어 있어요. 다시 물어봐 주세요.', false)
       return { ...answer, model: GEMINI_CHAT_FALLBACK }
     }
@@ -543,9 +617,14 @@ export const NO_KEY_MESSAGE =
   '먼저 설정에서 Groq 키를 넣어 주세요. 무료이고 카드도 필요 없어요. 그 키로 알아듣고 답하는 걸 한 번에 해요.'
 
 /**
- * Answers one question with whichever saved key can do it. `auto` tries Groq
- * first and falls back to Gemini; picking an engine by hand uses only that one,
- * so a wrong key is reported instead of silently spending the other account.
+ * Answers one question with whichever saved key can do it.
+ *
+ * `auto` starts on Groq for ordinary chat, because that is the free key the
+ * wearer uses every day. A question about something that changes (weather,
+ * news, prices, schedules) starts on Gemini with Google Search instead when a
+ * Gemini key is saved, since no model can know tomorrow's weather from memory;
+ * Groq is then the fallback. Picking an engine by hand uses only that one, so a
+ * wrong key is reported instead of silently spending the other account.
  */
 export async function askQuestion(
   question: string,
@@ -560,9 +639,6 @@ export async function askQuestion(
   const geminiKey = settings.geminiKey.trim()
   if (!groqKey && !geminiKey) throw new AskError(NO_KEY_MESSAGE, true)
 
-  const tryGroq = settings.llm !== 'gemini' && !!groqKey
-  const tryGemini = settings.llm !== 'groq' && !!geminiKey
-
   if (settings.llm === 'gemini' && !geminiKey) {
     throw new AskError('Gemini 엔진을 골랐는데 Gemini 키가 없어요. 키를 넣거나 엔진을 “자동”으로 바꿔 주세요.', true)
   }
@@ -570,38 +646,49 @@ export async function askQuestion(
     throw new AskError('Groq 엔진을 골랐는데 Groq 키가 없어요. 키를 넣거나 엔진을 “자동”으로 바꿔 주세요.', true)
   }
 
-  let groqError: unknown = null
-  if (tryGroq) {
+  // The search tool lives on Gemini. With no Gemini key (or the switch off) the
+  // order is exactly what it always was, so a Groq-only phone behaves the same.
+  const searchOn = settings.web !== false && !!geminiKey
+  const geminiFirst = settings.llm !== 'groq' && searchOn && looksRealTime(q)
+
+  type Attempt = { provider: 'groq' | 'gemini'; search: boolean }
+  const attempts: Attempt[] = []
+  if (settings.llm === 'gemini') attempts.push({ provider: 'gemini', search: searchOn })
+  else if (settings.llm === 'groq') attempts.push({ provider: 'groq', search: false })
+  else {
+    if (geminiFirst) attempts.push({ provider: 'gemini', search: true })
+    if (groqKey) attempts.push({ provider: 'groq', search: false })
+    if (geminiKey && !geminiFirst) attempts.push({ provider: 'gemini', search: searchOn })
+  }
+
+  const failures: { provider: 'groq' | 'gemini'; error: unknown }[] = []
+  for (const attempt of attempts) {
     try {
-      const a = await askGroq(q, turns, groqKey, settings.groqChatModel, fetchFn, now)
-      return { ...a, provider: 'groq' }
-    } catch (e) {
-      groqError = e
-      if (!tryGemini) {
-        if (e instanceof AskError && e.modelMissing) {
-          throw new AskError(
-            'Groq에서 지금 쓸 수 있는 답변 모델을 찾지 못했어요. 설정의 “Groq 키 확인”을 한 번 눌러 주시거나 Gemini 키를 넣어 주세요.',
-            false,
-            true,
-          )
-        }
-        throw e
+      if (attempt.provider === 'groq') {
+        const a = await askGroq(q, turns, groqKey, settings.groqChatModel, fetchFn, now)
+        return { ...a, provider: 'groq' }
       }
-    }
-  }
-  if (tryGemini) {
-    try {
-      const a = await askGemini(q, turns, geminiKey, settings.geminiModel, fetchFn, now)
-      return { ...a, provider: 'gemini' }
+      const a = await askGemini(q, turns, geminiKey, settings.geminiModel, fetchFn, now, {
+        search: attempt.search,
+      })
+      return { ...a, provider: 'gemini', searched: a.searched }
     } catch (e) {
-      // Both failed. The region/key message from Gemini is the actionable one;
-      // otherwise the Groq failure happened first and is what the wearer saw.
-      if (e instanceof AskError && e.fatal) throw e
-      if (groqError instanceof AskError) throw groqError
-      throw e instanceof AskError ? e : new AskError('답변을 만들지 못했어요.', false)
+      failures.push({ provider: attempt.provider, error: e })
     }
   }
-  throw new AskError(NO_KEY_MESSAGE, true)
+
+  // Everything failed. Groq is the everyday engine, so its message is the one
+  // the wearer can usually act on; a search attempt's region block is not.
+  const chosen = failures.find((f) => f.provider === 'groq') ?? failures[0]
+  if (chosen?.provider === 'groq' && chosen.error instanceof AskError && chosen.error.modelMissing) {
+    throw new AskError(
+      'Groq에서 지금 쓸 수 있는 답변 모델을 찾지 못했어요. 설정의 “Groq 키 확인”을 한 번 눌러 주시거나 Gemini 키를 넣어 주세요.',
+      false,
+      true,
+    )
+  }
+  const error = chosen?.error
+  throw error instanceof AskError ? error : new AskError('답변을 만들지 못했어요.', false)
 }
 
 // ── Key checks for the settings screen ──────────────────────────────────────

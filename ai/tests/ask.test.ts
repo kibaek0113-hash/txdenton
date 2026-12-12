@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   AskError,
+  GEMINI_SEARCH_TOOL,
   GROQ_CHAT_ALT,
   GROQ_CHAT_MODEL,
   MAX_ANSWER_TOKENS,
@@ -15,6 +16,7 @@ import {
   buildSystemPrompt,
   checkGeminiKey,
   checkGroqKey,
+  looksRealTime,
   narrationFor,
   parseAnswer,
   rankChatModels,
@@ -88,6 +90,16 @@ describe('the assistant’s voice', () => {
     expect(prompt).toMatch(/Never invent a number/)
     expect(prompt).toContain('2026')
     expect(prompt).toContain('Da Nang')
+  })
+
+  it('says it can search only when the search tool is attached', () => {
+    expect(prompt).not.toContain('look things up on Google')
+    const searched = buildSystemPrompt(NOW, { search: true })
+    expect(searched).toContain('look things up on Google')
+    expect(searched).not.toMatch(/no internet, no live data and no tools/)
+    // The lens still gets the same three blocks, without URLs or citations.
+    expect(searched).toContain('[요약]')
+    expect(searched).toMatch(/never a URL/)
   })
 })
 
@@ -391,5 +403,132 @@ describe('key checks', () => {
     expect((await checkGroqKey('  ', spy)).ok).toBe(false)
     expect((await checkGeminiKey('', 'gemini-2.5-flash', spy)).ok).toBe(false)
     expect(spy).not.toHaveBeenCalled()
+  })
+})
+
+describe('real-time search (Gemini Google Search)', () => {
+  it('knows which questions need today rather than memory', () => {
+    for (const q of [
+      '내일 다낭 날씨 어때?',
+      '지금 환율 얼마야?',
+      '오늘 뉴스 알려 줘',
+      '지금 코스피 어때',
+      '이 식당 문 여는 시간 알려 줘',
+      "what's the weather tomorrow in Da Nang?",
+    ]) {
+      expect(looksRealTime(q)).toBe(true)
+    }
+    for (const q of ['모나리자 누가 그렸어?', '베트남어로 고마워는 뭐야', '이 약 성분 설명해 줘']) {
+      expect(looksRealTime(q)).toBe(false)
+    }
+  })
+
+  it('attaches the search tool only when asked', () => {
+    const plain = buildGeminiRequest('질문', [], NOW) as { tools?: unknown }
+    expect(plain.tools).toBeUndefined()
+    const searched = buildGeminiRequest('질문', [], NOW, { search: true }) as {
+      tools?: unknown
+    }
+    expect(searched.tools).toEqual([GEMINI_SEARCH_TOOL])
+  })
+
+  it('marks an answer that came from the search', async () => {
+    const { fn, calls } = makeFetch(() =>
+      json({ candidates: [{ content: { parts: [{ text: GOOD }] } }] }),
+    )
+    const a = await askGemini('내일 다낭 날씨', [], 'AIza', 'gemini-2.5-flash', fn, NOW, {
+      search: true,
+    })
+    expect(a.searched).toBe(true)
+    expect(bodyOf(calls[0].init).tools).toEqual([GEMINI_SEARCH_TOOL])
+  })
+
+  it('drops the tool and still answers when the model refuses it', async () => {
+    let n = 0
+    const { fn, calls } = makeFetch(() => {
+      n++
+      if (n === 1) {
+        return json({ error: { message: 'Unknown name "tools": Cannot find field.' } }, 400)
+      }
+      return json({ candidates: [{ content: { parts: [{ text: GOOD }] } }] })
+    })
+    const a = await askGemini('내일 다낭 날씨', [], 'AIza', 'gemini-2.5-flash', fn, NOW, {
+      search: true,
+    })
+    expect(a.searched).toBe(false)
+    expect(calls).toHaveLength(2)
+    expect(bodyOf(calls[1].init).tools).toBeUndefined()
+  })
+
+  it('starts a weather question on Gemini with search, not on Groq', async () => {
+    const { fn, calls } = makeFetch((url) =>
+      url.includes('generativelanguage')
+        ? json({ candidates: [{ content: { parts: [{ text: GOOD }] } }] })
+        : chat(GOOD),
+    )
+    const r = await askQuestion(
+      '내일 다낭 날씨 어때?',
+      [],
+      { ...DEFAULT_SETTINGS, groqKey: 'gsk', geminiKey: 'AIza' },
+      fn,
+      NOW,
+    )
+    expect(r.provider).toBe('gemini')
+    expect(r.searched).toBe(true)
+    expect(calls[0].url).toContain('generativelanguage')
+    expect(bodyOf(calls[0].init).tools).toEqual([GEMINI_SEARCH_TOOL])
+  })
+
+  it('keeps ordinary chat on Groq and out of Gemini', async () => {
+    const { fn, calls } = makeFetch(() => chat(GOOD))
+    const r = await askQuestion(
+      '모나리자 누가 그렸어?',
+      [],
+      { ...DEFAULT_SETTINGS, groqKey: 'gsk', geminiKey: 'AIza' },
+      fn,
+      NOW,
+    )
+    expect(r.provider).toBe('groq')
+    expect(r.searched).toBeFalsy()
+    expect(calls).toHaveLength(1)
+    expect(calls[0].url).toContain('api.groq.com')
+  })
+
+  it('still answers on Groq when the search route is blocked in Vietnam', async () => {
+    const { fn } = makeFetch((url) =>
+      url.includes('generativelanguage')
+        ? json({ error: { message: 'User location is not supported for the API use.' } }, 400)
+        : chat(GOOD),
+    )
+    const r = await askQuestion(
+      '내일 다낭 날씨 어때?',
+      [],
+      { ...DEFAULT_SETTINGS, groqKey: 'gsk', geminiKey: 'AIza' },
+      fn,
+      NOW,
+    )
+    expect(r.provider).toBe('groq')
+    expect(r.headline).toContain('선선')
+  })
+
+  it('never touches Gemini with only a Groq key, even for the weather', async () => {
+    const { fn, calls } = makeFetch(() => chat(GOOD))
+    const r = await askQuestion('내일 다낭 날씨 어때?', [], { ...DEFAULT_SETTINGS, groqKey: 'gsk' }, fn, NOW)
+    expect(r.provider).toBe('groq')
+    expect(r.searched).toBeFalsy()
+    expect(calls.every((c) => c.url.includes('api.groq.com'))).toBe(true)
+  })
+
+  it('honours the 실시간 검색 switch being off', async () => {
+    const { fn, calls } = makeFetch(() => chat(GOOD))
+    const r = await askQuestion(
+      '내일 다낭 날씨 어때?',
+      [],
+      { ...DEFAULT_SETTINGS, groqKey: 'gsk', geminiKey: 'AIza', web: false },
+      fn,
+      NOW,
+    )
+    expect(r.provider).toBe('groq')
+    expect(calls[0].url).toContain('api.groq.com')
   })
 })

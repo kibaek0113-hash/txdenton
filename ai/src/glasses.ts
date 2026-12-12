@@ -163,9 +163,6 @@ export class RealGlasses implements Glasses {
 
   /** When the host last handed us audio, to detect a silently dead mic. */
   private audioAt = 0
-  /** True while the WebView's own microphone is filling in for the bridge. */
-  private browserMic = false
-  private stopBrowser: (() => void) | null = null
   private fallbackTimer: ReturnType<typeof setTimeout> | null = null
   private lastError = ''
 
@@ -176,8 +173,6 @@ export class RealGlasses implements Glasses {
         const pcm = toPcmBytes(raw)
         if (!pcm || !pcm.length) return
         this.audioAt = Date.now()
-        // The WebView mic already provides audio; do not double-feed the stream.
-        if (this.browserMic) return
         for (const cb of this.audioCbs) cb(pcm)
         return
       }
@@ -231,15 +226,45 @@ export class RealGlasses implements Glasses {
     }
   }
 
+  /**
+   * Opens a microphone inside the Even app. The glasses bridge is the only
+   * microphone that works here: the WebView blocks `getUserMedia` for security,
+   * which is why asking it for a mic used to end in a "permission denied" note
+   * the wearer could not act on. So `browser` means the glasses mic here, and a
+   * refused phone mic is retried on the glasses rather than on getUserMedia.
+   */
   async startMic(source: MicSource): Promise<MicStart> {
     this.clearFallback()
-    await this.stopBrowserMic()
     this.audioAt = 0
     this.lastError = ''
 
-    if (source === 'browser') return this.startBrowserMic()
+    if (source === 'glasses' || source === 'browser') {
+      const glasses = await this.openBridgeMic(AudioInputSource.Glasses)
+      if (glasses.ok) return glasses
+      const phone = await this.openBridgeMic(AudioInputSource.Phone)
+      return phone.ok ? phone : { ok: false, via: 'bridge', error: this.micFailureNote() }
+    }
 
-    const src = source === 'phone' ? AudioInputSource.Phone : AudioInputSource.Glasses
+    const phone = await this.openBridgeMic(AudioInputSource.Phone)
+    if (phone.ok) {
+      // Some hosts answer "true" but never actually push PCM. Give the bridge
+      // 1.5 s, then listen through the glasses mic — never through the WebView,
+      // which the Even app cannot open at all.
+      this.fallbackTimer = setTimeout(() => {
+        this.fallbackTimer = null
+        if (this.audioAt) return
+        console.warn('[glasses] no audio from host phone mic, switching to glasses mic')
+        void this.openBridgeMic(AudioInputSource.Glasses)
+      }, 1500)
+      return phone
+    }
+
+    const glasses = await this.openBridgeMic(AudioInputSource.Glasses)
+    return glasses.ok ? glasses : { ok: false, via: 'bridge', error: this.micFailureNote() }
+  }
+
+  /** One `audioControl(true, source)` call, through the serial queue. */
+  private async openBridgeMic(src: AudioInputSource): Promise<MicStart> {
     let ok = false
     try {
       ok = await this.serial('mic on', () => this.bridge.audioControl(true, src), 6000)
@@ -247,63 +272,19 @@ export class RealGlasses implements Glasses {
       this.lastError = err instanceof Error ? err.message : String(err)
       console.warn('[glasses] audioControl failed', err)
     }
-
-    if (!ok) {
-      console.warn('[glasses] audioControl returned false for', src, this.lastError)
-      if (source === 'phone') {
-        // The host refused its phone mic: listen through the WebView instead.
-        const fallback = await this.startBrowserMic()
-        if (fallback.ok) return fallback
-        return {
-          ok: false,
-          via: 'bridge',
-          error: `휴대폰 마이크를 열지 못했어요. ${fallback.error ?? ''}`.trim(),
-        }
-      }
-      return {
-        ok: false,
-        via: 'bridge',
-        error: this.lastError.includes('timed out')
-          ? '안경 마이크가 응답하지 않아요. 안경 연결을 확인하거나 위에서 휴대폰 마이크를 골라 주세요.'
-          : '안경 마이크를 열지 못했어요. 위에서 휴대폰 마이크를 골라 보세요.',
-      }
-    }
-
-    if (source === 'phone') {
-      // Some hosts answer "true" but never actually push PCM. Give the bridge
-      // 1.5 s, then fill in with the WebView microphone as well.
-      this.fallbackTimer = setTimeout(() => {
-        this.fallbackTimer = null
-        if (this.audioAt) return
-        console.warn('[glasses] no audio from host phone mic, opening WebView mic')
-        void this.startBrowserMic()
-      }, 1500)
-    }
-    return { ok: true, via: 'bridge' }
+    if (!ok) console.warn('[glasses] audioControl returned false for', src, this.lastError)
+    return ok ? { ok: true, via: 'bridge' } : { ok: false, via: 'bridge', error: this.lastError }
   }
 
-  private async startBrowserMic(): Promise<MicStart> {
-    if (this.stopBrowser) return { ok: true, via: 'browser' }
-    try {
-      this.stopBrowser = await startBrowserMic((pcm) => {
-        this.audioAt = Date.now()
-        for (const cb of this.audioCbs) cb(pcm)
-      })
-      this.browserMic = true
-      return { ok: true, via: 'browser' }
-    } catch (err) {
-      this.stopBrowser = null
-      this.browserMic = false
-      this.lastError = err instanceof Error ? err.message : String(err)
-      return { ok: false, via: 'browser', error: this.lastError }
-    }
-  }
-
-  private async stopBrowserMic() {
-    this.browserMic = false
-    const stop = this.stopBrowser
-    this.stopBrowser = null
-    stop?.()
+  /**
+   * Never says "permission denied": in the Even app the microphone permission
+   * comes from the app manifest the wearer already installed, so a refusal here
+   * is a connection problem, not something they can allow in a settings screen.
+   */
+  private micFailureNote(): string {
+    return this.lastError.includes('timed out')
+      ? '안경 연결이 응답하지 않아요. 안경을 다시 연결한 뒤 한 번 더 눌러 주세요. 급하면 아래에 질문을 직접 적어 주세요.'
+      : '마이크를 열지 못했어요. 설정에서 마이크를 “안경 마이크”로 바꿔 보시고, 급하면 아래에 질문을 직접 적어 주세요.'
   }
 
   private clearFallback() {
@@ -313,7 +294,6 @@ export class RealGlasses implements Glasses {
 
   async stopMic() {
     this.clearFallback()
-    await this.stopBrowserMic()
     try {
       await this.serial('mic off', () => this.bridge.audioControl(false))
     } catch {
@@ -331,7 +311,6 @@ export class RealGlasses implements Glasses {
 
   async exit() {
     this.clearFallback()
-    await this.stopBrowserMic()
     await this.serial('exit', () => this.bridge.shutDownPageContainer(1))
   }
 }

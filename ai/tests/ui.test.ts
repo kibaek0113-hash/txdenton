@@ -215,10 +215,17 @@ describe('phone screen', () => {
     mic.value = 'glasses'
     mic.dispatchEvent(new Event('change', { bubbles: true }))
     expect(handlers.onPrefs).toHaveBeenCalledWith({ micSource: 'glasses' })
+
+    const web = document.querySelector('#set-web') as HTMLInputElement
+    expect(web.checked).toBe(true)
+    web.checked = false
+    web.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(handlers.onPrefs).toHaveBeenCalledWith({ web: false })
   })
 
   it('saves every key, engine and model from the settings form', () => {
     const { handlers } = mount()
+    ;(document.querySelector('#set-web') as HTMLInputElement).checked = false
     ;(document.querySelector('#set-stt') as HTMLSelectElement).value = 'deepgram'
     ;(document.querySelector('#set-llm') as HTMLSelectElement).value = 'gemini'
     ;(document.querySelector('#set-groq-key') as HTMLInputElement).value = ' gsk_abc '
@@ -233,6 +240,7 @@ describe('phone screen', () => {
       ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
 
     const saved = handlers.onSave.mock.calls[0][0] as Settings
+    expect(saved.web).toBe(false)
     expect(saved.stt).toBe('deepgram')
     expect(saved.llm).toBe('gemini')
     expect(saved.groqKey).toBe('gsk_abc')

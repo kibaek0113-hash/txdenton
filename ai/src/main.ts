@@ -388,21 +388,19 @@ async function ask(text: string, viaVoice: boolean): Promise<void> {
     }
     const answer = await askQuestion(question, turns, settings)
     lastAnswer = answer
-    conversation.addAssistant(
-      narrationFor(answer),
-      Date.now(),
-      `${PROVIDER[answer.provider]} · ${answer.model}`,
-    )
+    // "웹 검색" is shown only when the answer really came from a live search.
+    const meta = `${PROVIDER[answer.provider]} · ${answer.model}${answer.searched ? ' · 웹 검색' : ''}`
+    conversation.addAssistant(narrationFor(answer), Date.now(), meta)
     ui.renderLog(conversation.all())
     pages = lensPages(buildAnswerDoc(answer), lensGeo)
     pageIndex = 0
-    ui.showAnswer(answer, `${PROVIDER[answer.provider]} · ${answer.model}`)
+    ui.showAnswer(answer, meta)
     ui.setAskNote(
       pages.length > 1
         ? '안경 다리 한 번: 다음 장 · 마지막 장에서 한 번 더: 또 묻기'
         : '안경 다리 한 번: 또 묻기 · 두 번: 다시 듣기',
     )
-    ui.setStatus('ok', `${PROVIDER[answer.provider]} · ${answer.model}`)
+    ui.setStatus('ok', meta)
     setPhase('answer')
     await showPage()
     if (settings.ttsOn) speakAnswer(answer)
@@ -429,7 +427,7 @@ setInterval(() => {
   if (phase !== 'listening' || !recorder) return
   const gap = Date.now() - Math.max(lastPcmAt, micStartedAt)
   if (gap > 3500) {
-    ui.setAskNote('마이크에 소리가 안 들어와요. 권한을 확인하거나 설정에서 마이크를 바꿔 보세요.', 'error')
+    ui.setAskNote('마이크에 소리가 안 들어와요. 설정에서 마이크를 “안경 마이크”로 바꾸거나, 잠시 뒤 다시 눌러 주세요.', 'error')
   }
 }, 1200)
 

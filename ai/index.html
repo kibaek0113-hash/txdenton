@@ -179,11 +179,20 @@
         <label>
           답하는 AI
           <select id="set-llm">
-            <option value="auto">자동 (Groq 먼저 · 실패하면 Gemini)</option>
+            <option value="auto">자동 (Groq 먼저 · 실시간 질문은 Gemini 검색)</option>
             <option value="groq">Groq (무료 · 카드 불필요 · 베트남에서 잘 됨)</option>
             <option value="gemini">Gemini (무료 · 베트남에서 지역 차단될 수 있음)</option>
           </select>
         </label>
+
+        <label class="check">
+          <input id="set-web" type="checkbox" checked /> 실시간 검색 (Gemini Google 검색)
+        </label>
+        <p class="note">
+          날씨·뉴스·환율·영업시간처럼 지금 바뀌는 것은 Gemini가 구글에서 찾아 답해요. Gemini 키가 있을 때만
+          쓰이고, 일반 질문은 그대로 Groq이 답해요. Gemini 키가 없거나 검색을 쓸 수 없으면 알아서 Groq으로
+          답합니다.
+        </p>
 
         <div id="gemini-fields">
           <label>

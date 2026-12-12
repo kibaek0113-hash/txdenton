@@ -22,6 +22,7 @@ describe('parseSettings', () => {
     expect(DEFAULT_SETTINGS.stt).toBe('auto')
     expect(DEFAULT_SETTINGS.llm).toBe('auto')
     expect(DEFAULT_SETTINGS.micSource).toBe('phone')
+    expect(DEFAULT_SETTINGS.web).toBe(true)
     expect(DEFAULT_SETTINGS.autoStop).toBe(true)
     expect(DEFAULT_SETTINGS.silenceMs).toBe(1200)
     expect(DEFAULT_SETTINGS.ttsOn).toBe(true)
@@ -68,10 +69,13 @@ describe('parseSettings', () => {
     expect(s.geminiModel).toBe(DEFAULT_SETTINGS.geminiModel)
   })
 
-  it('keeps a switched-off auto-send and voice switch off', () => {
-    const s = parseSettings(JSON.stringify({ autoStop: false, ttsOn: false }))
+  it('keeps a switched-off auto-send, search and voice switch off', () => {
+    const s = parseSettings(JSON.stringify({ autoStop: false, ttsOn: false, web: false }))
     expect(s.autoStop).toBe(false)
     expect(s.ttsOn).toBe(false)
+    expect(s.web).toBe(false)
+    // Anything that is not an explicit false leaves the search on.
+    expect(parseSettings(JSON.stringify({ web: 'yes' })).web).toBe(true)
   })
 
   it('clamps the pause and the reading rate to usable values', () => {

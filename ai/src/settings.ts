@@ -26,6 +26,12 @@ export interface Settings {
   geminiKey: string
   geminiModel: string
   micSource: MicSource
+  /**
+   * Let the answer use Google Search (Gemini) for things that change day to day:
+   * weather, news, prices, opening hours. On by default; without a Gemini key it
+   * simply does nothing and Groq answers.
+   */
+  web: boolean
   /** Send the question by itself when the wearer stops talking. */
   autoStop: boolean
   /** A pause this long (ms) ends the question. */
@@ -50,6 +56,9 @@ export const DEFAULT_SETTINGS: Settings = {
   geminiModel: GEMINI_CHAT_MODEL,
   // The glasses mic struggles in a noisy street; the phone mic is the safe default.
   micSource: 'phone',
+  // Real-time questions (날씨·뉴스·값) are half the reason the wearer asks: with
+  // a Gemini key the answer is looked up before it is spoken.
+  web: true,
   autoStop: true,
   silenceMs: 1200,
   // The wearer asked for the answer to arrive in their earphones by default.
@@ -92,6 +101,8 @@ export function parseSettings(raw: string | null | undefined): Settings {
     s.deepgramModel = text(obj.deepgramModel) || DEEPGRAM_STT_MODEL
     s.geminiModel = text(obj.geminiModel) || GEMINI_CHAT_MODEL
     if (!['phone', 'glasses', 'browser'].includes(s.micSource)) s.micSource = 'phone'
+    // A saved false stays false; anything else means "on", which is a fresh install.
+    s.web = s.web !== false
     s.autoStop = s.autoStop !== false
     if (typeof s.silenceMs !== 'number' || !Number.isFinite(s.silenceMs)) s.silenceMs = DEFAULT_SETTINGS.silenceMs
     s.silenceMs = Math.min(3000, Math.max(500, Math.round(s.silenceMs / 100) * 100))
