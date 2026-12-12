@@ -352,3 +352,71 @@ describe('a relay photo that cannot be explained', () => {
     expect(note).not.toContain('해설했습니다')
   }, 20_000)
 })
+
+// The 1.0.2 bug: leaving the screen (lock button, or a double press of the side
+// button to open the Galaxy camera) disarmed the room, so MacroDroid's poll
+// answered "0" exactly when the shot was taken and nothing was ever uploaded.
+describe('📡 화면이 꺼지거나 카메라로 넘어가도 중계 대기는 살아 있다 (1.0.3)', () => {
+  const relayCalls: { url: string; at: number }[] = []
+  let photoWaiting = false
+
+  function stubRelay(): void {
+    ;(globalThis as unknown as { fetch: unknown }).fetch = async (input: unknown) => {
+      const url = String(input)
+      relayCalls.push({ url, at: Date.now() })
+      if (url.includes('action=disarm')) return jsonRes({ ok: true, armed: 0 })
+      if (url.includes('action=arm')) return jsonRes({ ok: true, armed: 1, seconds: 120 })
+      if (url.includes('action=poll')) {
+        return jsonRes({ ok: true, armed: true, hasPhoto: photoWaiting, remainingMs: 110_000 })
+      }
+      if (url.includes('action=photo')) return imageRes()
+      return jsonRes({ ok: false })
+    }
+  }
+
+  it('keeps the room armed when the app leaves and checks at once on return', async () => {
+    photoWaiting = false
+    relayCalls.length = 0
+    stubRelay()
+    const before = explain.mock.calls.length
+    document.querySelector<HTMLButtonElement>('#relay-btn')?.click()
+    expect(await waitFor(() => relayCalls.some((c) => c.url.includes('action=arm')), 4_000)).toBe(true)
+    expect(
+      await waitFor(() => document.querySelector<HTMLElement>('#relay-btn')?.dataset.on === 'true', 4_000),
+    ).toBe(true)
+
+    // The wearer locks the phone, or double-presses for the Galaxy camera.
+    relayCalls.length = 0
+    for (const cb of gl.inputs) cb('foregroundExit')
+    await flush(4)
+    expect(relayCalls.some((c) => c.url.includes('action=disarm'))).toBe(false)
+    expect(document.querySelector<HTMLElement>('#relay-btn')?.dataset.on).toBe('true')
+
+    // MacroDroid saw "1" and uploaded while the screen was off.
+    photoWaiting = true
+    const backAt = Date.now()
+    for (const cb of gl.inputs) cb('foregroundEnter')
+    expect(await waitFor(() => explain.mock.calls.length === before + 1, 1_000)).toBe(true)
+    // ...and it was the return itself that asked, not the 1.5 s poll tick.
+    const firstPoll = relayCalls.find((c) => c.url.includes('action=poll'))
+    expect(firstPoll).toBeTruthy()
+    expect(firstPoll!.at - backAt).toBeLessThan(500)
+    expect(relayCalls.some((c) => c.url.includes('action=photo'))).toBe(true)
+    expect(document.querySelector('#capture-note')?.textContent).toContain('중계로 받은 사진')
+  }, 20_000)
+
+  it('still closes the room when the wearer taps cancel', async () => {
+    photoWaiting = false
+    relayCalls.length = 0
+    stubRelay()
+    const btn = document.querySelector<HTMLButtonElement>('#relay-btn')
+    btn?.click()
+    expect(await waitFor(() => relayCalls.some((c) => c.url.includes('action=arm')), 4_000)).toBe(true)
+    // The button becomes the cancel button only when the room is really open.
+    expect(await waitFor(() => btn?.dataset.on === 'true', 4_000)).toBe(true)
+    relayCalls.length = 0
+    btn?.click()
+    expect(await waitFor(() => relayCalls.some((c) => c.url.includes('action=disarm')), 4_000)).toBe(true)
+    expect(btn?.dataset.on).toBe('false')
+  }, 20_000)
+})

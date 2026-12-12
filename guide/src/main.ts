@@ -286,7 +286,9 @@ function closeLive(): void {
   camera = null
   liveOn = false
   ui.showLive(false)
-  if (!busy) ui.setCaptureStatus('대기', 'idle')
+  // A relay wait owns the capture card while it is open: closing the live
+  // camera (which happens when the screen goes off) must not wipe its note.
+  if (!busy && !relayTimer) ui.setCaptureStatus('대기', 'idle')
 }
 
 async function shoot(): Promise<void> {
@@ -308,6 +310,9 @@ async function shoot(): Promise<void> {
 let relayTimer: ReturnType<typeof setInterval> | null = null
 let relayDeadline = 0
 let relayPolling = false
+let relayPollStartedAt = 0
+/** Longest a poll may hang before the next check is allowed anyway. */
+const RELAY_POLL_STALE_MS = 6000
 
 function relayConfigured(): boolean {
   return !!normalizeRelayUrl(settings.relayUrl) && isValidToken(settings.relayToken)
@@ -368,7 +373,7 @@ async function startRelayWait(): Promise<void> {
   ui.setRelayWaiting(true, RELAY_ARM_SECONDS * 1000)
   ui.setCaptureStatus('사진 기다리는 중', 'busy')
   ui.setCaptureNote(
-    '폰을 잠그거나 주머니에 넣어도 됩니다. 2분 안에 MacroDroid가 사진을 올리면 바로 해설합니다. 안경 다리를 톡 누르면 2분 더 기다립니다.',
+    '폰을 잠그거나 카메라 앱으로 넘어가도 대기는 유지됩니다. 2분 안에 MacroDroid가 사진을 올리면 바로 해설합니다. 안경 다리를 톡 누르면 2분 더 기다립니다.',
   )
   await paintRelayWait()
   // While the window is open the lens itself says so: the phone may be locked.
@@ -391,8 +396,12 @@ async function extendRelayWait(): Promise<void> {
 }
 
 async function pollRelayOnce(): Promise<void> {
-  if (relayPolling || busy) return
+  if (busy) return
+  // A fetch left hanging by a suspended WebView must not block the check that
+  // runs the moment the phone comes back.
+  if (relayPolling && Date.now() - relayPollStartedAt < RELAY_POLL_STALE_MS) return
   relayPolling = true
+  relayPollStartedAt = Date.now()
   try {
     const status = await pollRelay(settings.relayUrl, settings.relayToken)
     if (!status.ok) {
@@ -451,6 +460,33 @@ function remainingTag(deadline: number): string {
   return `${mm}:${ss}`
 }
 
+// ── Leaving and returning to the screen ───────────────────────────────────
+/**
+ * The phone left this screen: the wearer locked it, or double-pressed the side
+ * button to open the Galaxy camera. That is exactly the moment MacroDroid has
+ * to find the room open, so the relay wait survives this — disarming here was
+ * the 1.0.2 bug that made every locked/camera shot answer "0".
+ *
+ * Only what cannot survive a pause is stopped: the voice, the live camera (the
+ * WebView drops its stream anyway) and the lens auto-clear countdown. The room
+ * still closes on an explicit cancel, on a local photo, or when its two
+ * minutes run out.
+ */
+function onScreenHidden(): void {
+  stopVoice()
+  closeLive()
+  autoClear.cancel()
+}
+
+/** Back on screen: a photo may have landed while the phone was away. */
+function onScreenShown(): void {
+  // Ask the room at once instead of waiting for the next 1.5 s tick, so a shot
+  // taken with the screen off or in the camera app appears immediately.
+  if (relayTimer) void pollRelayOnce()
+  // Coming back with a stale “사진을 기다립니다” on the lens would lie.
+  else if (!liveOn) void restoreLens()
+}
+
 // ── Glasses input ─────────────────────────────────────────────────────────
 glasses.onInput((input) => {
   if (input === 'tap') {
@@ -465,16 +501,21 @@ glasses.onInput((input) => {
     const latest = history.latest()
     if (latest) speakNarration(latest, true)
   } else if (input === 'foregroundExit') {
-    stopVoice()
-    closeLive()
-    // Leaving the app is a pause: the countdown stops and the room closes.
-    autoClear.cancel()
-    stopRelayWait()
+    onScreenHidden()
   } else if (input === 'foregroundEnter') {
-    // Coming back with a stale “사진을 기다립니다” on the lens would lie.
-    if (!relayTimer && !liveOn) void restoreLens()
+    onScreenShown()
   }
 })
+
+// The Even app reports foreground changes on the glasses bridge; a browser
+// preview (and some Android WebViews) only fire visibilitychange. Either route
+// ends in the same two handlers.
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') onScreenHidden()
+    else onScreenShown()
+  })
+}
 
 // ── UI wiring ─────────────────────────────────────────────────────────────
 function applySettings(next: Settings, note?: string): void {
