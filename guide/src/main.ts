@@ -18,6 +18,7 @@ import {
   normalizeWebhookUrl,
   pollRelay,
   sendSpeechWebhook,
+  sendStopWebhook,
 } from './relay'
 import {
   SETTINGS_KEY,
@@ -175,19 +176,80 @@ function speakNarration(entry: GuideEntry, force = false): void {
   void speakThroughWebhook(entry.narration)
 }
 
-async function speakThroughWebhook(text: string): Promise<void> {
-  if (!normalizeWebhookUrl(settings.ttsWebhookUrl)) return
-  const result = await sendSpeechWebhook(settings.ttsWebhookUrl, text)
-  if (!result.ok) ui.showTtsTest(result.message ?? 'MacroDroid 웹훅을 부르지 못했습니다.', false)
+// ── MacroDroid reading ─────────────────────────────────────────────────────
+// The webhook hands the line to MacroDroid, which speaks with the phone's own
+// voice. Nothing comes back from it, so “reading” is estimated from the length
+// of the line (the same rule the local engine's watchdog uses) and ended early
+// by 정지, which posts __STOP__ to the same address.
+/** True while MacroDroid is (probably) still reading the line we handed over. */
+let webhookSpeaking = false
+let webhookTimer: ReturnType<typeof setTimeout> | null = null
+/** No line needs credit for longer than this, however slowly it is read. */
+const WEBHOOK_READ_MAX_MS = 90_000
+/** Bumped by every 정지, so a line still in flight can be cancelled on arrival. */
+let voiceEpoch = 0
+
+function clearWebhookTimer(): void {
+  if (webhookTimer) clearTimeout(webhookTimer)
+  webhookTimer = null
 }
 
-function stopVoice(): void {
+function markWebhookSpeaking(text: string): void {
+  clearWebhookTimer()
+  webhookSpeaking = true
+  const ms =
+    Math.min(WEBHOOK_READ_MAX_MS, Math.max(4000, text.length * 130)) / settings.ttsRate + 2000
+  webhookTimer = setTimeout(() => {
+    webhookTimer = null
+    webhookSpeaking = false
+    ui.setTtsBusy(false)
+  }, ms)
+  ui.setTtsBusy(true)
+}
+
+async function speakThroughWebhook(text: string): Promise<void> {
+  const hook = normalizeWebhookUrl(settings.ttsWebhookUrl)
+  if (!hook) return
+  const epoch = voiceEpoch
+  const result = await sendSpeechWebhook(hook, text)
+  if (!result.ok) {
+    ui.showTtsTest(result.message ?? 'MacroDroid 웹훅을 부르지 못했습니다.', false)
+    return
+  }
+  // 정지 was pressed while the request was in flight: the line must not start
+  // playing after the wearer already stopped it.
+  if (epoch !== voiceEpoch) {
+    void sendStopWebhook(hook)
+    return
+  }
+  markWebhookSpeaking(text)
+}
+
+/**
+ * Stops the voice.
+ *
+ * A line MacroDroid is reading lives in the phone, not here, so the only way to
+ * cut it is to post __STOP__ back to the webhook — 정지 now works in the Even
+ * WebView, where 1.0.3 left the button disabled. `keepWebhook` is for leaving
+ * the screen: that speech should carry on in the wearer's ear with the phone in
+ * a pocket, which is what the webhook is for.
+ */
+function stopVoice(keepWebhook = false): void {
+  if (keepWebhook && webhookSpeaking) return
   stopSpeaking()
   if (voiceTimer) {
     clearInterval(voiceTimer)
     voiceTimer = null
   }
+  const wasWebhook = webhookSpeaking
+  webhookSpeaking = false
+  voiceEpoch += 1
+  clearWebhookTimer()
   ui.setTtsBusy(false)
+  if (wasWebhook && !speechAvailable()) {
+    const hook = normalizeWebhookUrl(settings.ttsWebhookUrl)
+    if (hook) void sendStopWebhook(hook)
+  }
 }
 
 // ── Explaining one photo ──────────────────────────────────────────────────
@@ -228,7 +290,9 @@ async function analyze(dataUrl: string): Promise<boolean> {
     ui.setCaptureStatus('완료', 'ok')
     ui.setCaptureNote(
       !speechAvailable()
-        ? '안경에 요약이 떴습니다. 이 화면에서는 음성 읽기가 지원되지 않아 해설을 폰 텍스트와 안경으로 보여 드립니다. 안경 다리를 톡 누르면 다음 장입니다.'
+        ? normalizeWebhookUrl(settings.ttsWebhookUrl)
+          ? '안경에 요약이 떴습니다. 해설은 MacroDroid 웹훅으로 이어폰에 읽어 줍니다. 안경 다리를 톡 누르면 다음 장입니다.'
+          : '안경에 요약이 떴습니다. 이 화면에서는 음성 읽기가 지원되지 않아 해설을 폰 텍스트와 안경으로 보여 드립니다. 안경 다리를 톡 누르면 다음 장입니다.'
         : settings.ttsOn
           ? '안경에 요약이 떴습니다. 이어폰으로 해설을 읽습니다. 안경 다리를 톡 누르면 다음 장입니다.'
           : '안경에 요약이 떴습니다. “해설 자동 읽기”를 켜면 이어폰으로 들을 수 있습니다.',
@@ -473,7 +537,9 @@ function remainingTag(deadline: number): string {
  * minutes run out.
  */
 function onScreenHidden(): void {
-  stopVoice()
+  // MacroDroid speaks through the phone itself, so a locked screen does not cut
+  // its line: the wearer is listening with the phone in a pocket.
+  stopVoice(true)
   closeLive()
   autoClear.cancel()
 }

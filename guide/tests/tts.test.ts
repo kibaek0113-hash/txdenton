@@ -201,3 +201,17 @@ describe('clampTtsRate', () => {
     expect(clampTtsRate(Number.NaN)).toBe(DEFAULT_TTS_RATE)
   })
 })
+
+// 1.0.4: in the Even app's WebView this module has no engine at all, so the
+// line has to leave the phone through the MacroDroid webhook (relay.ts
+// sendSpeechWebhook). Nothing here may claim to have read it.
+describe('a screen with no speech engine', () => {
+  it('reports the hand-off instead of pretending to read', () => {
+    delete (window as unknown as { speechSynthesis?: FakeSynth }).speechSynthesis
+    expect(speak('모나리자입니다.')).toBe(false)
+    expect(isSpeaking()).toBe(false)
+    // Stopping is still safe to call: the app sends __STOP__ to MacroDroid
+    // instead of cancelling an engine that is not there.
+    expect(() => stopSpeaking()).not.toThrow()
+  })
+})

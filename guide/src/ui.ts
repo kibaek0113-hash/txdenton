@@ -62,7 +62,11 @@ let lastNarration = ''
 // True when a MacroDroid webhook can speak for this WebView (which has no
 // speech engine of its own).
 let webhookVoice = false
+// True while a line is being read (by this WebView, or by MacroDroid on its
+// behalf — only the app knows which, so the buttons follow this one flag).
+let reading = false
 
+/** True when a narration can be made audible at all on this screen. */
 function canVoice(): boolean {
   return speechAvailable() || webhookVoice
 }
@@ -186,25 +190,11 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
     flash('#save-note', '저장했습니다.')
   })
 
-  if (!speechAvailable() && webhookVoice) {
-    // The WebView has no voice of its own, but MacroDroid can speak: the switch
-    // and 다시 듣기 stay usable, and only the local stop button is pointless.
-    $('#stop-btn').setAttribute('disabled', '')
-  } else if (!speechAvailable()) {
-    const box = $<HTMLInputElement>('#set-tts')
-    box.checked = false
-    box.disabled = true
-    // The app must not claim it is reading what it cannot read.
-    current = { ...current, ttsOn: false }
-    $('#replay-btn').setAttribute('disabled', '')
-    $('#tts-test-btn').setAttribute('disabled', '')
-    $('#tts-note').textContent = NO_SPEECH_TEXT
-    $('#tts-note').dataset.kind = ''
-  } else if (!hasKoreanVoice()) {
-    $('#tts-note').textContent =
-      '한국어 음성이 기기에 없으면 기본 음성으로 읽습니다. 안드로이드 설정 → 언어 및 입력 → 텍스트 음성 변환에서 설치할 수 있습니다.'
-  }
-  showTtsAvailability(current)
+  // The voice controls follow what this screen can do: its own speech engine,
+  // or MacroDroid reading through the phone. This runs again on every save, so
+  // typing a webhook address into Settings unlocks 해설 자동 읽기, 소리 테스트
+  // and 정지 at once — 1.0.3 left them disabled until the app was reopened.
+  applyVoiceControls(current)
   // Nothing has been read yet: both voice buttons wait for an explanation.
   setTtsBusy(false)
 }
@@ -264,7 +254,6 @@ function fillForm(s: Settings): void {
 export function syncSettings(s: Settings): void {
   current = s
   setModeButtons(s.mode)
-  $<HTMLInputElement>('#set-tts').checked = s.ttsOn
   $<HTMLInputElement>('#set-tts-rate').value = String(s.ttsRate)
   $<HTMLInputElement>('#set-live-default').checked = s.capture === 'live'
   $<HTMLSelectElement>('#set-auto-clear').value = String(clampAutoClearSec(s.autoClearSec))
@@ -273,7 +262,40 @@ export function syncSettings(s: Settings): void {
   const relay = hasRelay(s)
   $('#relay-btn').hidden = !relay
   if (!relay) setRelayWaiting(false)
+  applyVoiceControls(s)
+}
+
+/**
+ * Matches the voice controls to the saved settings. The switch, 소리 테스트,
+ * 다시 듣기 and 정지 exist only where a sound can be made: this WebView's own
+ * engine, or a MacroDroid webhook that reads through the phone.
+ */
+export function applyVoiceControls(s: Settings): void {
+  webhookVoice = !!normalizeWebhookUrl(s.ttsWebhookUrl)
+  const voice = canVoice()
+  const box = $<HTMLInputElement>('#set-tts')
+  const test = $<HTMLButtonElement>('#tts-test-btn')
+  box.disabled = !voice
+  test.disabled = !voice
+  // Never a checked switch that cannot read: with no engine and no webhook the
+  // box shows off.
+  box.checked = voice ? s.ttsOn : false
+  syncVoiceButtons()
   showTtsAvailability(s)
+}
+
+/** 다시 듣기 and 정지, said in the one place so every path agrees. */
+function syncVoiceButtons(): void {
+  const voice = canVoice()
+  const hasLine = !!lastNarration
+  const replay = $<HTMLButtonElement>('#replay-btn')
+  const stop = $<HTMLButtonElement>('#stop-btn')
+  replay.disabled = reading || !hasLine || !voice
+  replay.textContent = reading ? '🔊 읽는 중…' : '🔊 다시 듣기'
+  // MacroDroid never reports that it finished, so a line handed to it stays
+  // stoppable while the result card holds it: the wearer hears the phone and
+  // presses 정지. With the phone's own engine only a line being read here does.
+  stop.disabled = !(voice && (reading || (webhookVoice && hasLine)))
 }
 
 export function setModeButtons(mode: GuideMode): void {
@@ -351,24 +373,22 @@ export function showResult(entry: GuideEntry): void {
   $('#result-narration-note').textContent = entry.narration
     ? !speechAvailable()
       ? webhookVoice
-        ? '이 해설을 MacroDroid 웹훅으로 보내 이어폰으로 읽습니다. 안경에는 위 요약이 떠 있습니다.'
+        ? current.ttsOn
+          ? '이 해설을 MacroDroid 웹훅으로 보내 이어폰으로 읽습니다. 안경에는 위 요약이 떠 있습니다.'
+          : '“해설 자동 읽기”를 켜면 이 해설을 MacroDroid 웹훅으로 보내 이어폰으로 들려드립니다.'
         : '이 화면에서는 음성 읽기가 지원되지 않아 이 해설을 글로 보여 드립니다. 안경에는 위 요약이 떠 있습니다.'
       : current.ttsOn
         ? '이 해설을 이어폰으로 읽고 있습니다. 안경에는 위 요약이 떠 있습니다.'
         : '“해설 자동 읽기”를 켜면 이 내용을 이어폰으로 들려드립니다.'
     : ''
-  const replay = $<HTMLButtonElement>('#replay-btn')
-  replay.disabled = !entry.narration || !canVoice()
-  $<HTMLButtonElement>('#stop-btn').disabled = !speechAvailable()
+  syncVoiceButtons()
   showShot(entry.photo || null)
 }
 
 export function clearResult(): void {
   lastNarration = ''
   $('#result-card').hidden = true
-  const replay = $<HTMLButtonElement>('#replay-btn')
-  replay.disabled = true
-  $<HTMLButtonElement>('#stop-btn').disabled = true
+  syncVoiceButtons()
 }
 
 export function narrationText(): string {
@@ -382,11 +402,8 @@ export function canReplay(): boolean {
 
 /** Running/paused voice state for the replay and stop buttons. */
 export function setTtsBusy(speaking: boolean): void {
-  const replay = $<HTMLButtonElement>('#replay-btn')
-  const stop = $<HTMLButtonElement>('#stop-btn')
-  replay.disabled = speaking || !lastNarration || !canVoice()
-  stop.disabled = !speaking || !speechAvailable()
-  replay.textContent = speaking ? '🔊 읽는 중…' : '🔊 다시 듣기'
+  reading = speaking
+  syncVoiceButtons()
 }
 
 /** Tells the wearer whether the voice switch can actually produce sound. */

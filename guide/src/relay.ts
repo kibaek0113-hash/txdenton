@@ -304,15 +304,49 @@ export async function checkRelay(base: unknown, f: FetchLike = defaultFetch): Pr
 }
 
 /**
- * The MacroDroid trigger URL for one line. MacroDroid turns a query parameter
- * into a variable of the same name, so `?text=…` is what its TTS action reads.
+ * The body that asks MacroDroid to stop the line it is reading. The macro
+ * compares the body it stored and runs its “음성 중지” action for this one.
  */
-export function webhookTarget(url: unknown, text: string): string {
-  const base = normalizeWebhookUrl(url)
-  const line = text.trim()
-  if (!base || !line) return ''
-  const sep = base.includes('?') ? '&' : '?'
-  return `${base}${sep}text=${encodeURIComponent(line)}`
+export const STOP_BODY = '__STOP__'
+
+/**
+ * The type the line is sent as. `text/plain` is a CORS-safelisted value, so the
+ * request stays “simple” (no preflight) and the WebView sends it as it is.
+ */
+export const WEBHOOK_CONTENT_TYPE = 'text/plain;charset=UTF-8'
+
+/**
+ * Hands one line to the MacroDroid trigger as the POST **body**.
+ *
+ * 1.0.3 sent `GET <웹훅>?text=…`, and MacroDroid's webhook trigger reads a GET
+ * into `{webhook_query_params}`, so its text variable came out as `"Text"` or
+ * `"text=…"` instead of the narration. A POST whose body is the plain line —
+ * `text/plain` is CORS-safelisted, so this stays a simple request with no
+ * preflight in the Even WebView — lets the macro's “문자열 변수에 본문 저장”
+ * receive the clean UTF-8 text, with no prefix and no URL encoding.
+ *
+ * `no-cors` because the macro only needs the hit: reading a cross-origin answer
+ * is blocked here and nothing uses it.
+ */
+export async function postWebhook(
+  url: unknown,
+  body: string,
+  f: FetchLike = defaultFetch,
+): Promise<RelayAnswer> {
+  const target = normalizeWebhookUrl(url)
+  if (!target) return { ok: false, message: 'MacroDroid 웹훅 주소를 확인해 주세요.' }
+  try {
+    await f(target, {
+      method: 'POST',
+      mode: 'no-cors',
+      cache: 'no-store',
+      headers: { 'Content-Type': WEBHOOK_CONTENT_TYPE },
+      body,
+    })
+    return { ok: true }
+  } catch {
+    return { ok: false, message: 'MacroDroid 웹훅을 부르지 못했습니다. 주소와 인터넷을 확인하세요.' }
+  }
 }
 
 /**
@@ -324,15 +358,18 @@ export async function sendSpeechWebhook(
   text: string,
   f: FetchLike = defaultFetch,
 ): Promise<RelayAnswer> {
-  const target = webhookTarget(url, text)
-  if (!normalizeWebhookUrl(url)) return { ok: false, message: 'MacroDroid 웹훅 주소를 확인해 주세요.' }
-  if (!target) return { ok: false, message: '읽을 해설이 없습니다.' }
-  try {
-    // no-cors: the macro only needs the hit. Reading a cross-origin answer is
-    // blocked in the WebView and nothing here uses it.
-    await f(target, { method: 'GET', mode: 'no-cors', cache: 'no-store' })
-    return { ok: true }
-  } catch {
-    return { ok: false, message: 'MacroDroid 웹훅을 부르지 못했습니다. 주소와 인터넷을 확인하세요.' }
-  }
+  const line = text.trim()
+  if (!line) return { ok: false, message: '읽을 해설이 없습니다.' }
+  return postWebhook(url, line, f)
+}
+
+/**
+ * Cuts a line MacroDroid is already reading. Only the phone can stop its own
+ * speech, so 정지 in the Even WebView sends this instead of giving up.
+ */
+export async function sendStopWebhook(
+  url: unknown,
+  f: FetchLike = defaultFetch,
+): Promise<RelayAnswer> {
+  return postWebhook(url, STOP_BODY, f)
 }

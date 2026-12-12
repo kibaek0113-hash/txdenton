@@ -278,9 +278,11 @@
               placeholder="https://trigger.macrodroid.com/…"
             />
             <small>
-              Even 앱 화면에는 음성 엔진이 없습니다. 이 주소를 넣으면 해설 본문을 웹훅으로 보내고,
-              MacroDroid가 폰의 음성으로 읽어 이어폰으로 들려줍니다. 매크로에서는 <code>{text}</code>
-              값을 TTS로 읽게 해 주세요.
+              Even 앱 화면에는 음성 엔진이 없습니다. 이 주소를 넣으면 해설 본문을 웹훅의 <b>POST 본문</b>(UTF-8
+              텍스트, <code>text=</code> 같은 꼬리표 없음)으로 보내고, MacroDroid가 폰의 음성으로 읽어 이어폰으로
+              들려줍니다. 매크로에서는 트리거의 <b>“문자열 변수에 본문 저장”</b>으로 받은 본문을 TTS로 읽게 해
+              주세요. <b>정지</b> 버튼을 누르면 같은 주소로 본문이 <code>__STOP__</code> 으로 오니, 그때는 음성을
+              중지하는 동작을 넣어 주세요.
             </small>
           </label>
         </fieldset>

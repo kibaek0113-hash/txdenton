@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { TTS_SAMPLE } from '../src/tts'
 import type { GuideResult } from '../src/vision'
 
 const html = readFileSync(join(process.cwd(), 'index.html'), 'utf8')
@@ -419,4 +420,94 @@ describe('📡 화면이 꺼지거나 카메라로 넘어가도 중계 대기는
     expect(await waitFor(() => relayCalls.some((c) => c.url.includes('action=disarm')), 4_000)).toBe(true)
     expect(btn?.dataset.on).toBe('false')
   }, 20_000)
+})
+
+// 1.0.4: the Even app's WebView has no speechSynthesis, so the narration goes to
+// MacroDroid as a POST body, and 정지 posts __STOP__ to the same address. This
+// runs last because it removes the speech engine for the rest of the file.
+describe('🗣️ 음성 엔진이 없는 화면 + MacroDroid 웹훅 (1.0.4)', () => {
+  const hook = 'https://trigger.macrodroid.com/abc/lens'
+
+  interface Post {
+    url: string
+    method?: string
+    body?: unknown
+    headers?: Record<string, string>
+  }
+  const posts: Post[] = []
+
+  function submitSettings(): void {
+    document
+      .querySelector<HTMLFormElement>('#settings-form')
+      ?.dispatchEvent(new Event('submit', { cancelable: true }))
+  }
+
+  it('unlocks the voice controls on save, then reads and stops through POST bodies', async () => {
+    // The Even Android WebView has no speech engine at all.
+    delete (window as unknown as { speechSynthesis?: unknown }).speechSynthesis
+    ;(globalThis as unknown as { fetch: unknown }).fetch = async (
+      input: unknown,
+      init?: { method?: string; body?: unknown; headers?: Record<string, string> },
+    ) => {
+      posts.push({ url: String(input), method: init?.method, body: init?.body, headers: init?.headers })
+      return jsonRes({})
+    }
+
+    // A plain save shows what the screen can do on its own: nothing audible.
+    submitSettings()
+    await flush()
+    const box = document.querySelector<HTMLInputElement>('#set-tts') as HTMLInputElement
+    const test = document.querySelector<HTMLButtonElement>('#tts-test-btn') as HTMLButtonElement
+    expect(box.disabled).toBe(true)
+    expect(test.disabled).toBe(true)
+    expect(document.querySelector('#tts-note')?.textContent).toContain('음성 읽기가 지원되지 않아')
+
+    // Typing the webhook address and pressing 저장 unlocks the controls at once
+    // (1.0.3 required closing and reopening the app).
+    ;(document.querySelector('#set-tts-webhook') as HTMLInputElement).value = hook
+    submitSettings()
+    await flush()
+    expect(box.disabled).toBe(false)
+    expect(box.checked).toBe(true)
+    expect(test.disabled).toBe(false)
+    expect(document.querySelector('#tts-note')?.textContent).toContain('MacroDroid 웹훅')
+
+    // 소리 테스트 hands the sample over as the request body, with no ?text=.
+    posts.length = 0
+    test.click()
+    expect(await waitFor(() => posts.length >= 1, 5_000)).toBe(true)
+    expect(posts[0].url).toBe(hook)
+    expect(posts[0].method).toBe('POST')
+    expect(posts[0].body).toBe(TTS_SAMPLE)
+    expect(posts[0].url).not.toContain('text=')
+    expect(posts[0].headers?.['Content-Type']).toBe('text/plain;charset=UTF-8')
+
+    // A line is being read by the phone, so 정지 is live — in the Even WebView.
+    const stop = document.querySelector<HTMLButtonElement>('#stop-btn') as HTMLButtonElement
+    expect(await waitFor(() => stop.disabled === false, 5_000)).toBe(true)
+
+    // 정지 cuts it by posting __STOP__ to the same address.
+    stop.click()
+    expect(await waitFor(() => posts.some((p) => p.body === '__STOP__'), 5_000)).toBe(true)
+    const stopPost = posts.find((p) => p.body === '__STOP__') as Post
+    expect(stopPost.url).toBe(hook)
+    expect(stopPost.method).toBe('POST')
+
+    // A photo's narration leaves as the clean body, ready for the macro's
+    // “문자열 변수에 본문 저장”.
+    posts.length = 0
+    sendPhoto()
+    expect(
+      await waitFor(
+        () => posts.some((p) => typeof p.body === 'string' && p.body.includes('모나리자')),
+        15_000,
+      ),
+    ).toBe(true)
+    const narration = posts.find((p) => typeof p.body === 'string' && p.body.includes('모나리자')) as Post
+    expect(narration.url).toBe(hook)
+    expect(narration.method).toBe('POST')
+    expect(narration.body).toBe(RESULT.narration)
+    expect(narration.url).not.toContain('text=')
+    expect(document.querySelector('#capture-note')?.textContent).toContain('MacroDroid 웹훅')
+  }, 40_000)
 })

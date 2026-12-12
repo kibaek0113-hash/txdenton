@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   MIN_TOKEN_LENGTH,
   RELAY_ARM_SECONDS,
+  STOP_BODY,
+  WEBHOOK_CONTENT_TYPE,
   armRelay,
   armUrl,
   checkRelay,
@@ -15,9 +17,10 @@ import {
   photoUrl,
   pollRelay,
   pollUrl,
+  postWebhook,
   relayEndpoint,
   sendSpeechWebhook,
-  webhookTarget,
+  sendStopWebhook,
   type FetchLike,
 } from '../src/relay'
 
@@ -295,22 +298,69 @@ describe('checkRelay', () => {
 describe('MacroDroid webhook', () => {
   const hook = 'https://trigger.macrodroid.com/abc/lens'
 
-  it('hands the line over as the text parameter', () => {
-    expect(webhookTarget(hook, '모나리자입니다')).toBe(
-      `${hook}?text=${encodeURIComponent('모나리자입니다')}`,
-    )
-    expect(webhookTarget(`${hook}?x=1`, '안녕')).toBe(`${hook}?x=1&text=${encodeURIComponent('안녕')}`)
-    expect(webhookTarget(hook, '   ')).toBe('')
-    expect(webhookTarget('', '안녕')).toBe('')
+  function calls(f: FetchLike): [string, RequestInit][] {
+    return (f as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls
+  }
+
+  it('sends the line as a plain POST body, not a query parameter', async () => {
+    const f = stubFetch([{ ok: true }])
+    const r = await sendSpeechWebhook(hook, '  모나리자입니다  ', f)
+    expect(r.ok).toBe(true)
+    const [url, init] = calls(f)[0]
+    // 1.0.3 put the line in `?text=…`, which MacroDroid read back as "Text" /
+    // "text=…" through {webhook_query_params}.
+    expect(url).toBe(hook)
+    expect(url).not.toContain('text=')
+    expect(init.method).toBe('POST')
+    expect(init.body).toBe('모나리자입니다')
+    // A CORS-safelisted type keeps this a simple request: no preflight in the
+    // Even WebView, and the macro can store the raw UTF-8 text.
+    expect((init.headers as Record<string, string>)['Content-Type']).toBe(WEBHOOK_CONTENT_TYPE)
+    expect(WEBHOOK_CONTENT_TYPE.startsWith('text/plain')).toBe(true)
+    expect(init.mode).toBe('no-cors')
   })
 
-  it('sends it without waiting for an answer the WebView cannot read', async () => {
+  it('posts once per line, with no URL encoding left to unescape', async () => {
     const f = stubFetch([{ ok: true }])
-    const r = await sendSpeechWebhook(hook, '모나리자입니다', f)
+    await sendSpeechWebhook(hook, '1503년작 · 루브르 소장 & 희미한 미소 100%', f)
+    const [, init] = calls(f)[0]
+    expect(init.body).toBe('1503년작 · 루브르 소장 & 희미한 미소 100%')
+    expect(calls(f)).toHaveLength(1)
+  })
+
+  it('sends __STOP__ to cut a line MacroDroid is reading', async () => {
+    expect(STOP_BODY).toBe('__STOP__')
+    const f = stubFetch([{ ok: true }])
+    const r = await sendStopWebhook(hook, f)
     expect(r.ok).toBe(true)
-    const [url, init] = (f as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls[0]
-    expect(url).toContain(`text=${encodeURIComponent('모나리자입니다')}`)
-    expect(init.mode).toBe('no-cors')
+    const [url, init] = calls(f)[0]
+    expect(url).toBe(hook)
+    expect(init.method).toBe('POST')
+    expect(init.body).toBe('__STOP__')
+  })
+
+  it('refuses an empty line and an address it cannot use', async () => {
+    const f = stubFetch([{ ok: true }])
+    const empty = await sendSpeechWebhook(hook, '   ', f)
+    expect(empty.ok).toBe(false)
+    expect(empty.message).toContain('읽을 해설이 없습니다')
+    expect(calls(f)).toHaveLength(0)
+
+    const noUrl = await sendSpeechWebhook('', '모나리자입니다', f)
+    expect(noUrl.ok).toBe(false)
+    expect(noUrl.message).toContain('웹훅 주소')
+
+    const noUrlStop = await sendStopWebhook('', f)
+    expect(noUrlStop.ok).toBe(false)
+    expect(noUrlStop.message).toContain('웹훅 주소')
+    expect(calls(f)).toHaveLength(0)
+  })
+
+  it('adds the scheme to a pasted host and keeps its own path and query', async () => {
+    const f = stubFetch([{ ok: true }])
+    const withQuery = 'trigger.macrodroid.com/abc/lens?x=1'
+    await sendSpeechWebhook(withQuery, '안녕', f)
+    expect(calls(f)[0][0]).toBe(`https://${withQuery}`)
   })
 
   it('reports a webhook it could not call', async () => {
@@ -320,6 +370,12 @@ describe('MacroDroid webhook', () => {
     const r = await sendSpeechWebhook(hook, '모나리자입니다', offline)
     expect(r.ok).toBe(false)
     expect(r.message).toContain('웹훅')
-    expect((await sendSpeechWebhook('', '모나리자입니다', offline)).ok).toBe(false)
+    expect((await sendStopWebhook(hook, offline)).ok).toBe(false)
+  })
+
+  it('postWebhook carries whatever body it is given and reports no answer', async () => {
+    const f = stubFetch([{ ok: true }])
+    expect(await postWebhook(hook, STOP_BODY, f)).toEqual({ ok: true })
+    expect(calls(f)[0][1].body).toBe(STOP_BODY)
   })
 })

@@ -247,6 +247,8 @@ describe('phone screen', () => {
     const { handlers } = mount()
     showResult(entry())
     document.querySelector<HTMLButtonElement>('#replay-btn')?.click()
+    // 정지 is live while a line is being read.
+    setTtsBusy(true)
     document.querySelector<HTMLButtonElement>('#stop-btn')?.click()
     document.querySelector<HTMLButtonElement>('#tts-test-btn')?.click()
     expect(handlers.onReplay).toHaveBeenCalled()
@@ -626,5 +628,65 @@ describe('a MacroDroid webhook where there is no speech engine', () => {
   it('still tells the truth when no webhook is set', () => {
     mount()
     expect(document.querySelector<HTMLInputElement>('#set-tts')?.disabled).toBe(true)
+  })
+
+  it('unlocks 해설 자동 읽기, 소리 테스트 and 정지 the moment the webhook is saved (1.0.4)', () => {
+    const { handlers } = mount()
+    const box = document.querySelector<HTMLInputElement>('#set-tts') as HTMLInputElement
+    const test = document.querySelector<HTMLButtonElement>('#tts-test-btn') as HTMLButtonElement
+    expect(box.disabled).toBe(true)
+    expect(test.disabled).toBe(true)
+
+    // The wearer types the address in Settings and presses 저장: 1.0.3 left the
+    // controls greyed out until the app was closed and opened again.
+    ;(document.querySelector('#set-tts-webhook') as HTMLInputElement).value =
+      hook.ttsWebhookUrl
+    document
+      .querySelector<HTMLFormElement>('#settings-form')
+      ?.dispatchEvent(new Event('submit', { cancelable: true }))
+    const saved = handlers.onSave.mock.calls[0][0] as Settings
+    expect(saved.ttsWebhookUrl).toBe(hook.ttsWebhookUrl)
+
+    // What the app does with the saved form: persist, then sync the screen.
+    syncSettings(saved)
+    expect(box.disabled).toBe(false)
+    expect(box.checked).toBe(true)
+    expect(test.disabled).toBe(false)
+    expect(document.querySelector('#tts-note')?.textContent).toContain('MacroDroid 웹훅')
+    expect(document.querySelector('#tts-note')?.getAttribute('data-kind')).not.toBe('error')
+  })
+
+  it('leaves 정지 usable in the Even WebView while a line can be cut', () => {
+    mount(hook)
+    const stop = document.querySelector<HTMLButtonElement>('#stop-btn') as HTMLButtonElement
+    // Nothing has been read yet.
+    expect(stop.disabled).toBe(true)
+    showResult(entry())
+    expect(stop.disabled).toBe(false)
+    // MacroDroid cannot report that it finished, so the line stays stoppable
+    // after the app's own estimate runs out.
+    setTtsBusy(true)
+    expect(stop.disabled).toBe(false)
+    setTtsBusy(false)
+    expect(stop.disabled).toBe(false)
+  })
+
+  it('passes a 정지 tap to the app so it can post __STOP__', () => {
+    const { handlers } = mount(hook)
+    showResult(entry())
+    document.querySelector<HTMLButtonElement>('#stop-btn')?.click()
+    expect(handlers.onStop).toHaveBeenCalled()
+  })
+
+  it('locks the voice controls again when the webhook address is cleared', () => {
+    const base = { ...DEFAULT_SETTINGS, groqKey: 'gsk_KEY' }
+    mount(hook)
+    showResult(entry())
+    syncSettings(base)
+    expect(document.querySelector<HTMLInputElement>('#set-tts')?.disabled).toBe(true)
+    expect(document.querySelector<HTMLButtonElement>('#tts-test-btn')?.disabled).toBe(true)
+    expect(document.querySelector<HTMLButtonElement>('#stop-btn')?.disabled).toBe(true)
+    expect(document.querySelector<HTMLButtonElement>('#replay-btn')?.disabled).toBe(true)
+    expect(document.querySelector('#tts-note')?.textContent).toBe(NO_SPEECH_TEXT)
   })
 })
