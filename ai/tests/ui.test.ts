@@ -328,3 +328,90 @@ describe('phone screen', () => {
     expect(lensGeometry().maxLines).toBe(9)
   })
 })
+
+// 1.0.3: the Even app's WebView has no speech engine, so a MacroDroid webhook is
+// the only voice this screen has. These tests drive that switch through the real
+// settings form.
+describe('a MacroDroid webhook where there is no speech engine', () => {
+  const hook = 'https://trigger.macrodroid.com/abc/voice'
+
+  function removeSpeech() {
+    delete (window as unknown as { speechSynthesis?: unknown }).speechSynthesis
+    delete (globalThis as unknown as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance
+  }
+
+  function submitSettings() {
+    document
+      .querySelector('#settings-form')
+      ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  }
+
+  it('unlocks 이어폰으로 읽어 주기, 소리 테스트 and 정지 the moment the webhook is saved', () => {
+    removeSpeech()
+    const { handlers } = mount()
+    const box = document.querySelector('#set-tts') as HTMLInputElement
+    const test = document.querySelector('#tts-test-btn') as HTMLButtonElement
+    expect(box.disabled).toBe(true)
+    expect(test.disabled).toBe(true)
+
+    // The wearer types the trigger address and presses 저장 — no restart.
+    ;(document.querySelector('#set-tts-webhook') as HTMLInputElement).value = hook
+    submitSettings()
+    const saved = handlers.onSave.mock.calls[0][0] as Settings
+    expect(saved.ttsWebhookUrl).toBe(hook)
+
+    // What the app does with the saved form.
+    syncSettings(saved)
+    expect(box.disabled).toBe(false)
+    expect(box.checked).toBe(true)
+    expect(test.disabled).toBe(false)
+    expect(document.querySelector('#tts-note')?.textContent).toContain('MacroDroid 웹훅')
+    expect(document.querySelector('#tts-note')?.getAttribute('data-kind')).not.toBe('error')
+  })
+
+  it('adds the scheme to a pasted trigger host and saves it', () => {
+    const { handlers } = mount()
+    ;(document.querySelector('#set-tts-webhook') as HTMLInputElement).value =
+      'trigger.macrodroid.com/abc/voice'
+    submitSettings()
+    const saved = handlers.onSave.mock.calls[0][0] as Settings
+    expect(saved.ttsWebhookUrl).toBe(hook)
+  })
+
+  it('leaves 다시 듣기 and 정지 usable while there is an answer to read or cut', () => {
+    removeSpeech()
+    mount({ ttsWebhookUrl: hook })
+    showAnswer({ headline: '다낭은 선선해요', lines: ['낮에는 27도'], detail: '얇은 긴팔을 챙기세요.' }, 'Groq · gpt')
+    const replay = document.querySelector('#replay-btn') as HTMLButtonElement
+    const stop = document.querySelector('#stop-btn') as HTMLButtonElement
+    expect(replay.disabled).toBe(false)
+    expect(stop.disabled).toBe(false)
+    expect(document.querySelector('#answer-note')?.textContent).toContain('MacroDroid 웹훅')
+
+    setTtsBusy(true)
+    expect(document.querySelector('#replay-btn')?.textContent).toContain('읽는 중')
+    expect(stop.disabled).toBe(false)
+    // MacroDroid cannot report that it finished, so the line stays stoppable.
+    setTtsBusy(false)
+    expect(stop.disabled).toBe(false)
+  })
+
+  it('passes a 정지 tap to the app so it can post __STOP__', () => {
+    removeSpeech()
+    const { handlers } = mount({ ttsWebhookUrl: hook })
+    showAnswer({ headline: '답', lines: [], detail: '' }, 'Groq · gpt')
+    document.querySelector<HTMLButtonElement>('#stop-btn')?.click()
+    expect(handlers.onStop).toHaveBeenCalled()
+  })
+
+  it('locks the voice controls again when the webhook address is cleared', () => {
+    removeSpeech()
+    mount({ ttsWebhookUrl: hook })
+    showAnswer({ headline: '답', lines: [], detail: '' }, 'Groq · gpt')
+    syncSettings({ ...DEFAULT_SETTINGS, groqKey: 'gsk' })
+    expect((document.querySelector('#set-tts') as HTMLInputElement).disabled).toBe(true)
+    expect((document.querySelector('#tts-test-btn') as HTMLButtonElement).disabled).toBe(true)
+    expect((document.querySelector('#replay-btn') as HTMLButtonElement).disabled).toBe(true)
+    expect((document.querySelector('#stop-btn') as HTMLButtonElement).disabled).toBe(true)
+  })
+})

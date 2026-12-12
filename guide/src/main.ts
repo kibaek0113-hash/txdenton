@@ -564,8 +564,13 @@ glasses.onInput((input) => {
     else if (liveOn) void shoot()
     else void nextPage()
   } else if (input === 'doubleTap') {
-    const latest = history.latest()
-    if (latest) speakNarration(latest, true)
+    // Double tap is 정지 (1.0.4, at the wearer's request): the narration is in
+    // the earphones and the phone is out of reach, so one gesture cuts it —
+    // locally, or by posting __STOP__ to MacroDroid in the Even app. It used to
+    // read the last line again; that is now the phone's 다시 듣기 button.
+    // A single tap still turns the page: the two gestures arrive as their own
+    // events (DOUBLE_CLICK_EVENT vs CLICK_EVENT), so nothing is swallowed here.
+    stopVoice()
   } else if (input === 'foregroundExit') {
     onScreenHidden()
   } else if (input === 'foregroundEnter') {

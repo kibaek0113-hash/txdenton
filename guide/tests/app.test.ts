@@ -99,6 +99,8 @@ class FakeUtterance {
 }
 
 const spoken: FakeUtterance[] = []
+/** How many times the engine was cancelled (정지), counted for the double tap. */
+let cancelled = 0
 
 function flush(times = 6): Promise<void> {
   let p = Promise.resolve()
@@ -155,7 +157,9 @@ beforeAll(async () => {
       // narration as "waiting".
       setTimeout(() => u.onend?.(), 0)
     },
-    cancel: () => {},
+    cancel: () => {
+      cancelled += 1
+    },
   }
   ;(globalThis as unknown as { SpeechSynthesisUtterance: unknown }).SpeechSynthesisUtterance =
     FakeUtterance
@@ -243,11 +247,24 @@ describe('a photo becomes an explanation', () => {
     expect(gl.status).toMatch(/2\/2/)
   })
 
-  it('reads the explanation again on a double tap', async () => {
-    const count = spoken.length
+  it('stops the narration on a double tap instead of reading it again (1.0.4)', async () => {
+    const reads = spoken.length
+    const cancels = cancelled
+    // The wearer hears the narration in the earbuds and taps the temple twice.
     for (const cb of gl.inputs) cb('doubleTap')
     await flush()
-    expect(spoken.length).toBe(count + 1)
+    expect(spoken.length).toBe(reads)
+    expect(cancelled).toBeGreaterThan(cancels)
+    // The line is still on the card: 다시 듣기 on the phone brings it back, and
+    // the replay button says so rather than claiming to be reading.
+    expect(document.querySelector('#replay-btn')?.textContent).toContain('다시 듣기')
+    expect(document.querySelector<HTMLButtonElement>('#replay-btn')?.disabled).toBe(false)
+
+    // 정지 took the double tap only: one tap still turns the lens page.
+    const shown = gl.status
+    for (const cb of gl.inputs) cb('tap')
+    await flush()
+    expect(gl.status).not.toBe(shown)
   })
 })
 
@@ -509,5 +526,20 @@ describe('🗣️ 음성 엔진이 없는 화면 + MacroDroid 웹훅 (1.0.4)', (
     expect(narration.body).toBe(RESULT.narration)
     expect(narration.url).not.toContain('text=')
     expect(document.querySelector('#capture-note')?.textContent).toContain('MacroDroid 웹훅')
+
+    // A double tap on the temple (or the R1 ring) cuts the line too: the Even
+    // WebView has no engine to cancel, so the same __STOP__ body goes out.
+    posts.length = 0
+    for (const cb of gl.inputs) cb('doubleTap')
+    expect(await waitFor(() => posts.some((p) => p.body === '__STOP__'), 5_000)).toBe(true)
+    const tappedStop = posts.find((p) => p.body === '__STOP__') as Post
+    expect(tappedStop.url).toBe(hook)
+    expect(tappedStop.method).toBe('POST')
+
+    // ...and a single tap still turns the page: the stop gesture did not eat it.
+    const shown = gl.status
+    for (const cb of gl.inputs) cb('tap')
+    await flush()
+    expect(gl.status).not.toBe(shown)
   }, 40_000)
 })

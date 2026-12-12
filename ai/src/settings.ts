@@ -1,6 +1,7 @@
 import { GEMINI_CHAT_MODEL, GROQ_CHAT_MODEL } from './ask'
 import { DEEPGRAM_STT_MODEL, GROQ_STT_MODEL } from './stt'
 import { DEFAULT_TTS_RATE, MAX_TTS_RATE, MIN_TTS_RATE } from './tts'
+import { normalizeWebhookUrl } from './webhook'
 
 export type MicSource = 'phone' | 'glasses' | 'browser'
 
@@ -40,6 +41,11 @@ export interface Settings {
   ttsOn: boolean
   /** Speaking rate for the answer. */
   ttsRate: number
+  /**
+   * MacroDroid trigger URL that speaks the answer when this WebView cannot
+   * (the Even app blocks `speechSynthesis`). '' = the webhook is off.
+   */
+  ttsWebhookUrl: string
 }
 
 export const SETTINGS_KEY = 'even-ai-voice.settings.v1'
@@ -66,6 +72,8 @@ export const DEFAULT_SETTINGS: Settings = {
   // The wearer asked for the answer to arrive in their earphones by default.
   ttsOn: true,
   ttsRate: DEFAULT_TTS_RATE,
+  // Empty: the MacroDroid route is opt-in, like the guide app's.
+  ttsWebhookUrl: '',
 }
 
 /**
@@ -117,6 +125,7 @@ export function parseSettings(raw: string | null | undefined): Settings {
     s.ttsOn = s.ttsOn !== false
     if (typeof s.ttsRate !== 'number' || !Number.isFinite(s.ttsRate)) s.ttsRate = DEFAULT_TTS_RATE
     s.ttsRate = Math.min(MAX_TTS_RATE, Math.max(MIN_TTS_RATE, s.ttsRate))
+    s.ttsWebhookUrl = normalizeWebhookUrl(obj.ttsWebhookUrl)
     return s
   } catch {
     return { ...DEFAULT_SETTINGS }

@@ -27,7 +27,9 @@ export const BODY_NAME = 'body'
 
 /**
  * A tap on the temple, a tap on the R1 ring, and (on firmware that sends it) a
- * double tap all arrive here.
+ * double tap all arrive here. A tap turns the lens page (or is the shutter), a
+ * double tap is 정지: it stops the narration in the earphones, and in the Even
+ * app it makes the app post __STOP__ to the MacroDroid webhook.
  */
 export type GlassesInput = 'tap' | 'doubleTap' | 'foregroundExit' | 'foregroundEnter'
 
@@ -118,6 +120,12 @@ function classify(eventType: OsEventTypeList | undefined, present: boolean): Gla
   if (eventType === OsEventTypeList.FOREGROUND_ENTER_EVENT) return 'foregroundEnter'
   return null
 }
+
+/**
+ * The same mapping, named for tests: one tap is one event and a double tap is a
+ * separate one, so 정지 on a double tap can never eat a page turn.
+ */
+export const classifyInput = classify
 
 export class RealGlasses implements Glasses {
   readonly isReal = true

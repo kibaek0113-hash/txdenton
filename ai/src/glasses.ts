@@ -29,6 +29,11 @@ export const BODY_ID = 2
 export const BODY_NAME = 'body'
 
 export type GlassesInput = 'tap' | 'doubleTap' | 'foregroundExit' | 'foregroundEnter'
+// 'tap'            one tap on the temple or the R1 ring: ask, or turn the page
+// 'doubleTap'      two quick taps: 정지, which stops the answer in the earphones
+//                  (in the Even app the app posts __STOP__ to the MacroDroid
+//                  webhook instead of cancelling an engine it does not have)
+// 'foregroundExit' / 'foregroundEnter'  the app leaving / returning to screen
 
 /** Result of opening a microphone, including which route actually works. */
 export interface MicStart {
@@ -153,6 +158,12 @@ function classify(eventType: OsEventTypeList | undefined, present: boolean): Gla
   if (eventType === OsEventTypeList.FOREGROUND_ENTER_EVENT) return 'foregroundEnter'
   return null
 }
+
+/**
+ * The same mapping, named for tests: one tap is one event and a double tap is a
+ * separate one, so 정지 on a double tap can never eat a page turn.
+ */
+export const classifyInput = classify
 
 export class RealGlasses implements Glasses {
   readonly isReal = true

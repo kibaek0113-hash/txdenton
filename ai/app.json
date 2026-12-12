@@ -2,7 +2,7 @@
   "package_id": "com.gyeongmindamu.evenaivoice",
   "edition": "202601",
   "name": "Even AI Voice",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [
@@ -16,11 +16,12 @@
     },
     {
       "name": "network",
-      "desc": "Sends the recorded question to Groq Whisper or Deepgram for speech recognition, then sends the question and the recent conversation to Groq or Gemini for a short Korean answer.",
+      "desc": "Sends the recorded question to Groq Whisper or Deepgram for speech recognition, then sends the question and the recent conversation to Groq or Gemini for a short Korean answer, and can hand the answer to the wearer's own MacroDroid webhook so the phone speaks it when the Even WebView cannot.",
       "whitelist": [
         "https://api.groq.com",
         "https://api.deepgram.com",
-        "https://generativelanguage.googleapis.com"
+        "https://generativelanguage.googleapis.com",
+        "https://trigger.macrodroid.com"
       ]
     }
   ],

@@ -20,7 +20,7 @@
 
     <p id="preview-note" class="note" hidden>
       브라우저 미리보기예요. 실제 안경 대신 아래 “렌즈 미리보기”에 답이 나오고, 이 기기의 마이크를 씁니다.
-      미리보기를 한 번 누르면 안경 다리 탭, 두 번 누르면 두 번 탭과 같아요.
+      미리보기를 한 번 누르면 안경 다리 탭(다음 장), 두 번 누르면 두 번 탭(읽기 정지)과 같아요.
     </p>
 
     <section class="card talk">
@@ -43,7 +43,7 @@
         />
         <button id="ask-btn" class="ghost" type="submit">보내기</button>
       </form>
-      <p id="ask-note" class="note">안경 다리 한 번: 말하기 · 답변 넘기기, 두 번: 다시 듣기.</p>
+      <p id="ask-note" class="note">안경 다리 한 번: 말하기 · 답변 넘기기, 두 번: 읽기 정지.</p>
     </section>
 
     <section id="answer-card" class="card answer" hidden>
@@ -74,6 +74,10 @@
         <button id="tts-test-btn" class="ghost" type="button">🔊 소리 테스트</button>
       </div>
       <p id="tts-note" class="note"></p>
+      <small>
+        Even 앱 화면에는 음성 엔진이 없어, 아래 <b>MacroDroid 이어폰 읽기 웹훅</b> 주소를 넣으면 폰의 음성으로
+        답을 읽어요. 안경(또는 R1 링)을 <b>두 번</b> 톡 누르면 이어폰 답변이 멈춥니다.
+      </small>
     </section>
 
     <section class="card convo">
@@ -240,6 +244,24 @@
           <input id="set-silence" type="range" min="600" max="2500" step="100" />
         </label>
 
+        <label>
+          MacroDroid 이어폰 읽기 웹훅 주소 (선택)
+          <input
+            id="set-tts-webhook"
+            type="url"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="https://trigger.macrodroid.com/…"
+          />
+          <small>
+            Even 앱 화면에는 음성 엔진이 없습니다. 이 주소를 넣으면 답변 본문을 웹훅의 <b>POST 본문</b>(UTF-8
+            텍스트, <code>text=</code> 같은 꼬리표 없음)으로 보내고, MacroDroid가 폰의 음성으로 읽어 이어폰으로
+            들려줍니다. 매크로에서는 트리거의 <b>“문자열 변수에 본문 저장”</b>으로 받은 본문을 TTS로 읽게 해 주세요.
+            <b>정지</b>(또는 안경 두 번 톡)를 누르면 같은 주소로 본문이 <code>__STOP__</code> 으로 오니, 그때는
+            음성을 중지하는 동작을 넣어 주세요.
+          </small>
+        </label>
+
         <button type="submit" class="primary">저장</button>
         <p id="save-note" class="note"></p>
       </form>
@@ -247,13 +269,14 @@
 
     <details id="lens-box" class="card">
       <summary>렌즈 미리보기</summary>
-      <div id="lens-preview" title="클릭: 안경 다리 탭 · 더블클릭: 두 번 탭">
+      <div id="lens-preview" title="클릭: 안경 다리 탭(다음 장) · 더블클릭: 두 번 탭(읽기 정지)">
         <div class="lens-status"></div>
         <div class="lens-body"></div>
       </div>
       <small>
         렌즈는 576×288 픽셀이고 한 화면에 9줄까지 들어가요. 요약과 핵심 줄이 먼저 뜨고, 길면 여러 장으로 나뉘어
         안경 다리를 톡 누를 때마다 다음 장으로 넘어갑니다. 마지막 장에서 한 번 더 누르면 바로 또 물어볼 수 있어요.
+        <b>두 번</b> 톡 누르면 이어폰 답변이 멈춥니다(Even 앱에서는 MacroDroid로 정지 신호가 갑니다).
       </small>
     </details>
 

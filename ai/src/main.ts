@@ -29,8 +29,9 @@ import {
   transcribeGroq,
   usableTranscript,
 } from './stt'
-import { isSpeaking, speak, speechAvailable, stopSpeaking, testSpeak } from './tts'
+import { NO_TTS_TEXT, TTS_SAMPLE, isSpeaking, speak, speechAvailable, stopSpeaking, testSpeak } from './tts'
 import * as ui from './ui'
+import { normalizeWebhookUrl, sendSpeechWebhook, sendStopWebhook } from './webhook'
 import { startWebSpeech, webSpeechSupported, type WebSpeechHandle } from './web-speech'
 
 const glasses = await connectGlasses()
@@ -81,8 +82,7 @@ let micStartedAt = 0
 
 const PROVIDER: Record<AskResult['provider'], string> = { groq: 'Groq', gemini: 'Gemini' }
 
-const HINT =
-  '안경 다리 한 번: 말하기 · 답변 넘기기, 두 번: 다시 듣기.'
+const HINT = '안경 다리 한 번: 말하기 · 답변 넘기기, 두 번: 읽기 정지.'
 
 // ── Lens ────────────────────────────────────────────────────────────────────
 async function paintLens(statusText: string, body: string): Promise<void> {
@@ -135,22 +135,91 @@ function watchVoice(): void {
 }
 
 function speakAnswer(answer: AskResult): void {
-  if (!speechAvailable()) return
-  if (!speak(narrationFor(answer), settings.ttsRate)) {
-    ui.showTtsTest({ ok: false, message: '소리를 재생하지 못했어요. 휴대폰 음량을 확인해 주세요.' })
+  if (speechAvailable()) {
+    if (!speak(narrationFor(answer), settings.ttsRate)) {
+      ui.showTtsTest({ ok: false, message: '소리를 재생하지 못했어요. 휴대폰 음량을 확인해 주세요.' })
+      return
+    }
+    ui.setTtsBusy(true)
+    watchVoice()
     return
   }
-  ui.setTtsBusy(true)
-  watchVoice()
+  // This WebView has no speech engine (Even app). MacroDroid can still speak
+  // with the phone's own voice, so the answer goes out through the webhook.
+  void speakThroughWebhook(narrationFor(answer))
 }
 
-function stopVoice(): void {
+// ── MacroDroid reading ──────────────────────────────────────────────────────
+// The webhook hands the line to MacroDroid, which speaks with the phone's own
+// voice. Nothing comes back from it, so “reading” is estimated from the length
+// of the line (the rule the local engine's watchdog uses) and ended early by
+// 정지 or a double tap, which post __STOP__ to the same address.
+/** True while MacroDroid is (probably) still reading the line we handed over. */
+let webhookSpeaking = false
+let webhookTimer: ReturnType<typeof setTimeout> | null = null
+/** No line needs credit for longer than this, however slowly it is read. */
+const WEBHOOK_READ_MAX_MS = 90_000
+/** Bumped by every stop, so a line still in flight can be cancelled on arrival. */
+let voiceEpoch = 0
+
+function clearWebhookTimer(): void {
+  if (webhookTimer) clearTimeout(webhookTimer)
+  webhookTimer = null
+}
+
+function markWebhookSpeaking(text: string): void {
+  clearWebhookTimer()
+  webhookSpeaking = true
+  const ms =
+    Math.min(WEBHOOK_READ_MAX_MS, Math.max(4000, text.length * 220)) / settings.ttsRate + 2000
+  webhookTimer = setTimeout(() => {
+    webhookTimer = null
+    webhookSpeaking = false
+    ui.setTtsBusy(false)
+  }, ms)
+  ui.setTtsBusy(true)
+}
+
+async function speakThroughWebhook(text: string): Promise<void> {
+  const hook = normalizeWebhookUrl(settings.ttsWebhookUrl)
+  if (!hook) return
+  const epoch = voiceEpoch
+  const result = await sendSpeechWebhook(hook, text)
+  if (!result.ok) {
+    ui.showTtsTest({ ok: false, message: result.message ?? 'MacroDroid 웹훅을 부르지 못했어요.' })
+    return
+  }
+  // 정지 (or a double tap) came while the request was in flight: the line must
+  // not start playing after the wearer already stopped it.
+  if (epoch !== voiceEpoch) {
+    void sendStopWebhook(hook)
+    return
+  }
+  markWebhookSpeaking(text)
+}
+
+/**
+ * Stops the voice: this screen's engine, and MacroDroid when it is the one
+ * reading (only the phone can stop its own speech, so it gets __STOP__).
+ * `keepWebhook` is for leaving the screen, where that speech should carry on in
+ * the wearer's ear with the phone in a pocket.
+ */
+function stopVoice(keepWebhook = false): void {
+  if (keepWebhook && webhookSpeaking) return
   stopSpeaking()
   if (voiceTimer) {
     clearInterval(voiceTimer)
     voiceTimer = null
   }
+  const wasWebhook = webhookSpeaking
+  webhookSpeaking = false
+  voiceEpoch += 1
+  clearWebhookTimer()
   ui.setTtsBusy(false)
+  if (wasWebhook && !speechAvailable()) {
+    const hook = normalizeWebhookUrl(settings.ttsWebhookUrl)
+    if (hook) void sendStopWebhook(hook)
+  }
 }
 
 function replay(): void {
@@ -413,8 +482,8 @@ async function ask(text: string, viaVoice: boolean): Promise<void> {
     ui.showAnswer(answer, meta)
     ui.setAskNote(
       pages.length > 1
-        ? '안경 다리 한 번: 다음 장 · 마지막 장에서 한 번 더: 또 묻기'
-        : '안경 다리 한 번: 또 묻기 · 두 번: 다시 듣기',
+        ? '안경 다리 한 번: 다음 장 · 마지막 장에서 한 번 더: 또 묻기 · 두 번: 읽기 정지'
+        : '안경 다리 한 번: 또 묻기 · 두 번: 읽기 정지',
     )
     ui.setStatus('ok', meta)
     setPhase('answer')
@@ -455,10 +524,18 @@ glasses.onInput((input) => {
     else if (phase === 'answer') void nextPage()
     else void startListening()
   } else if (input === 'doubleTap') {
-    replay()
+    // Double tap is 정지 (1.0.3, at the wearer's request): the answer is in the
+    // earphones and the phone is out of reach, so one gesture cuts it — here, or
+    // by posting __STOP__ to MacroDroid in the Even app. It used to read the
+    // answer again; that is now the phone's 다시 듣기 button. A single tap still
+    // turns the page: the two gestures arrive as their own events
+    // (DOUBLE_CLICK_EVENT vs CLICK_EVENT).
+    stopVoice()
   } else if (input === 'foregroundExit') {
     void cancelListening()
-    stopVoice()
+    // MacroDroid speaks through the phone itself, so a locked screen does not
+    // cut its line: the wearer is listening with the phone in a pocket.
+    stopVoice(true)
   }
 })
 
@@ -522,6 +599,18 @@ ui.mountUi(settings, glasses.isReal, {
   onReplay: () => replay(),
   onStop: () => stopVoice(),
   onTtsTest: () => {
+    if (!speechAvailable()) {
+      if (!normalizeWebhookUrl(settings.ttsWebhookUrl)) {
+        ui.showTtsTest({ ok: false, message: NO_TTS_TEXT })
+        return
+      }
+      ui.showTtsTest({
+        ok: true,
+        message: 'MacroDroid 웹훅으로 소리 테스트를 보냈어요. 2~3초 뒤 이어폰에서 들리는지 확인해 주세요.',
+      })
+      void speakThroughWebhook(TTS_SAMPLE)
+      return
+    }
     const r = testSpeak(settings.ttsRate)
     ui.showTtsTest(r)
     if (r.ok) watchVoice()
