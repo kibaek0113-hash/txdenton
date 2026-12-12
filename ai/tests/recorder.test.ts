@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
+  DEFAULT_SILENCE_MS,
   MAX_RECORD_MS,
   Recorder,
+  TRAILING_TAIL_MS,
   pcmToInt16,
   rms,
   SAMPLE_RATE,
+  trimTrailingSilence,
 } from '../src/recorder'
 
 /** 100 ms of a steady tone at `amp`. */
@@ -93,3 +96,52 @@ describe('Recorder', () => {
 function chunkZero(): Uint8Array {
   return new Uint8Array(new Int16Array(1600).buffer)
 }
+
+function tone(amp: number, ms: number): Int16Array {
+  return new Int16Array(Math.round((SAMPLE_RATE * ms) / 1000)).fill(amp)
+}
+
+function concat(...parts: Int16Array[]): Int16Array {
+  const out = new Int16Array(parts.reduce((n, p) => n + p.length, 0))
+  let off = 0
+  for (const p of parts) {
+    out.set(p, off)
+    off += p.length
+  }
+  return out
+}
+
+describe('trimTrailingSilence', () => {
+  const speech = Math.round((SAMPLE_RATE * 400) / 1000)
+  const tail = Math.round((SAMPLE_RATE * TRAILING_TAIL_MS) / 1000)
+
+  it('cuts Bluetooth hiss after the last word, keeping a short tail', () => {
+    const pcm = concat(tone(1500, 400), tone(10, 600))
+    const out = trimTrailingSilence(pcm)
+    expect(out.length).toBeLessThan(pcm.length)
+    expect(out.length).toBeGreaterThanOrEqual(speech)
+    // 400 ms of speech + the 200 ms pad, give or take one 20 ms frame.
+    expect(out.length).toBeLessThanOrEqual(speech + tail + Math.round(SAMPLE_RATE * 0.02))
+  })
+
+  it('leaves a recording that is still loud at the end alone', () => {
+    const pcm = tone(1500, 400)
+    expect(trimTrailingSilence(pcm)).toBe(pcm)
+  })
+
+  it('leaves a recording with no speech alone, so “too short” still sees it', () => {
+    const pcm = tone(10, 400)
+    expect(trimTrailingSilence(pcm)).toBe(pcm)
+  })
+
+  it('leaves a tail shorter than the pad alone', () => {
+    const pcm = concat(tone(1500, 400), tone(5, 100))
+    expect(trimTrailingSilence(pcm)).toBe(pcm)
+  })
+})
+
+describe('recording defaults', () => {
+  it('ends the question after 0.8 s of quiet, not 1.2 s of hiss', () => {
+    expect(DEFAULT_SILENCE_MS).toBe(800)
+  })
+})

@@ -24,7 +24,7 @@ describe('parseSettings', () => {
     expect(DEFAULT_SETTINGS.micSource).toBe('phone')
     expect(DEFAULT_SETTINGS.web).toBe(true)
     expect(DEFAULT_SETTINGS.autoStop).toBe(true)
-    expect(DEFAULT_SETTINGS.silenceMs).toBe(1200)
+    expect(DEFAULT_SETTINGS.silenceMs).toBe(800)
     expect(DEFAULT_SETTINGS.ttsOn).toBe(true)
     expect(DEFAULT_SETTINGS.ttsRate).toBe(1)
     expect(SETTINGS_KEY).toBe('even-ai-voice.settings.v1')
@@ -81,11 +81,18 @@ describe('parseSettings', () => {
   it('clamps the pause and the reading rate to usable values', () => {
     expect(parseSettings(JSON.stringify({ silenceMs: 100 })).silenceMs).toBe(500)
     expect(parseSettings(JSON.stringify({ silenceMs: 99999 })).silenceMs).toBe(3000)
-    expect(parseSettings(JSON.stringify({ silenceMs: 1249 })).silenceMs).toBe(1200)
-    expect(parseSettings(JSON.stringify({ silenceMs: 'soon' })).silenceMs).toBe(1200)
+    expect(parseSettings(JSON.stringify({ silenceMs: 1249 })).silenceMs).toBe(800)
+    expect(parseSettings(JSON.stringify({ silenceMs: 'soon' })).silenceMs).toBe(800)
     expect(parseSettings(JSON.stringify({ ttsRate: 9 })).ttsRate).toBe(1.5)
     expect(parseSettings(JSON.stringify({ ttsRate: 0.1 })).ttsRate).toBe(0.6)
     expect(parseSettings(JSON.stringify({ ttsRate: 'fast' })).ttsRate).toBe(1)
+  })
+
+  it('moves the 1.0.1 pause to the new shorter default but keeps a chosen one', () => {
+    // Every 1.0.1 device saved 1200.
+    expect(parseSettings(JSON.stringify({ silenceMs: 1200 })).silenceMs).toBe(800)
+    expect(parseSettings(JSON.stringify({ silenceMs: 1000 })).silenceMs).toBe(1000)
+    expect(parseSettings(JSON.stringify({ silenceMs: 1500 })).silenceMs).toBe(1500)
   })
 })
 

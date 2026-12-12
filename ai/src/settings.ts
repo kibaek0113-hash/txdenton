@@ -60,7 +60,9 @@ export const DEFAULT_SETTINGS: Settings = {
   // a Gemini key the answer is looked up before it is spoken.
   web: true,
   autoStop: true,
-  silenceMs: 1200,
+  // 1.0.2 shortened this from 1.2 s: the extra pause was Bluetooth hiss that
+  // Whisper turned into repeated phrases.
+  silenceMs: 800,
   // The wearer asked for the answer to arrive in their earphones by default.
   ttsOn: true,
   ttsRate: DEFAULT_TTS_RATE,
@@ -79,6 +81,9 @@ const RETIRED_CHAT_MODELS = [
   'meta-llama/llama-4-maverick-17b-128e-instruct',
   'meta-llama/llama-4-scout-17b-16e-instruct',
 ]
+
+/** The pause 1.0.1 shipped as its default; 1.0.2 shortens it (see DEFAULT_SETTINGS). */
+const LEGACY_SILENCE_MS = 1200
 
 function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
@@ -106,6 +111,9 @@ export function parseSettings(raw: string | null | undefined): Settings {
     s.autoStop = s.autoStop !== false
     if (typeof s.silenceMs !== 'number' || !Number.isFinite(s.silenceMs)) s.silenceMs = DEFAULT_SETTINGS.silenceMs
     s.silenceMs = Math.min(3000, Math.max(500, Math.round(s.silenceMs / 100) * 100))
+    // 1.0.1 saved the old 1.2 s pause for everyone, so a stored 1200 is moved to
+    // the new default instead of keeping the hiss this version removed.
+    if (s.silenceMs === LEGACY_SILENCE_MS) s.silenceMs = DEFAULT_SETTINGS.silenceMs
     s.ttsOn = s.ttsOn !== false
     if (typeof s.ttsRate !== 'number' || !Number.isFinite(s.ttsRate)) s.ttsRate = DEFAULT_TTS_RATE
     s.ttsRate = Math.min(MAX_TTS_RATE, Math.max(MIN_TTS_RATE, s.ttsRate))

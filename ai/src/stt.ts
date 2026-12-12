@@ -16,10 +16,11 @@ export const GROQ_STT_FALLBACK = 'whisper-large-v3'
 export const DEEPGRAM_BASE = 'https://api.deepgram.com'
 export const DEEPGRAM_STT_MODEL = 'nova-3'
 /**
- * Deepgram is told Korean: it is the wearer's language and the model needs it.
- * Whisper is left to detect the language itself (see buildGroqForm) because a
- * question may come in English, and forcing 'ko' would turn English into
- * Korean-sounding nonsense.
+ * The wearer's language, told to both engines. Whisper is no longer left to
+ * detect it: on a quiet Bluetooth clip with the language unset it drifts into
+ * repeating a phrase it heard earlier ("다낭날씨 찾아줘 … 다낭날씨 찾아줘") or
+ * invents one. Pinning Korean keeps it on the language the wearer actually
+ * speaks, which is what stopped the repeats in 1.0.2.
  */
 export const STT_LANGUAGE = 'ko'
 /** A 20-second clip uploads in a moment; this only stops a dead connection. */
@@ -83,7 +84,8 @@ export function rankSttModels(ids: string[]): string[] {
 export function buildGroqForm(
   wav: Uint8Array,
   model = GROQ_STT_MODEL,
-  language?: string,
+  /** Undefined leaves Whisper to detect the language itself. */
+  language: string | undefined = STT_LANGUAGE,
 ): FormData {
   const form = new FormData()
   form.append('file', new Blob([wav as unknown as BlobPart], { type: 'audio/wav' }), 'question.wav')
@@ -254,6 +256,49 @@ export async function checkDeepgramKey(apiKey: string, fetchFn: typeof fetch = f
 
 const NO_SPEECH = /^[\[(]?(blank_?audio|silence|music|no speech|inaudible|음악|무음|박수)[\])]?$/i
 
+/** A repeat shorter than this is a word the wearer may have said twice. */
+const REPEAT_MIN_CHARS = 4
+/** Only the end of a long-enough sentence is checked. */
+const REPEAT_MIN_TEXT = 12
+
+/** Letters only, so "어때?" and "어때" count as the same phrase. */
+function phraseCore(s: string): string {
+  return s.replace(/[\s.,!?~…"'“”‘’()\[\]]/g, '')
+}
+
+/** Drops a phrase Whisper repeated straight onto itself at the end of the text. */
+function collapseTailRepeat(s: string): string {
+  // k may reach past half the text: the space between the two copies sits
+  // inside the later copy ("…찾아줘 다낭 날씨 찾아줘"), so the aligned pair is
+  // often one character longer than half.
+  const max = Math.min(60, s.length - REPEAT_MIN_CHARS)
+  for (let k = max; k >= REPEAT_MIN_CHARS; k--) {
+    const tail = s.slice(-k)
+    const before = s.slice(-2 * k, -k)
+    const core = phraseCore(tail)
+    if (core.length < REPEAT_MIN_CHARS || core !== phraseCore(before)) continue
+    return s.slice(0, -k).replace(/[\s.,!?~…]+$/, '')
+  }
+  return s
+}
+
+/**
+ * Whisper's loop hallucination on near-silence: it says the last phrase again
+ * and again ("다낭날씨 찾아줘 다낭날씨 찾아줘 다낭날씨 찾아줘"). The repeated tail
+ * is dropped, while a sentence that merely repeats a short word ("네 네",
+ * "조금만 조금만") is left exactly as it was said.
+ */
+export function stripTailRepetition(text: string): string {
+  let s = text.replace(/\s+/g, ' ').trim()
+  if (s.length < REPEAT_MIN_TEXT) return s
+  for (let guard = 0; guard < 8; guard++) {
+    const next = collapseTailRepeat(s)
+    if (next === s) break
+    s = next
+  }
+  return s.trim()
+}
+
 /**
  * Whisper answers a silent clip with an empty string or a bracketed sound tag.
  * Those are not a question, so the app asks the wearer to try again instead of
@@ -268,7 +313,7 @@ export function usableTranscript(text: string): string {
   if (NO_SPEECH.test(clean)) return ''
   // Whisper's hallucinated sign-offs on near-silence.
   if (/^(시청해 ?주셔서 감사합니다|구독|thank you for watching|thanks for watching)\.?$/i.test(clean)) return ''
-  return clean
+  return stripTailRepetition(clean)
 }
 
 export const NO_SPEECH_MESSAGE = '잘 못 들었어요. 한 번만 다시 말해 주세요.'

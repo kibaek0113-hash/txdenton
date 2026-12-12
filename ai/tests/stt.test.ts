@@ -3,6 +3,7 @@ import {
   DEEPGRAM_STT_MODEL,
   GROQ_STT_MODEL,
   NO_SPEECH_MESSAGE,
+  STT_LANGUAGE,
   SttError,
   buildGroqForm,
   checkDeepgramKey,
@@ -13,6 +14,7 @@ import {
   parseGroqTranscript,
   pcmSeconds,
   rankSttModels,
+  stripTailRepetition,
   toWav,
   transcribeDeepgram,
   transcribeGroq,
@@ -61,14 +63,17 @@ describe('WAV', () => {
 })
 
 describe('Groq Whisper', () => {
-  it('builds a WAV form with the chosen model and lets Whisper detect the language', () => {
+  it('builds a WAV form with the chosen model, Korean pinned and no randomness', () => {
     const form = buildGroqForm(toWav(PCM), 'whisper-large-v3')
     expect(form.get('model')).toBe('whisper-large-v3')
-    // Korean or English: no forced hint, so Whisper does not hear English as Korean.
-    expect(form.get('language')).toBeNull()
+    // Pinned so a quiet Bluetooth clip cannot drift into repeated phrases.
+    expect(form.get('language')).toBe(STT_LANGUAGE)
+    expect(STT_LANGUAGE).toBe('ko')
     expect(form.get('response_format')).toBe('json')
     expect(form.get('temperature')).toBe('0')
     expect(form.get('file')).toBeInstanceOf(Blob)
+    // An empty language still leaves Whisper to detect it itself.
+    expect(buildGroqForm(toWav(PCM), 'whisper-large-v3', '').get('language')).toBeNull()
   })
 
   it('ranks the turbo model first and skips English-only models', () => {
@@ -89,6 +94,10 @@ describe('Groq Whisper', () => {
     const headers = calls[0].init?.headers as Record<string, string>
     expect(headers.Authorization).toBe('Bearer gsk_test')
     expect(calls[0].init?.body).toBeInstanceOf(FormData)
+    // The request itself carries Korean, not only buildGroqForm when called directly.
+    const sent = calls[0].init?.body as FormData
+    expect(sent.get('language')).toBe('ko')
+    expect(sent.get('temperature')).toBe('0')
   })
 
   it('switches to a Whisper model the account offers when the saved name is refused', async () => {
@@ -160,6 +169,27 @@ describe('Deepgram', () => {
   })
 })
 
+describe('stripTailRepetition', () => {
+  it('drops a phrase Whisper looped at the end', () => {
+    expect(stripTailRepetition('다낭 날씨 찾아줘 다낭 날씨 찾아줘')).toBe('다낭 날씨 찾아줘')
+    expect(stripTailRepetition('다낭 날씨 찾아줘 다낭 날씨 찾아줘 다낭 날씨 찾아줘')).toBe('다낭 날씨 찾아줘')
+    expect(stripTailRepetition('오늘 날씨 어때? 오늘 날씨 어때?')).toBe('오늘 날씨 어때')
+    expect(stripTailRepetition('다낭날씨 찾아줘 다낭날씨 찾아줘')).toBe('다낭날씨 찾아줘')
+  })
+
+  it('leaves a normal sentence exactly as it was said', () => {
+    expect(stripTailRepetition('다낭 날씨 어때?')).toBe('다낭 날씨 어때?')
+    expect(stripTailRepetition('리치 부티크 호텔 가격 알려줘')).toBe('리치 부티크 호텔 가격 알려줘')
+    expect(stripTailRepetition('그 사람이 그 사람이야')).toBe('그 사람이 그 사람이야')
+    expect(stripTailRepetition('엄마가 좋아 아빠가 좋아')).toBe('엄마가 좋아 아빠가 좋아')
+  })
+
+  it('keeps a short word the wearer really said twice', () => {
+    expect(stripTailRepetition('네 네')).toBe('네 네')
+    expect(stripTailRepetition('아니 아니')).toBe('아니 아니')
+  })
+})
+
 describe('usableTranscript', () => {
   it('trims a normal question and its punctuation', () => {
     expect(usableTranscript('  다낭 날씨 어때?  ')).toBe('다낭 날씨 어때')
@@ -172,5 +202,9 @@ describe('usableTranscript', () => {
     expect(usableTranscript('(음악)')).toBe('')
     expect(usableTranscript('시청해 주셔서 감사합니다')).toBe('')
     expect(NO_SPEECH_MESSAGE).toContain('다시')
+  })
+
+  it('sends the question once when Whisper repeated its tail', () => {
+    expect(usableTranscript('다낭 날씨 찾아줘 다낭 날씨 찾아줘 다낭 날씨 찾아줘')).toBe('다낭 날씨 찾아줘')
   })
 })

@@ -10,7 +10,7 @@ import {
 import { Conversation, MAX_CONTEXT_TURNS } from './conversation'
 import { bodyGeometry, connectGlasses } from './glasses'
 import { EMPTY_LENS, buildAnswerDoc, lensPages, lensStatus, pageTag, pageText } from './lens'
-import { Recorder } from './recorder'
+import { Recorder, trimTrailingSilence } from './recorder'
 import {
   SETTINGS_KEY,
   engineLabel,
@@ -352,7 +352,8 @@ async function transcribeAndAsk(pcm: Int16Array): Promise<void> {
   try {
     await paintLens(lensStatus(['알아듣는 중']), '방금 하신 말을 글로 바꾸고 있어요…')
     const route = speechRoute()
-    const wav = toWav(pcm)
+    // Drop the hiss still held after the last word; Whisper reads it as speech.
+    const wav = toWav(trimTrailingSilence(pcm))
     let raw = ''
     if (route === 'groq') raw = await transcribeGroq(wav, settings.groqKey, settings.groqSttModel)
     else if (route === 'deepgram') raw = await transcribeDeepgram(wav, settings.deepgramKey, settings.deepgramModel)

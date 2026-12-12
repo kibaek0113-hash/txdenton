@@ -24,11 +24,15 @@ export interface RecorderOptions {
   noiseFactor?: number
 }
 
-export const DEFAULT_SILENCE_MS = 1200
+export const DEFAULT_SILENCE_MS = 800
 export const MIN_SPEECH_MS = 240
 export const MAX_RECORD_MS = 20000
 export const MIN_RMS = 110
 export const NOISE_FACTOR = 1.8
+/** Length of one loudness frame used when trimming the end of a recording. */
+export const TRIM_FRAME_MS = 20
+/** Silence kept after the last loud frame so a word's tail is never cut. */
+export const TRAILING_TAIL_MS = 200
 
 const toSamples = (v: number) => Math.round((v * SAMPLE_RATE) / 1000)
 
@@ -47,6 +51,40 @@ export function rms(samples: Int16Array): number {
   let sum = 0
   for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i]
   return Math.sqrt(sum / samples.length)
+}
+
+/**
+ * Cuts the quiet tail off a finished recording, keeping `tailMs` of it.
+ *
+ * Whisper invents whole sentences out of a second of Bluetooth hiss after the
+ * question, so the 800 ms pause is not the only thing to shorten: whatever hiss
+ * the recorder still holds is dropped here before the WAV is sent. Nothing is
+ * cut when the recording never got loud, so the "too short" check still sees
+ * the real length.
+ */
+export function trimTrailingSilence(
+  pcm: Int16Array,
+  opts: { minRms?: number; tailMs?: number } = {},
+): Int16Array {
+  const minRms = opts.minRms ?? MIN_RMS
+  const tailMs = opts.tailMs ?? TRAILING_TAIL_MS
+  const frame = Math.round((SAMPLE_RATE * TRIM_FRAME_MS) / 1000)
+  if (frame <= 0 || pcm.length <= frame) return pcm
+  const lastFrame = Math.ceil(pcm.length / frame) - 1
+  let loudFrame = -1
+  for (let f = lastFrame; f >= 0; f--) {
+    const start = f * frame
+    if (rms(pcm.subarray(start, Math.min(start + frame, pcm.length))) > minRms) {
+      loudFrame = f
+      break
+    }
+  }
+  if (loudFrame < 0) return pcm
+  const keep = Math.min(
+    pcm.length,
+    Math.min(loudFrame * frame + frame, pcm.length) + Math.round((SAMPLE_RATE * tailMs) / 1000),
+  )
+  return keep >= pcm.length ? pcm : pcm.subarray(0, keep)
 }
 
 export class Recorder {
