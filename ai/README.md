@@ -44,6 +44,10 @@
   오류만 나고 소리를 얻지 못하기 때문입니다. `getUserMedia`는 브라우저 미리보기(Chrome/Safari)에서만
   쓰이고, 브리지가 휴대폰 마이크를 안 열면 안경 마이크로 다시 시도합니다.
 - 16 kHz 모노 WAV 한 조각으로 보내고, Whisper가 “무음”이라고 답하면 다시 말해 달라고 합니다.
+- **Even 앱 안드로이드 웹뷰는 폰 음성인식(Web Speech API)을 런타임에 막습니다**(`not-allowed`). 그 화면에서는
+  Groq/Deepgram 키가 있을 때만 말로 물을 수 있고, 없으면 “Even 앱 화면에서는 폰 음성인식이 막혀 있어요.
+  설정에서 무료 Groq 키를 넣으면 말로 물을 수 있어요”라고 안내하고 질문 입력을 권합니다. Chrome/Safari에서는
+  키 없이도 폰 음성인식으로 물을 수 있습니다.
 
 ## 답하는 AI (LLM)
 
@@ -79,7 +83,7 @@
 
 ```bash
 npm install
-npm test        # vitest 148 tests (앱 전체 흐름 테스트 포함)
+npm test        # vitest 151 tests (앱 전체 흐름 테스트 포함)
 npm run build   # tsc --noEmit + vite build
 npm run dev     # http://localhost:5175 브라우저 미리보기
 ```

@@ -69,9 +69,13 @@ export function webSpeechSupported(): boolean {
 }
 
 const ERROR_MESSAGE: Record<string, string> = {
-  'not-allowed': '마이크 권한이 거부됐어요. Even 앱 설정에서 마이크를 허용해 주세요.',
-  'service-not-allowed': '이 화면에서는 폰 음성인식을 쓸 수 없어요. 설정에서 Groq 키를 넣어 주세요.',
-  'audio-capture': '마이크를 찾지 못했어요. 안경 연결과 마이크 권한을 확인해 주세요.',
+  // The Even app exposes the phone recogniser and then blocks it at runtime, so
+  // "allow the microphone in Even app settings" is not a fix the wearer can
+  // carry out — the app manifest already asks for the microphone. Name the route
+  // that does work instead.
+  'not-allowed': '이 화면에서는 폰 음성인식 마이크를 열 수 없어요. 설정에서 무료 Groq 키를 넣으면 말로 물을 수 있어요.',
+  'service-not-allowed': 'Even 앱 화면에서는 폰 음성인식을 쓸 수 없어요. 설정에서 무료 Groq 키를 넣으면 말로 물을 수 있어요.',
+  'audio-capture': '마이크를 찾지 못했어요. 설정에서 무료 Groq 키를 넣으면 안경·휴대폰 마이크로 알아들어요.',
   network: '폰 음성인식 서버에 연결하지 못했어요. 인터넷을 확인하거나 Groq 키를 넣어 주세요.',
   'no-speech': '잘 못 들었어요. 한 번만 다시 말해 주세요.',
 }

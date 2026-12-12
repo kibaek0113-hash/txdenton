@@ -184,8 +184,18 @@ function requireAnswerKey(): void {
 }
 
 function readyStatus(): string {
-  const route = sttRoute(settings, webSpeechSupported())
+  const route = speechRoute()
   return `준비됐어요 · ${sttLabel(route)} · ${engineLabel(settings)}`
+}
+
+/**
+ * The speech route that can actually run here. The Even app's WebView reports a
+ * phone recogniser and then blocks it (`not-allowed`), so inside the app that is
+ * no route at all — only a saved Groq/Deepgram key can listen.
+ */
+function speechRoute(): ReturnType<typeof sttRoute> {
+  const route = sttRoute(settings, webSpeechSupported())
+  return route === 'browser' && glasses.isReal ? 'none' : route
 }
 
 function setPhase(p: ui.Phase): void {
@@ -209,12 +219,17 @@ async function startListening(): Promise<void> {
     return
   }
 
-  const route = sttRoute(settings, webSpeechSupported())
+  const route = speechRoute()
   if (route === 'none') {
     if (!hasAnswerKey(settings)) requireAnswerKey()
     else {
-      ui.setStatus('error', '지금은 음성을 알아들을 수 없어요')
-      ui.setAskNote('설정에서 Groq 키를 넣거나, 아래에 질문을 직접 적어 주세요.', 'error')
+      ui.setStatus('error', '말로 묻기 어려워요')
+      ui.setAskNote(
+        glasses.isReal
+          ? 'Even 앱 화면에서는 폰 음성인식이 막혀 있어요. 설정에서 무료 Groq 키를 넣으면 말로 물을 수 있어요. 지금은 아래에 질문을 직접 적어 주세요.'
+          : '지금은 음성을 알아들을 수 없어요. 설정에서 Groq 키를 넣거나, 아래에 질문을 직접 적어 주세요.',
+        'error',
+      )
       ui.openSettings()
     }
     return
@@ -336,7 +351,7 @@ async function noSpeech(): Promise<void> {
 async function transcribeAndAsk(pcm: Int16Array): Promise<void> {
   try {
     await paintLens(lensStatus(['알아듣는 중']), '방금 하신 말을 글로 바꾸고 있어요…')
-    const route = sttRoute(settings, webSpeechSupported())
+    const route = speechRoute()
     const wav = toWav(pcm)
     let raw = ''
     if (route === 'groq') raw = await transcribeGroq(wav, settings.groqKey, settings.groqSttModel)
