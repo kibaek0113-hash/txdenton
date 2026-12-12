@@ -195,8 +195,10 @@ function stopVoice(): void {
 async function analyze(dataUrl: string): Promise<boolean> {
   if (busy) return false
   busy = true
-  // A new photo replaces whatever the lens had, so the old countdown is void.
+  // A new photo replaces whatever the lens had, so the old countdown is void,
+  // and a phone that is taking a photo does not need the relay room open.
   autoClear.cancel()
+  if (relayTimer) stopRelayWait()
   stopVoice()
   ui.showShot(dataUrl)
   ui.setShutterBusy(true)
