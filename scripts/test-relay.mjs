@@ -1,0 +1,585 @@
+#!/usr/bin/env node
+/**
+ * api/relay.js 자체 점검 스크립트.
+ *
+ *   node scripts/test-relay.mjs
+ *
+ * ① KV 환경변수가 없을 때(메모리 + /tmp 저장) 전체 흐름
+ *      arm → poll("1") → photo POST → poll("0") → photo GET(consume=1) → photo GET(hasPhoto:false)
+ * ② 가짜 Upstash REST 서버를 띄워 KV 저장 경로도 같은 흐름으로 검증
+ * ③ 경계 조건: 토큰 없음/짧음, 강제 업로드, 4MB 초과, 대기 만료, 토큰 분리, multipart, raw 이미지
+ */
+
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+
+// 테스트가 /tmp 를 어지럽히지 않도록 저장 폴더를 따로 준다.
+process.env.TXDENTON_RELAY_TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-test-'));
+
+const handler = require('../api/relay.js');
+
+let passed = 0;
+const failures = [];
+
+function ok(name, detail) {
+  passed += 1;
+  console.log(`  ✓ ${name}${detail ? ` — ${detail}` : ''}`);
+}
+
+async function check(name, fn) {
+  try {
+    const detail = await fn();
+    ok(name, typeof detail === 'string' ? detail : undefined);
+  } catch (err) {
+    failures.push({ name, err });
+    console.log(`  ✗ ${name}\n      ${err && err.message ? err.message : err}`);
+  }
+}
+
+/* ------------------------------------------------------------ local server */
+
+function startRelay() {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      Promise.resolve(handler(req, res)).catch((err) => {
+        res.statusCode = 500;
+        res.end(String(err && err.stack ? err.stack : err));
+      });
+    });
+    server.listen(0, '127.0.0.1', () => resolve(server));
+  });
+}
+
+async function call(base, query, { method = 'GET', headers = {}, body } = {}) {
+  const res = await fetch(`${base}/api/relay${query}`, { method, headers, body });
+  const text = await res.text();
+  let json = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = null;
+  }
+  return { status: res.status, headers: res.headers, text, json };
+}
+
+/* ------------------------------------------------------ fake Upstash REST */
+
+function startMockKv() {
+  const store = new Map(); // key -> { value, exp }
+  const commands = [];
+  const alive = (row) => !row || (row.exp && row.exp <= Date.now());
+
+  const server = http.createServer(async (req, res) => {
+    let raw = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk) => {
+      raw += chunk;
+    });
+    await once(req, 'end');
+    const send = (status, payload) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(payload));
+    };
+    if (req.headers.authorization !== 'Bearer test-kv-token') {
+      send(401, { error: 'Unauthorized' });
+      return;
+    }
+    let cmd;
+    try {
+      cmd = JSON.parse(raw);
+    } catch {
+      send(400, { error: 'invalid command body' });
+      return;
+    }
+    if (!Array.isArray(cmd)) {
+      send(400, { error: 'command must be a JSON array' });
+      return;
+    }
+    commands.push(cmd[0]);
+    const [name, key, value, ...rest] = cmd;
+    const upper = String(name).toUpperCase();
+    if (upper === 'GET') {
+      const row = store.get(key);
+      if (!row || alive(row)) {
+        store.delete(key);
+        send(200, { result: null });
+        return;
+      }
+      send(200, { result: row.value });
+      return;
+    }
+    if (upper === 'SET') {
+      let ttl = null;
+      const exIndex = rest.findIndex((x) => String(x).toUpperCase() === 'EX');
+      if (exIndex >= 0) ttl = Number(rest[exIndex + 1]);
+      store.set(key, { value: String(value), exp: ttl ? Date.now() + ttl * 1000 : null });
+      send(200, { result: 'OK' });
+      return;
+    }
+    if (upper === 'DEL') {
+      const had = store.delete(key);
+      send(200, { result: had ? 1 : 0 });
+      return;
+    }
+    if (upper === 'EXISTS') {
+      const row = store.get(key);
+      send(200, { result: row && !alive(row) ? 1 : 0 });
+      return;
+    }
+    send(400, { error: `unsupported command ${name}` });
+  });
+
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () =>
+      resolve({ server, store, commands, url: `http://127.0.0.1:${server.address().port}` }),
+    );
+  });
+}
+
+/* -------------------------------------------------------------- test data */
+
+const JPEG = Buffer.concat([
+  Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]),
+  Buffer.from('txdenton-relay-test-payload'),
+  Buffer.from([0xff, 0xd9]),
+]);
+
+const PNG = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  Buffer.from('txdenton-relay-png'),
+]);
+
+function multipartBody(boundary, filename, contentType, data) {
+  const head = Buffer.from(
+    `--${boundary}\r\nContent-Disposition: form-data; name="photo"; filename="${filename}"\r\nContent-Type: ${contentType}\r\n\r\n`,
+  );
+  const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
+  return Buffer.concat([head, data, tail]);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* --------------------------------------------------------- ① local (no KV) */
+
+async function testLocalMode(base) {
+  console.log('\n[1] KV 없이 동작 (메모리 + /tmp)');
+  const token = 'localtoken01';
+
+  await check('OPTIONS 프리플라이트 → 204 + CORS 헤더', async () => {
+    const r = await call(base, '', { method: 'OPTIONS' });
+    assert.equal(r.status, 204);
+    assert.equal(r.headers.get('access-control-allow-origin'), '*');
+    assert.match(r.headers.get('access-control-allow-methods'), /GET/);
+    assert.match(r.headers.get('access-control-allow-methods'), /POST/);
+    assert.match(r.headers.get('access-control-allow-headers'), /X-Relay-Token/);
+    return 'allow-headers: ' + r.headers.get('access-control-allow-headers');
+  });
+
+  await check('action 없음 → 사용법 JSON', async () => {
+    const r = await call(base, '');
+    assert.equal(r.status, 200);
+    assert.equal(r.json.service, 'txdenton-relay');
+    assert.ok(r.json.actions && r.json.actions.arm);
+    return 'service=' + r.json.service;
+  });
+
+  await check('health → ok, kv:false', async () => {
+    const r = await call(base, '?action=health');
+    assert.equal(r.status, 200);
+    assert.equal(r.json.ok, true);
+    assert.equal(r.json.kv, false);
+    assert.equal(r.headers.get('access-control-allow-origin'), '*');
+    return `store=${r.json.store}`;
+  });
+
+  await check('토큰 없음 → 400 missing_token', async () => {
+    const r = await call(base, '?action=poll');
+    assert.equal(r.status, 400);
+    assert.equal(r.json.error, 'missing_token');
+    return r.json.message;
+  });
+
+  await check('짧은 토큰 → 400 token_too_short', async () => {
+    const r = await call(base, '?action=poll&token=abc');
+    assert.equal(r.status, 400);
+    assert.equal(r.json.error, 'token_too_short');
+  });
+
+  await check('arm 전 poll → "0"', async () => {
+    const r = await call(base, `?action=poll&token=${token}`);
+    assert.equal(r.status, 200);
+    assert.equal(r.text, '0');
+    assert.match(r.headers.get('content-type'), /text\/plain/);
+    return 'body=' + JSON.stringify(r.text);
+  });
+
+  let armedAt = 0;
+  await check('arm (POST) → armed:1, expiresAt ≈ +120s', async () => {
+    const before = Date.now();
+    const r = await call(base, `?action=arm&token=${token}`, { method: 'POST' });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.ok, true);
+    assert.equal(r.json.armed, 1);
+    assert.ok(r.json.expiresAt > before + 100_000 && r.json.expiresAt < before + 130_000);
+    armedAt = r.json.expiresAt;
+    return `expiresAt=${new Date(r.json.expiresAt).toISOString()} (${r.json.seconds}s)`;
+  });
+
+  await check('arm 후 poll → "1"', async () => {
+    const r = await call(base, `?action=poll&token=${token}`);
+    assert.equal(r.text, '1');
+    return 'body="1"';
+  });
+
+  await check('poll &format=json → armed:true, hasPhoto:false', async () => {
+    const r = await call(base, `?action=poll&token=${token}&format=json`);
+    assert.equal(r.json.armed, true);
+    assert.equal(r.json.hasPhoto, false);
+    assert.equal(r.json.expiresAt, armedAt);
+    return JSON.stringify({ armed: r.json.armed, hasPhoto: r.json.hasPhoto });
+  });
+
+  await check('arm 은 GET 으로 호출하면 405', async () => {
+    const r = await call(base, `?action=arm&token=${token}`);
+    assert.equal(r.status, 405);
+  });
+
+  await check('photo POST (raw image/jpeg) → ok, size', async () => {
+    const r = await call(base, `?action=photo&token=${token}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/jpeg' },
+      body: JPEG,
+    });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.ok, true);
+    assert.equal(r.json.size, JPEG.length);
+    assert.equal(r.json.hasPhoto, true, `unexpected: ${r.text}`);
+    return `size=${r.json.size}, mime=${r.json.mime}`;
+  });
+
+  await check('사진을 올리고 나면 poll → "0" (armed 해제)', async () => {
+    const r = await call(base, `?action=poll&token=${token}`);
+    assert.equal(r.text, '0');
+  });
+
+  await check('photo GET → dataUrl / createdAt / hasPhoto', async () => {
+    const r = await call(base, `?action=photo&token=${token}`);
+    assert.equal(r.status, 200);
+    assert.equal(r.json.hasPhoto, true);
+    assert.ok(r.json.dataUrl.startsWith('data:image/jpeg;base64,'), r.json.dataUrl?.slice(0, 40));
+    assert.ok(r.json.createdAt && !Number.isNaN(Date.parse(r.json.createdAt)));
+    const decoded = Buffer.from(r.json.dataUrl.replace(/^data:[^,]*,/, ''), 'base64');
+    assert.deepEqual(decoded, JPEG);
+    return `createdAt=${r.json.createdAt}, size=${r.json.size}`;
+  });
+
+  await check('photo GET &raw=1 → 원본 바이트 그대로', async () => {
+    const res = await fetch(`${base}/api/relay?action=photo&token=${token}&raw=1`);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type'), /image\/jpeg/);
+    const got = Buffer.from(await res.arrayBuffer());
+    assert.deepEqual(got, JPEG);
+    return `${got.length} bytes`;
+  });
+
+  await check('사진은 consume 하지 않으면 계속 남아 있음', async () => {
+    const r = await call(base, `?action=photo&token=${token}`);
+    assert.equal(r.json.hasPhoto, true);
+  });
+
+  await check('armed 아닌 상태의 photo POST → 409 not_armed', async () => {
+    const r = await call(base, `?action=photo&token=${token}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/jpeg' },
+      body: JPEG,
+    });
+    assert.equal(r.status, 409);
+    assert.equal(r.json.error, 'not_armed');
+    return r.json.message;
+  });
+
+  await check('force=1 이면 armed 없이도 업로드', async () => {
+    const r = await call(base, `?action=photo&token=${token}&force=1`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageBase64: PNG.toString('base64') }),
+    });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.ok, true);
+    assert.equal(r.json.mime, 'image/png');
+  });
+
+  await check('data: URL 형태의 base64 도 허용', async () => {
+    const r = await call(base, `?action=photo&token=${token}&force=1`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dataUrl: `data:image/png;base64,${PNG.toString('base64')}` }),
+    });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.mime, 'image/png');
+  });
+
+  await check('photo GET &consume=1 → 받은 뒤 삭제, 다음 GET 은 hasPhoto:false', async () => {
+    const first = await call(base, `?action=photo&token=${token}&consume=1`);
+    assert.equal(first.json.hasPhoto, true);
+    const second = await call(base, `?action=photo&token=${token}&consume=1`);
+    assert.equal(second.status, 200);
+    assert.equal(second.json.ok, true);
+    assert.equal(second.json.hasPhoto, false);
+    assert.equal(second.json.dataUrl, undefined);
+    return '첫 GET true → 두 번째 GET false';
+  });
+
+  await check('multipart/form-data 업로드', async () => {
+    const boundary = '----txdentonTestBoundary123';
+    const arm = await call(base, `?action=arm&token=multipart01`, { method: 'POST' });
+    assert.equal(arm.status, 200);
+    const r = await call(base, `?action=photo&token=multipart01`, {
+      method: 'POST',
+      headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}` },
+      body: multipartBody(boundary, 'shot.jpg', 'image/jpeg', JPEG),
+    });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.size, JPEG.length);
+    const got = await fetch(`${base}/api/relay?action=photo&token=multipart01&raw=1`);
+    assert.deepEqual(Buffer.from(await got.arrayBuffer()), JPEG);
+    return `size=${r.json.size}`;
+  });
+
+  await check('4MB 초과 → 413 photo_too_large', async () => {
+    await call(base, `?action=arm&token=bigphoto01`, { method: 'POST' });
+    const big = Buffer.alloc(4 * 1024 * 1024 + 1024, 0x41);
+    const r = await call(base, `?action=photo&token=bigphoto01`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/jpeg' },
+      body: big,
+    });
+    assert.equal(r.status, 413);
+    assert.equal(r.json.error, 'photo_too_large');
+    return `${big.length} bytes → 413`;
+  });
+
+  await check('빈 본문/이상한 JSON → 400 bad_photo', async () => {
+    await call(base, `?action=arm&token=badphoto01`, { method: 'POST' });
+    const r = await call(base, `?action=photo&token=badphoto01`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nothing: true }),
+    });
+    assert.equal(r.status, 400);
+    assert.equal(r.json.error, 'bad_photo');
+  });
+
+  await check('arm 은 초 단위로 만료 (5초 창 → 5.4초 뒤 "0")', async () => {
+    const arm = await call(base, `?action=arm&token=expire01&seconds=5`, { method: 'POST' });
+    assert.equal(arm.status, 200);
+    assert.equal(arm.json.seconds, 5);
+    assert.ok(arm.json.expiresAt <= Date.now() + 5_100, `expiresAt=${arm.json.expiresAt}`);
+    const now = await call(base, `?action=poll&token=expire01`);
+    assert.equal(now.text, '1');
+    await sleep(5400);
+    const later = await call(base, `?action=poll&token=expire01`);
+    assert.equal(later.text, '0');
+  });
+
+  await check('disarm → 즉시 "0"', async () => {
+    await call(base, `?action=arm&token=disarm01`, { method: 'POST' });
+    const on = await call(base, `?action=poll&token=disarm01`);
+    assert.equal(on.text, '1');
+    const off = await call(base, `?action=disarm&token=disarm01`, { method: 'POST' });
+    assert.equal(off.status, 200);
+    assert.equal(off.json.armed, 0);
+    const after = await call(base, `?action=poll&token=disarm01`);
+    assert.equal(after.text, '0');
+  });
+
+  await check('토큰별 상태 분리 (A arm → B poll "0")', async () => {
+    await call(base, `?action=arm&token=isolationA`, { method: 'POST' });
+    const a = await call(base, `?action=poll&token=isolationA`);
+    const b = await call(base, `?action=poll&token=isolationB`);
+    assert.equal(a.text, '1');
+    assert.equal(b.text, '0');
+  });
+
+  await check('X-Relay-Token 헤더로 토큰 전달', async () => {
+    await call(base, `?action=arm&token=headertoken01`, { method: 'POST' });
+    const r = await fetch(`${base}/api/relay?action=poll`, { headers: { 'X-Relay-Token': 'headertoken01' } });
+    assert.equal(await r.text(), '1');
+    const bearer = await fetch(`${base}/api/relay?action=poll`, {
+      headers: { Authorization: 'Bearer headertoken01' },
+    });
+    assert.equal(await bearer.text(), '1');
+  });
+
+  await check('arm 에 JSON 본문 { seconds } / 헤더 토큰도 동작', async () => {
+    const r = await call(base, '?action=arm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Relay-Token': 'jsonbody01' },
+      body: JSON.stringify({ seconds: 45 }),
+    });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.seconds, 45);
+    const poll = await fetch(`${base}/api/relay?action=poll`, { headers: { 'X-Relay-Token': 'jsonbody01' } });
+    assert.equal(await poll.text(), '1');
+    return `seconds=${r.json.seconds}`;
+  });
+
+  await check('content-type 만 잘못 붙은 raw 이미지도 업로드', async () => {
+    await call(base, `?action=arm&token=mislabel01`, { method: 'POST' });
+    const r = await call(base, `?action=photo&token=mislabel01`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: JPEG,
+    });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.size, JPEG.length);
+  });
+
+  await check('알 수 없는 action → 400 unknown_action', async () => {
+    const r = await call(base, `?action=nope&token=${token}`);
+    assert.equal(r.status, 400);
+    assert.equal(r.json.error, 'unknown_action');
+  });
+
+  await check('/tmp 파일로도 상태가 남음 (새 프로세스 흉내)', async () => {
+    await call(base, `?action=arm&token=tmpfile01`, { method: 'POST' });
+    const file = path.join(process.env.TXDENTON_RELAY_TMP, `txdenton-relay-${shaOf('tmpfile01')}.json`);
+    assert.ok(fs.existsSync(file), file);
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.ok(Number(saved.armed) > Date.now());
+    return path.basename(file);
+  });
+}
+
+function shaOf(token) {
+  return require('node:crypto').createHash('sha256').update(token).digest('hex').slice(0, 16);
+}
+
+/* ------------------------------------------------------------- ② KV mode */
+
+async function testKvMode(base, mock) {
+  console.log('\n[2] Upstash / Vercel KV REST 경로');
+  const previous = {
+    url: process.env.UPSTASH_REDIS_REST_URL,
+    token: process.env.UPSTASH_REDIS_REST_TOKEN,
+  };
+  process.env.UPSTASH_REDIS_REST_URL = mock.url;
+  process.env.UPSTASH_REDIS_REST_TOKEN = 'test-kv-token';
+  const commandsBefore = mock.commands.length;
+
+  try {
+    await check('health → kv:true', async () => {
+      const r = await call(base, '?action=health');
+      assert.equal(r.json.kv, true);
+      assert.equal(r.headers.get('x-relay-store'), 'kv');
+      return 'store=kv';
+    });
+
+    await check('KV 로 arm → poll "1" → photo POST → photo GET', async () => {
+      const token = 'kvmode01';
+      const arm = await call(base, `?action=arm&token=${token}`, { method: 'POST' });
+      assert.equal(arm.status, 200);
+      assert.equal(arm.json.store, 'kv', JSON.stringify(arm.json));
+      assert.equal(mock.store.size > 0, true, 'KV 저장소가 비어 있음');
+
+      const poll = await call(base, `?action=poll&token=${token}`);
+      assert.equal(poll.text, '1');
+
+      const up = await call(base, `?action=photo&token=${token}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'image/jpeg' },
+        body: JPEG,
+      });
+      assert.equal(up.status, 200, up.text);
+      assert.equal(up.json.store, 'kv');
+
+      const after = await call(base, `?action=poll&token=${token}&format=json`);
+      assert.equal(after.json.armed, false);
+      assert.equal(after.json.hasPhoto, true);
+
+      const got = await call(base, `?action=photo&token=${token}&consume=1`);
+      assert.equal(got.json.hasPhoto, true);
+      const decoded = Buffer.from(got.json.dataUrl.replace(/^data:[^,]*,/, ''), 'base64');
+      assert.deepEqual(decoded, JPEG);
+
+      const gone = await call(base, `?action=photo&token=${token}`);
+      assert.equal(gone.json.hasPhoto, false);
+      return `KV 명령 ${mock.commands.length - commandsBefore}회`;
+    });
+
+    await check('KV 값에 남은 사진은 다른 인스턴스(새 요청)에서도 보임', async () => {
+      const token = 'kvcross01';
+      await call(base, `?action=arm&token=${token}`, { method: 'POST' });
+      await call(base, `?action=photo&token=${token}&force=1`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageBase64: PNG.toString('base64') }),
+      });
+      const keys = [...mock.store.keys()].filter((k) => k.includes(shaOf(token)));
+      assert.ok(keys.length >= 1, 'KV key 없음: ' + JSON.stringify(keys));
+      const got = await call(base, `?action=photo&token=${token}&raw=1`);
+      assert.equal(got.status, 200);
+      return keys.sort().join(', ');
+    });
+
+    await check('KV 서버가 죽어도 요청은 살아 있음 (로컬로 폴백)', async () => {
+      process.env.UPSTASH_REDIS_REST_URL = 'http://127.0.0.1:1';
+      const r = await call(base, '?action=health');
+      assert.equal(r.status, 200);
+      assert.equal(r.json.kv, true); // 설정은 되어 있음(kv:true) — 저장은 폴백
+      const arm = await call(base, `?action=arm&token=kvdown01`, { method: 'POST' });
+      assert.equal(arm.status, 200);
+      assert.equal(arm.json.ok, true);
+      assert.ok(Array.isArray(arm.json.warnings) === false); // arm 응답에는 경고가 없어도 된다
+      const poll = await call(base, `?action=poll&token=kvdown01`);
+      assert.equal(poll.status, 200);
+      // KV 실패 → 로컬 저장으로 폴백했으므로 값은 살아 있다.
+      assert.equal(poll.text, '1');
+      return 'KV 장애 → 로컬 폴백으로 arm/poll 유지';
+    });
+  } finally {
+    if (previous.url === undefined) delete process.env.UPSTASH_REDIS_REST_URL;
+    else process.env.UPSTASH_REDIS_REST_URL = previous.url;
+    if (previous.token === undefined) delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    else process.env.UPSTASH_REDIS_REST_TOKEN = previous.token;
+  }
+
+  await check('KV 환경변수를 지우면 다시 kv:false', async () => {
+    const r = await call(base, '?action=health');
+    assert.equal(r.json.kv, false);
+  });
+}
+
+/* -------------------------------------------------------------------- run */
+
+const relay = await startRelay();
+const base = `http://127.0.0.1:${relay.address().port}`;
+const mock = await startMockKv();
+
+console.log('txdenton relay 자체 점검');
+console.log(`relay: ${base}/api/relay`);
+
+try {
+  await testLocalMode(base);
+  await testKvMode(base, mock);
+} finally {
+  relay.close();
+  mock.server.close();
+  fs.rmSync(process.env.TXDENTON_RELAY_TMP, { recursive: true, force: true });
+}
+
+console.log('');
+if (failures.length) {
+  console.log(`실패 ${failures.length}건 / 통과 ${passed}건`);
+  for (const f of failures) console.log(` - ${f.name}: ${f.err && f.err.message ? f.err.message : f.err}`);
+  process.exitCode = 1;
+} else {
+  console.log(`전부 통과: ${passed}건`);
+}

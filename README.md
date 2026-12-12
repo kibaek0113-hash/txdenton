@@ -55,6 +55,59 @@ npm install --prefix guide && npm install --prefix ai   # 처음 한 번
 3. Even 앱에서 내려받은 `.ehpk` 를 열거나, 앱이 안내하는 방식으로 설치합니다.
 4. 처음 한 번 API 키(Groq 또는 Gemini)를 앱 설정에 넣습니다. 키는 기기 안에만 저장됩니다.
 
+## 중계 서버 (선택 · Vercel)
+
+안경 앱만으로는 폰 카메라로 찍은 사진을 받을 수 없습니다. `api/relay.js` 는 그 사이를 잇는
+**작은 무료 중계 서버**로, [Vercel](https://vercel.com/new)에 이 저장소를 그대로 올리면 바로 뜹니다
+(npm 패키지 없음 · 빌드 없음 · 카드 등록 없음).
+
+1. <https://vercel.com/new> → `kibaek0113-hash/txdenton` 선택 → **Deploy** (설정 그대로)
+2. 주소 확인: `https://<프로젝트>.vercel.app/api/relay?action=health`
+3. (권장) 프로젝트 → **Storage** → **Upstash Redis**(무료) 연결 → 환경변수가 자동으로 들어가
+   여러 인스턴스에서도 상태가 유지됩니다. 연결 전에는 메모리 + `/tmp` 에만 저장되어
+   서버리스 인스턴스가 바뀌면(콜드 스타트) 대기·사진이 사라질 수 있습니다.
+
+인식하는 환경변수(둘 중 아무거나): `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN`,
+`KV_REST_API_URL` + `KV_REST_API_TOKEN`.
+
+### API
+
+`token` 은 6자 이상 아무 문자열. `?token=` 또는 `X-Relay-Token` 헤더로 보냅니다(토큰마다 상태 분리).
+
+| 요청 | 하는 일 | 응답 |
+| --- | --- | --- |
+| `GET ?action=health` | 상태 확인 | `{ ok, service, kv }` |
+| `POST ?action=arm&seconds=120` | 사진 대기 창 열기(기본 120초, 최대 900초) | `{ ok, armed:1, expiresAt }` |
+| `GET ?action=poll` | 대기 중이면 `1`, 아니면 `0` (본문 그대로) | `text/plain` `"1"` / `"0"` |
+| `GET ?action=poll&format=json` | 위 상태를 JSON 으로 | `{ armed, hasPhoto, expiresAt }` |
+| `POST ?action=photo` | 사진 올리기 — `image/*` 원본, `{ imageBase64 }`, `multipart/form-data` 모두 가능 (4MB까지, 180초 보관) | `{ ok, size }` |
+| `GET ?action=photo&consume=1` | 사진 받고 지우기 | `{ ok, hasPhoto, dataUrl, createdAt }` |
+| `GET ?action=photo&raw=1` | 사진을 바이트 그대로 (`<img src>` 에 바로) | `image/jpeg` |
+| `POST ?action=disarm` | 대기 창 닫기 | `{ ok, armed:0 }` |
+
+대기 상태가 아닐 때 올리면 `409 not_armed` — MacroDroid 흐름을 건너뛰고 시험할 때만 `&force=1`.
+사진을 올리면 대기 창은 자동으로 닫힙니다.
+
+```bash
+RELAY=https://<프로젝트>.vercel.app/api/relay
+T=my-secret-token
+
+curl -s "$RELAY?action=health"
+curl -s -X POST "$RELAY?action=arm&token=$T&seconds=120"
+curl -s "$RELAY?action=poll&token=$T"                       # 1
+curl -s -X POST "$RELAY?action=photo&token=$T" \
+  -H 'Content-Type: image/jpeg' --data-binary @shot.jpg     # 사진 올리기
+curl -s "$RELAY?action=photo&token=$T&consume=1"            # dataUrl 로 받기
+```
+
+MacroDroid 쪽은 `HTTP 요청` 으로 위 주소를 그대로 쓰면 됩니다 — 폴링 응답이 `1` 인지 비교해
+카메라를 띄우고, 찍힌 파일을 `POST ?action=photo` 로 올리는 식입니다.
+
+자체 점검: `node scripts/test-relay.mjs` (KV 없이/KV 있을 때 두 경로 모두 확인).
+
+> 받을 때 JSON 은 응답 본문 한도(Vercel 4.5MB) 때문에 `dataUrl` 이 커집니다. 사진은 3MB 이하로
+> 찍거나, 클수록 `&raw=1` 로 받는 편이 안전합니다.
+
 ## 개인정보
 
 - **AI Lens Guide** — 사진은 해설을 만들기 위해 Groq 또는 Gemini 로만 전송됩니다.
