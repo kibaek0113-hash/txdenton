@@ -21,7 +21,10 @@ import {
   showLive,
   showResult,
   showShot,
+  setAutoClearNote,
+  setRelayWaiting,
   showKeyCheck,
+  showRelayCheck,
   showTtsTest,
   syncSettings,
 } from '../src/ui'
@@ -75,6 +78,9 @@ function mount(overrides: Partial<Settings> = {}) {
     onTtsTest: vi.fn(),
     onHistory: vi.fn(),
     onClearHistory: vi.fn(),
+    onClearLens: vi.fn(),
+    onRelay: vi.fn(),
+    onRelayCheck: vi.fn(),
     onSave: vi.fn(),
     onCheckKey: vi.fn(),
   }
@@ -482,6 +488,9 @@ describe('a phone with no speech engine', () => {
       onTtsTest: vi.fn(),
       onHistory: vi.fn(),
       onClearHistory: vi.fn(),
+      onClearLens: vi.fn(),
+      onRelay: vi.fn(),
+      onRelayCheck: vi.fn(),
       onSave: vi.fn(),
       onCheckKey: vi.fn(),
     }
@@ -496,5 +505,126 @@ describe('a phone with no speech engine', () => {
     expect(document.querySelector('#tts-note')?.getAttribute('data-kind')).not.toBe('error')
     expect(document.querySelector('#tts-note')?.textContent).not.toContain('Even 앱에서 열어')
     expect(document.querySelector<HTMLElement>('#preview-note')?.hidden).toBe(false)
+  })
+})
+
+describe('안경 화면 자동 비우기 picker', () => {
+  it('shows the saved time and says what it means', () => {
+    mount({ autoClearSec: 60 })
+    const sel = document.querySelector<HTMLSelectElement>('#set-auto-clear') as HTMLSelectElement
+    expect(sel.value).toBe('60')
+    expect(sel.options).toHaveLength(5)
+    expect([...sel.options].map((o) => o.value)).toEqual(['0', '15', '30', '60', '120'])
+    expect(document.querySelector('#auto-clear-note')?.textContent).toContain('1분')
+  })
+
+  it('saves a new time as soon as it is picked', () => {
+    const { handlers } = mount()
+    const sel = document.querySelector<HTMLSelectElement>('#set-auto-clear') as HTMLSelectElement
+    sel.value = '15'
+    sel.dispatchEvent(new Event('change'))
+    expect(handlers.onPrefs).toHaveBeenCalledWith({ autoClearSec: 15 })
+    expect(document.querySelector('#auto-clear-note')?.textContent).toContain('15초')
+  })
+
+  it('turns the countdown off cleanly', () => {
+    mount({ autoClearSec: 0 })
+    expect(document.querySelector('#auto-clear-note')?.textContent).toBe('자동으로 비우지 않음')
+    setAutoClearNote(120)
+    expect(document.querySelector('#auto-clear-note')?.textContent).toContain('2분')
+  })
+
+  it('has a 🧹 button that only asks to clear the lens', () => {
+    const { handlers } = mount()
+    document.querySelector<HTMLButtonElement>('#clear-lens-btn')?.click()
+    expect(handlers.onClearLens).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('중계 서버 controls', () => {
+  const relay = { relayUrl: 'https://txdenton.vercel.app', relayToken: 'abcdef123456' }
+
+  it('hides 잠금없이 사진 받기 until an address and token are saved', () => {
+    mount()
+    expect(document.querySelector<HTMLElement>('#relay-btn')?.hidden).toBe(true)
+    mount(relay)
+    expect(document.querySelector<HTMLElement>('#relay-btn')?.hidden).toBe(false)
+    expect(document.querySelector('#relay-btn')?.textContent).toContain('잠금없이 사진 받기')
+  })
+
+  it('asks for the window to open and to stop', () => {
+    const { handlers } = mount(relay)
+    const btn = document.querySelector<HTMLButtonElement>('#relay-btn') as HTMLButtonElement
+    btn.click()
+    expect(handlers.onRelay).toHaveBeenLastCalledWith(true)
+    setRelayWaiting(true, 125_000)
+    expect(btn.dataset.on).toBe('true')
+    expect(btn.textContent).toContain('2:05')
+    btn.click()
+    expect(handlers.onRelay).toHaveBeenLastCalledWith(false)
+    setRelayWaiting(false)
+    expect(btn.dataset.on).toBe('false')
+    expect(btn.textContent).toContain('2분 대기')
+  })
+
+  it('makes a token that fills the field and is saved at once', () => {
+    const { handlers } = mount(relay)
+    document.querySelector<HTMLButtonElement>('#relay-token-gen')?.click()
+    const input = document.querySelector<HTMLInputElement>('#set-relay-token') as HTMLInputElement
+    expect(input.value).toMatch(/^[0-9a-f]{32}$/)
+    expect(handlers.onPrefs).toHaveBeenCalledWith({ relayToken: input.value })
+    expect(document.querySelector('#relay-check-note')?.textContent).toContain('토큰을 만들었습니다')
+  })
+
+  it('checks the address the wearer typed, not the saved one', () => {
+    const { handlers } = mount()
+    ;(document.querySelector('#set-relay-url') as HTMLInputElement).value = 'txdenton.vercel.app'
+    ;(document.querySelector('#set-relay-token') as HTMLInputElement).value = 'abcdef'
+    document.querySelector<HTMLButtonElement>('#relay-check-btn')?.click()
+    expect(handlers.onRelayCheck).toHaveBeenCalledWith('txdenton.vercel.app', 'abcdef')
+    showRelayCheck('중계 서버 연결됨 · KV 저장소', 'ok')
+    expect(document.querySelector('#relay-check-note')?.textContent).toContain('KV 저장소')
+    expect(document.querySelector('#relay-check-note')?.getAttribute('data-kind')).toBe('ok')
+  })
+
+  it('saves the relay fields and the countdown with the form', () => {
+    const { handlers } = mount()
+    ;(document.querySelector('#set-engine') as HTMLSelectElement).value = 'auto'
+    ;(document.querySelector('#set-relay-url') as HTMLInputElement).value = 'https://txdenton.vercel.app'
+    ;(document.querySelector('#set-relay-token') as HTMLInputElement).value = 'abcdef123456'
+    ;(document.querySelector('#set-tts-webhook') as HTMLInputElement).value =
+      'https://trigger.macrodroid.com/abc/lens'
+    ;(document.querySelector('#set-auto-clear') as HTMLSelectElement).value = '120'
+    document.querySelector<HTMLFormElement>('#settings-form')?.dispatchEvent(new Event('submit'))
+    const saved = handlers.onSave.mock.calls[0][0] as Settings
+    expect(saved.relayUrl).toBe('https://txdenton.vercel.app')
+    expect(saved.relayToken).toBe('abcdef123456')
+    expect(saved.ttsWebhookUrl).toBe('https://trigger.macrodroid.com/abc/lens')
+    expect(saved.autoClearSec).toBe(120)
+  })
+})
+
+describe('a MacroDroid webhook where there is no speech engine', () => {
+  const hook = { ttsWebhookUrl: 'https://trigger.macrodroid.com/abc/lens' }
+
+  it('keeps the voice switch usable and says the webhook reads instead', () => {
+    mount(hook)
+    const box = document.querySelector<HTMLInputElement>('#set-tts') as HTMLInputElement
+    expect(box.disabled).toBe(false)
+    expect(document.querySelector('#tts-note')?.textContent).toContain('MacroDroid 웹훅')
+    expect(document.querySelector('#tts-note')?.getAttribute('data-kind')).not.toBe('error')
+  })
+
+  it('offers 다시 듣기 once there is a narration to hand over', () => {
+    mount(hook)
+    showResult(entry())
+    const replay = document.querySelector<HTMLButtonElement>('#replay-btn') as HTMLButtonElement
+    expect(replay.disabled).toBe(false)
+    expect(document.querySelector('#result-narration-note')?.textContent).toContain('MacroDroid 웹훅')
+  })
+
+  it('still tells the truth when no webhook is set', () => {
+    mount()
+    expect(document.querySelector<HTMLInputElement>('#set-tts')?.disabled).toBe(true)
   })
 })

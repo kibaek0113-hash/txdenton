@@ -9,8 +9,11 @@ import {
   clampTtsRate,
   engineLabel,
   hasKey,
+  hasRelay,
+  hasSpeechWebhook,
   parseSettings,
 } from '../src/settings'
+import { DEFAULT_AUTO_CLEAR_SEC } from '../src/autoclear'
 import { GEMINI_VISION_MODEL, GROQ_VISION_MODEL } from '../src/vision'
 
 describe('defaults', () => {
@@ -19,6 +22,19 @@ describe('defaults', () => {
     expect(DEFAULT_SETTINGS.capture).toBe('photo')
     expect(DEFAULT_SETTINGS.ttsOn).toBe(true)
     expect(DEFAULT_SETTINGS.ttsRate).toBe(DEFAULT_TTS_RATE)
+  })
+
+  it('keeps an explanation on the lens for 30 seconds, then clears it', () => {
+    expect(DEFAULT_AUTO_CLEAR_SEC).toBe(30)
+    expect(DEFAULT_SETTINGS.autoClearSec).toBe(30)
+  })
+
+  it('ships with the relay and the MacroDroid webhook off', () => {
+    expect(DEFAULT_SETTINGS.relayUrl).toBe('')
+    expect(DEFAULT_SETTINGS.relayToken).toBe('')
+    expect(DEFAULT_SETTINGS.ttsWebhookUrl).toBe('')
+    expect(hasRelay(DEFAULT_SETTINGS)).toBe(false)
+    expect(hasSpeechWebhook(DEFAULT_SETTINGS)).toBe(false)
   })
 
   it('ships no keys at all', () => {
@@ -128,6 +144,63 @@ describe('parseSettings', () => {
     const s = parseSettings(JSON.stringify({ groqModel: '  ', geminiModel: '' }))
     expect(s.groqModel).toBe(GROQ_VISION_MODEL)
     expect(s.geminiModel).toBe(GEMINI_VISION_MODEL)
+  })
+})
+
+describe('the lens countdown, the relay and the webhook', () => {
+  it('round-trips all of them', () => {
+    const saved = {
+      ...DEFAULT_SETTINGS,
+      autoClearSec: 60,
+      relayUrl: 'https://txdenton.vercel.app',
+      relayToken: 'abcdef123456',
+      ttsWebhookUrl: 'https://trigger.macrodroid.com/abc/lens',
+    }
+    const s = parseSettings(JSON.stringify(saved))
+    expect(s.autoClearSec).toBe(60)
+    expect(s.relayUrl).toBe('https://txdenton.vercel.app')
+    expect(s.relayToken).toBe('abcdef123456')
+    expect(s.ttsWebhookUrl).toBe('https://trigger.macrodroid.com/abc/lens')
+    expect(hasRelay(s)).toBe(true)
+    expect(hasSpeechWebhook(s)).toBe(true)
+  })
+
+  it('fixes up a pasted relay link and a schemeless address', () => {
+    const s = parseSettings(
+      JSON.stringify({
+        relayUrl: '  https://txdenton.vercel.app/api/relay?action=arm&token=x  ',
+      }),
+    )
+    expect(s.relayUrl).toBe('https://txdenton.vercel.app')
+    expect(parseSettings(JSON.stringify({ relayUrl: 'txdenton.vercel.app' })).relayUrl).toBe(
+      'https://txdenton.vercel.app',
+    )
+  })
+
+  it('drops a relay address that cannot work instead of failing later', () => {
+    expect(parseSettings(JSON.stringify({ relayUrl: 'javascript:alert(1)' })).relayUrl).toBe('')
+    expect(parseSettings(JSON.stringify({ relayUrl: 7 })).relayUrl).toBe('')
+  })
+
+  it('needs both halves of the relay, and six characters of token', () => {
+    const urlOnly = parseSettings(JSON.stringify({ relayUrl: 'https://txdenton.vercel.app' }))
+    expect(hasRelay(urlOnly)).toBe(false)
+    const shortToken = parseSettings(
+      JSON.stringify({ relayUrl: 'https://txdenton.vercel.app', relayToken: '12345' }),
+    )
+    expect(hasRelay(shortToken)).toBe(false)
+    const both = parseSettings(
+      JSON.stringify({ relayUrl: 'https://txdenton.vercel.app', relayToken: ' 123456 ' }),
+    )
+    expect(both.relayToken).toBe('123456')
+    expect(hasRelay(both)).toBe(true)
+  })
+
+  it('keeps the countdown on one of the five offered values', () => {
+    expect(parseSettings(JSON.stringify({ autoClearSec: 45 })).autoClearSec).toBe(30)
+    expect(parseSettings(JSON.stringify({ autoClearSec: -1 })).autoClearSec).toBe(0)
+    expect(parseSettings(JSON.stringify({ autoClearSec: 'soon' })).autoClearSec).toBe(0)
+    expect(parseSettings(JSON.stringify({})).autoClearSec).toBe(DEFAULT_AUTO_CLEAR_SEC)
   })
 })
 

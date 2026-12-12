@@ -2,12 +2,14 @@
 // itself, the earphone switches, the history list, the keys and the lens preview.
 
 import { getTextWidth } from '@evenrealities/pretext'
+import { autoClearLabel, clampAutoClearSec } from './autoclear'
 import { bodyGeometry } from './glasses'
 import { entryModeLabel, entryTime, entryTitle, type GuideEntry } from './history'
 import { pageTag } from './lens'
 import { MODES, modeInfo, type GuideMode } from './modes'
 import { photoToDataUrl } from './photo'
-import { clampTtsRate, DEFAULT_TTS_RATE, type Settings } from './settings'
+import { generateToken, normalizeWebhookUrl } from './relay'
+import { clampTtsRate, DEFAULT_TTS_RATE, hasRelay, type Settings } from './settings'
 import { hasKoreanVoice, speechAvailable, NO_SPEECH_TEXT } from './tts'
 import type { GuideProvider } from './vision'
 
@@ -29,10 +31,19 @@ export interface UiHandlers {
   onTtsTest: () => void
   onHistory: (entry: GuideEntry) => void
   onClearHistory: () => void
-  /** The settings form: engine, keys, models. */
+  /** 🧹 지금 안경 비우기: clears the lens only, never the phone's history. */
+  onClearLens: () => void
+  /** 📡 잠금없이 사진 받기: true opens the 2-minute relay window, false closes it. */
+  onRelay: (on: boolean) => void
+  /** 중계 서버 확인: health of the address the wearer typed. */
+  onRelayCheck: (url: string, token: string) => void
+  /** The settings form: engine, keys, models, relay. */
   onSave: (s: Settings) => void
   onCheckKey: (provider: GuideProvider, key: string) => void
 }
+
+/** The 📡 button's resting label (the running label carries a countdown). */
+export const RELAY_BUTTON_TEXT = '📡 잠금없이 사진 받기 (2분 대기)'
 
 export const MODE_DESC: Record<GuideMode, string> = {
   auto: '무엇이 찍혔는지 알아서 판단해 가장 알맞은 방식으로 해설합니다. 그림·건물·상품·문서 무엇이든 좋습니다.',
@@ -48,11 +59,19 @@ const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as
 let handlers: UiHandlers
 let current: Settings
 let lastNarration = ''
+// True when a MacroDroid webhook can speak for this WebView (which has no
+// speech engine of its own).
+let webhookVoice = false
+
+function canVoice(): boolean {
+  return speechAvailable() || webhookVoice
+}
 
 export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): void {
   handlers = h
   current = settings
   lastNarration = ''
+  webhookVoice = !!normalizeWebhookUrl(settings.ttsWebhookUrl)
 
   if (!isReal) {
     $('#preview-note').hidden = false
@@ -97,6 +116,34 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
   $('#tts-test-btn').addEventListener('click', () => handlers.onTtsTest())
   $('#clear-btn').addEventListener('click', () => handlers.onClearHistory())
 
+  $('#clear-lens-btn').addEventListener('click', () => handlers.onClearLens())
+  $('#relay-btn').addEventListener('click', () => {
+    const btn = $<HTMLButtonElement>('#relay-btn')
+    handlers.onRelay(btn.dataset.on !== 'true')
+  })
+  $('#relay-check-btn').addEventListener('click', () =>
+    handlers.onRelayCheck(
+      $<HTMLInputElement>('#set-relay-url').value.trim(),
+      $<HTMLInputElement>('#set-relay-token').value.trim(),
+    ),
+  )
+  // A made-up token is still a secret: the field holds it, and the phone saves
+  // it straight away so the wearer cannot walk off without the room name.
+  $('#relay-token-gen').addEventListener('click', () => {
+    const token = generateToken()
+    $<HTMLInputElement>('#set-relay-token').value = token
+    current = { ...current, relayToken: token }
+    handlers.onPrefs({ relayToken: token })
+    showRelayCheck('토큰을 만들었습니다. MacroDroid에도 같은 값을 넣으세요.', 'ok')
+  })
+
+  $<HTMLSelectElement>('#set-auto-clear').addEventListener('change', (e) => {
+    const sec = clampAutoClearSec(Number((e.target as HTMLSelectElement).value))
+    current = { ...current, autoClearSec: sec }
+    handlers.onPrefs({ autoClearSec: sec })
+    setAutoClearNote(sec)
+  })
+
   document.querySelectorAll<HTMLButtonElement>('.key-toggle').forEach((btn) =>
     btn.addEventListener('click', () => {
       const input = document.getElementById(btn.dataset.for ?? '') as HTMLInputElement
@@ -129,13 +176,21 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
       geminiKey: $<HTMLInputElement>('#set-key').value.trim(),
       geminiModel: modelValue('gemini'),
       capture: $<HTMLInputElement>('#set-live-default').checked ? 'live' : 'photo',
+      autoClearSec: clampAutoClearSec($<HTMLSelectElement>('#set-auto-clear').value),
+      relayUrl: $<HTMLInputElement>('#set-relay-url').value.trim(),
+      relayToken: $<HTMLInputElement>('#set-relay-token').value.trim(),
+      ttsWebhookUrl: $<HTMLInputElement>('#set-tts-webhook').value.trim(),
     }
     current = next
     handlers.onSave(next)
     flash('#save-note', '저장했습니다.')
   })
 
-  if (!speechAvailable()) {
+  if (!speechAvailable() && webhookVoice) {
+    // The WebView has no voice of its own, but MacroDroid can speak: the switch
+    // and 다시 듣기 stay usable, and only the local stop button is pointless.
+    $('#stop-btn').setAttribute('disabled', '')
+  } else if (!speechAvailable()) {
     const box = $<HTMLInputElement>('#set-tts')
     box.checked = false
     box.disabled = true
@@ -199,6 +254,10 @@ function fillForm(s: Settings): void {
   $<HTMLInputElement>('#set-key').value = s.geminiKey
   $<HTMLInputElement>('#set-model').value = s.geminiModel
   $<HTMLInputElement>('#set-live-default').checked = s.capture === 'live'
+  $<HTMLSelectElement>('#set-auto-clear').value = String(clampAutoClearSec(s.autoClearSec))
+  $<HTMLInputElement>('#set-relay-url').value = s.relayUrl
+  $<HTMLInputElement>('#set-relay-token').value = s.relayToken
+  $<HTMLInputElement>('#set-tts-webhook').value = s.ttsWebhookUrl
 }
 
 /** Reflects settings that other parts of the app changed (load, save, migrate). */
@@ -208,6 +267,12 @@ export function syncSettings(s: Settings): void {
   $<HTMLInputElement>('#set-tts').checked = s.ttsOn
   $<HTMLInputElement>('#set-tts-rate').value = String(s.ttsRate)
   $<HTMLInputElement>('#set-live-default').checked = s.capture === 'live'
+  $<HTMLSelectElement>('#set-auto-clear').value = String(clampAutoClearSec(s.autoClearSec))
+  setAutoClearNote(s.autoClearSec)
+  // The relay route only exists once an address and a room name are saved.
+  const relay = hasRelay(s)
+  $('#relay-btn').hidden = !relay
+  if (!relay) setRelayWaiting(false)
   showTtsAvailability(s)
 }
 
@@ -285,13 +350,15 @@ export function showResult(entry: GuideEntry): void {
   $<HTMLDetailsElement>('#narration-box').hidden = !entry.narration
   $('#result-narration-note').textContent = entry.narration
     ? !speechAvailable()
-      ? '이 화면에서는 음성 읽기가 지원되지 않아 이 해설을 글로 보여 드립니다. 안경에는 위 요약이 떠 있습니다.'
+      ? webhookVoice
+        ? '이 해설을 MacroDroid 웹훅으로 보내 이어폰으로 읽습니다. 안경에는 위 요약이 떠 있습니다.'
+        : '이 화면에서는 음성 읽기가 지원되지 않아 이 해설을 글로 보여 드립니다. 안경에는 위 요약이 떠 있습니다.'
       : current.ttsOn
         ? '이 해설을 이어폰으로 읽고 있습니다. 안경에는 위 요약이 떠 있습니다.'
         : '“해설 자동 읽기”를 켜면 이 내용을 이어폰으로 들려드립니다.'
     : ''
   const replay = $<HTMLButtonElement>('#replay-btn')
-  replay.disabled = !entry.narration || !speechAvailable()
+  replay.disabled = !entry.narration || !canVoice()
   $<HTMLButtonElement>('#stop-btn').disabled = !speechAvailable()
   showShot(entry.photo || null)
 }
@@ -317,20 +384,29 @@ export function canReplay(): boolean {
 export function setTtsBusy(speaking: boolean): void {
   const replay = $<HTMLButtonElement>('#replay-btn')
   const stop = $<HTMLButtonElement>('#stop-btn')
-  replay.disabled = speaking || !lastNarration || !speechAvailable()
+  replay.disabled = speaking || !lastNarration || !canVoice()
   stop.disabled = !speaking || !speechAvailable()
   replay.textContent = speaking ? '🔊 읽는 중…' : '🔊 다시 듣기'
 }
 
 /** Tells the wearer whether the voice switch can actually produce sound. */
 export function showTtsAvailability(s: Settings): void {
+  webhookVoice = !!normalizeWebhookUrl(s.ttsWebhookUrl)
   const el = $('#tts-note')
   if (!speechAvailable()) {
+    el.dataset.kind = ''
+    if (webhookVoice) {
+      // The Even app's WebView has no engine, but the phone still has one and
+      // MacroDroid can reach it — say which of the two is reading.
+      el.textContent = s.ttsOn
+        ? 'Even 앱 화면에는 음성 엔진이 없어, 해설을 MacroDroid 웹훅으로 보내 이어폰으로 읽습니다.'
+        : '해설 자동 읽기가 꺼져 있습니다. 켜면 MacroDroid 웹훅으로 이어폰에 읽어 줍니다.'
+      return
+    }
     // Not an error the wearer caused, and not a red alarm: the Even app's
     // WebView simply has no speech engine, and the lens and the phone text
     // still carry the whole explanation.
     el.textContent = NO_SPEECH_TEXT
-    el.dataset.kind = ''
     return
   }
   el.dataset.kind = ''
@@ -390,6 +466,35 @@ export function showKeyCheck(provider: GuideProvider, text: string, kind: 'ok' |
   const el = $(provider === 'groq' ? '#groq-check-note' : '#check-note')
   el.textContent = text
   el.dataset.kind = kind === 'ok' ? 'ok' : kind === 'error' ? 'error' : ''
+}
+
+/** The 📡 button while the relay window is open, with its countdown. */
+export function setRelayWaiting(on: boolean, remainingMs = 0): void {
+  const btn = $<HTMLButtonElement>('#relay-btn')
+  btn.dataset.on = String(on)
+  if (!on) {
+    btn.textContent = RELAY_BUTTON_TEXT
+    return
+  }
+  const total = Math.max(0, Math.ceil(remainingMs / 1000))
+  const mm = Math.floor(total / 60)
+  const ss = String(total % 60).padStart(2, '0')
+  btn.textContent = `⏹ 중계 대기 중 ${mm}:${ss} · 누르면 취소`
+}
+
+/** The result of “중계 서버 확인”. */
+export function showRelayCheck(text: string, kind: 'ok' | 'error' | 'busy'): void {
+  const el = $('#relay-check-note')
+  el.textContent = text
+  el.dataset.kind = kind === 'ok' ? 'ok' : kind === 'error' ? 'error' : ''
+}
+
+/** The one-line reminder next to the auto-clear picker. */
+export function setAutoClearNote(sec: number): void {
+  const el = $('#auto-clear-note')
+  const label = autoClearLabel(sec)
+  el.textContent = clampAutoClearSec(sec) > 0 ? `${label} 뒤 비움` : '자동으로 비우지 않음'
+  el.dataset.kind = ''
 }
 
 export function showGroqModel(model: string): void {

@@ -2,7 +2,7 @@
   "package_id": "com.gyeongmindamu.ailensguide",
   "edition": "202601",
   "name": "AI Lens Guide",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [
@@ -12,12 +12,17 @@
     },
     {
       "name": "network",
-      "desc": "Sends the photo to Groq or Gemini for a Korean docent explanation, then shows the summary on the lens and the full text on the phone.",
+      "desc": "Sends the photo to Groq or Gemini for a Korean docent explanation, and can hand a photo or the narration to the wearer's own Vercel relay and MacroDroid webhook.",
       "whitelist": [
         "https://api.groq.com",
-        "https://generativelanguage.googleapis.com"
+        "https://generativelanguage.googleapis.com",
+        "https://txdenton.vercel.app",
+        "https://trigger.macrodroid.com"
       ]
     }
   ],
-  "supported_languages": ["en", "ko"]
+  "supported_languages": [
+    "en",
+    "ko"
+  ]
 }

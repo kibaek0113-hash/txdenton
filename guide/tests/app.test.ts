@@ -105,6 +105,37 @@ function flush(times = 6): Promise<void> {
   return p
 }
 
+function jsonRes(body: unknown): Response {
+  return {
+    ok: true,
+    status: 200,
+    headers: { get: () => 'application/json' },
+    json: async () => body,
+    blob: async () => new Blob([]),
+  } as unknown as Response
+}
+
+function imageRes(): Response {
+  const blob = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0x00])], { type: 'image/jpeg' })
+  return {
+    ok: true,
+    status: 200,
+    headers: { get: () => 'image/jpeg' },
+    json: async () => ({}),
+    blob: async () => blob,
+  } as unknown as Response
+}
+
+/** Polls a condition with real timers (the app uses real ones too). */
+async function waitFor(check: () => boolean, timeoutMs = 25_000): Promise<boolean> {
+  const end = Date.now() + timeoutMs
+  while (Date.now() < end) {
+    if (check()) return true
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  return check()
+}
+
 function sendPhoto(): void {
   const input = document.querySelector<HTMLInputElement>('#photo-input') as HTMLInputElement
   Object.defineProperty(input, 'files', {
@@ -129,7 +160,16 @@ beforeAll(async () => {
     FakeUtterance
   gl.storage.set(
     'ai-lens-guide.settings.v1',
-    JSON.stringify({ groqKey: 'gsk_KEY', mode: 'art', ttsOn: true }),
+    JSON.stringify({
+      groqKey: 'gsk_KEY',
+      mode: 'art',
+      ttsOn: true,
+      // Shortest offered countdown, so the end-to-end clear test does not take
+      // half a minute; the relay is configured so 📡 exists from the start.
+      autoClearSec: 15,
+      relayUrl: 'https://txdenton.vercel.app',
+      relayToken: 'abcdef123456',
+    }),
   )
   explain.mockResolvedValue(RESULT)
   document.body.innerHTML = bodyHtml
@@ -161,7 +201,9 @@ describe('a photo becomes an explanation', () => {
     expect(explain).toHaveBeenCalledTimes(1)
     const [dataUrl, settings] = explain.mock.calls[0] as [string, { mode: string }]
     expect(dataUrl).toBe('data:image/jpeg;base64,SHOT')
-    expect(settings.mode).toBe('art')
+    // Same docent the phone is set to: the relay photo is not a special case.
+    const saved = JSON.parse(gl.storage.get('ai-lens-guide.settings.v1') ?? '{}') as { mode?: string }
+    expect(settings.mode).toBe(saved.mode)
   })
 
   it('puts the title and the facts on the lens, paged', async () => {
@@ -230,5 +272,70 @@ describe('changing the mode', () => {
       mode?: string
     }
     expect(saved.mode).toBe('product')
+  })
+})
+
+describe('잠금없이 사진 받기 (relay)', () => {
+  it('shows the 📡 button because the relay is configured', () => {
+    expect(document.querySelector<HTMLElement>('#relay-btn')?.hidden).toBe(false)
+  })
+
+  it('arms the room, waits for MacroDroid, and explains the photo that lands', async () => {
+    const calls: string[] = []
+    ;(globalThis as unknown as { fetch: unknown }).fetch = async (input: unknown) => {
+      const url = String(input)
+      calls.push(url)
+      if (url.includes('action=arm')) return jsonRes({ ok: true, armed: 1, seconds: 120 })
+      if (url.includes('action=poll')) {
+        return jsonRes({ ok: true, armed: true, hasPhoto: true, remainingMs: 90_000 })
+      }
+      if (url.includes('action=photo')) return imageRes()
+      return jsonRes({ ok: false })
+    }
+    const before = explain.mock.calls.length
+    document.querySelector<HTMLButtonElement>('#relay-btn')?.click()
+    expect(await waitFor(() => explain.mock.calls.length === before + 1, 8_000)).toBe(true)
+
+    expect(calls[0]).toContain('action=arm')
+    expect(calls.some((u) => u.includes('action=poll'))).toBe(true)
+    expect(calls.some((u) => u.includes('action=photo'))).toBe(true)
+    // The relay photo goes through the same shrink-and-explain path.
+    const [dataUrl, settings] = explain.mock.calls[before] as [string, { mode: string }]
+    expect(dataUrl).toBe('data:image/jpeg;base64,SHOT')
+    // Same docent the phone is set to: the relay photo is not a special case.
+    const saved = JSON.parse(gl.storage.get('ai-lens-guide.settings.v1') ?? '{}') as { mode?: string }
+    expect(settings.mode).toBe(saved.mode)
+
+    // Lens, phone card and history all received it.
+    expect(gl.body).toContain('모나리자')
+    expect(document.querySelectorAll('.hist-item')).toHaveLength(2)
+    expect(document.querySelector('#capture-note')?.textContent).toContain('중계로 받은 사진')
+    // The window is closed again: the button is back to its resting label.
+    expect(document.querySelector<HTMLElement>('#relay-btn')?.dataset.on).toBe('false')
+  }, 20_000)
+})
+
+describe('안경 화면 자동 비우기', () => {
+  it('empties the lens after the saved time and keeps 지난 해설', async () => {
+    const items = document.querySelectorAll('.hist-item').length
+    expect(gl.body).toContain('모나리자')
+    expect(await waitFor(() => gl.body === '무엇이든 찍어 보세요.\n안경에 해설이 뜹니다.')).toBe(true)
+    // Only the glasses were cleared.
+    expect(document.querySelectorAll('.hist-item')).toHaveLength(items)
+    expect(document.querySelector<HTMLElement>('#result-card')?.hidden).toBe(false)
+  }, 30_000)
+})
+
+describe('🧹 지금 안경 비우기', () => {
+  it('clears the lens at once without touching the phone history', async () => {
+    document.querySelector<HTMLButtonElement>('.hist-item')?.click()
+    await flush()
+    expect(gl.body).toContain('모나리자')
+    const items = document.querySelectorAll('.hist-item').length
+    document.querySelector<HTMLButtonElement>('#clear-lens-btn')?.click()
+    await flush()
+    expect(gl.body).toBe('무엇이든 찍어 보세요.\n안경에 해설이 뜹니다.')
+    expect(document.querySelectorAll('.hist-item')).toHaveLength(items)
+    expect(document.querySelector('#capture-note')?.textContent).toContain('지난 해설')
   })
 })

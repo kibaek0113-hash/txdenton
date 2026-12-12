@@ -204,6 +204,20 @@ button.link {
   border-style: dashed;
 }
 
+/* 잠금없이 사진 받기: a second dashed route under the live camera. */
+.relay-btn {
+  width: 100%;
+  margin-top: 6px;
+  border-style: dashed;
+}
+
+.relay-btn[data-on='true'] {
+  border-style: solid;
+  border-color: var(--accent);
+  background: #16241c;
+  color: var(--text);
+}
+
 .live-frame {
   position: relative;
   margin-top: 10px;
@@ -471,6 +485,7 @@ label small,
 
 input[type='text'],
 input[type='password'],
+input[type='url'],
 select {
   font: inherit;
   color: var(--text);
@@ -480,6 +495,34 @@ select {
   padding: 10px 12px;
   width: 100%;
   min-width: 0;
+}
+
+.card.lens-card label {
+  margin-bottom: 4px;
+}
+
+.card.lens-card .row {
+  margin-top: 10px;
+}
+
+fieldset.relay-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 12px 12px;
+  margin: 0;
+}
+
+fieldset.relay-fields legend {
+  font-size: 13px;
+  color: var(--muted);
+  padding: 0 4px;
+}
+
+fieldset.relay-fields .note {
+  margin: 0;
 }
 
 input[type='range'] {

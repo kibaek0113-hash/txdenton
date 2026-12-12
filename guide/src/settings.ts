@@ -1,7 +1,9 @@
 // Everything the wearer can choose, saved on this phone only. The API keys live
 // here and nowhere else: they are never in the code, the page or the repository.
 
+import { clampAutoClearSec, DEFAULT_AUTO_CLEAR_SEC } from './autoclear'
 import { isGuideMode, type GuideMode } from './modes'
+import { isValidToken, normalizeRelayUrl, normalizeWebhookUrl } from './relay'
 import {
   GEMINI_VISION_MODEL,
   GROQ_VISION_MODEL,
@@ -31,6 +33,14 @@ export interface Settings {
   ttsOn: boolean
   /** Speaking rate for the narration. */
   ttsRate: number
+  /** Seconds the explanation stays on the lens before it is cleared (0 = off). */
+  autoClearSec: number
+  /** Vercel relay base, e.g. https://txdenton.vercel.app ('' = 잠금없이 받기 off). */
+  relayUrl: string
+  /** This phone's room name on the relay; 6+ characters, made on the phone. */
+  relayToken: string
+  /** MacroDroid trigger URL that speaks the narration when the WebView cannot. */
+  ttsWebhookUrl: string
 }
 
 export const SETTINGS_KEY = 'ai-lens-guide.settings.v1'
@@ -55,6 +65,13 @@ export const DEFAULT_SETTINGS: Settings = {
   // which is what the wearer asked for.
   ttsOn: true,
   ttsRate: DEFAULT_TTS_RATE,
+  // Half a minute is long enough to read a page, short enough that an old
+  // summary is not left glowing while the wearer walks on.
+  autoClearSec: DEFAULT_AUTO_CLEAR_SEC,
+  // Both relay fields start empty: the whole 잠금없이 route is opt-in.
+  relayUrl: '',
+  relayToken: '',
+  ttsWebhookUrl: '',
 }
 
 export function clampTtsRate(rate: number): number {
@@ -100,6 +117,10 @@ export function parseSettings(raw: string | null | undefined): Settings {
     if (typeof oldRate === 'number') s.ttsRate = clampTtsRate(oldRate)
     else s.ttsRate = DEFAULT_TTS_RATE
     if (typeof s.ttsRate !== 'number' || !Number.isFinite(s.ttsRate)) s.ttsRate = DEFAULT_TTS_RATE
+    s.autoClearSec = clampAutoClearSec(s.autoClearSec)
+    s.relayUrl = normalizeRelayUrl(s.relayUrl)
+    s.relayToken = typeof s.relayToken === 'string' ? s.relayToken.trim() : ''
+    s.ttsWebhookUrl = normalizeWebhookUrl(s.ttsWebhookUrl)
     // An engine whose key is missing would look broken; auto uses whichever key
     // the wearer actually has.
     if (s.engine === 'groq' && !s.groqKey && s.geminiKey) s.engine = 'auto'
@@ -108,6 +129,16 @@ export function parseSettings(raw: string | null | undefined): Settings {
   } catch {
     return { ...DEFAULT_SETTINGS }
   }
+}
+
+/** True when the relay has both an address and a usable room name. */
+export function hasRelay(s: Settings): boolean {
+  return !!normalizeRelayUrl(s.relayUrl) && isValidToken(s.relayToken)
+}
+
+/** True when a MacroDroid webhook can speak the narration instead of the phone. */
+export function hasSpeechWebhook(s: Settings): boolean {
+  return !!normalizeWebhookUrl(s.ttsWebhookUrl)
 }
 
 /** True when at least one key can explain a photo. */

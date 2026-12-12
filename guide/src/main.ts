@@ -1,10 +1,24 @@
 import './styles.css'
+import { AutoClearTimer } from './autoclear'
 import { startLiveCamera, liveCameraSupported, type LiveCamera } from './camera'
 import { bodyGeometry, connectGlasses } from './glasses'
 import { GuideHistory, newEntryId, type GuideEntry } from './history'
 import { EMPTY_LENS, buildLensDoc, lensPages, lensStatus, pageTag, pageText } from './lens'
 import { modeInfo } from './modes'
-import { frameToDataUrl } from './photo'
+import { frameToDataUrl, photoToDataUrl } from './photo'
+import {
+  RELAY_ARM_SECONDS,
+  RELAY_POLL_MS,
+  armRelay,
+  checkRelay,
+  disarmRelay,
+  fetchRelayPhoto,
+  isValidToken,
+  normalizeRelayUrl,
+  normalizeWebhookUrl,
+  pollRelay,
+  sendSpeechWebhook,
+} from './relay'
 import {
   SETTINGS_KEY,
   engineLabel,
@@ -12,7 +26,15 @@ import {
   parseSettings,
   type Settings,
 } from './settings'
-import { isSpeaking, speak, speechAvailable, stopSpeaking, testSpeak } from './tts'
+import {
+  NO_SPEECH_TEXT,
+  TTS_SAMPLE,
+  isSpeaking,
+  speak,
+  speechAvailable,
+  stopSpeaking,
+  testSpeak,
+} from './tts'
 import * as ui from './ui'
 import { checkKey, explainPhoto, type GuideProvider } from './vision'
 
@@ -57,6 +79,32 @@ let busy = false
 let camera: LiveCamera | null = null
 let liveOn = false
 let voiceTimer: ReturnType<typeof setInterval> | null = null
+/** The explanation the lens is showing (kept so a setting change can re-arm). */
+let lastShown: GuideEntry | null = null
+
+// ── Auto-clear ────────────────────────────────────────────────────────────
+// The lens is emptied after the wearer's chosen time; the phone's 지난 해설 is
+// never touched by this.
+const autoClear = new AutoClearTimer(() => {
+  void clearLensToIdle()
+})
+
+async function clearLensToIdle(note = true): Promise<void> {
+  autoClear.cancel()
+  lastShown = null
+  pages = [EMPTY_LENS]
+  pageIndex = 0
+  await showIdleLens()
+  if (note && !busy) {
+    ui.setCaptureStatus('대기', 'idle')
+    ui.setCaptureNote('안경 화면을 비웠습니다. 해설은 폰의 “지난 해설”에 그대로 있습니다.')
+  }
+}
+
+/** Counts down from the wearer's setting; 0 (끄기) leaves the lens as it is. */
+function armAutoClear(): void {
+  autoClear.start(settings.autoClearSec)
+}
 
 // ── Lens ──────────────────────────────────────────────────────────────────
 async function paintLens(statusText: string, body: string): Promise<void> {
@@ -93,6 +141,8 @@ async function nextPage(): Promise<void> {
   if (pages.length <= 1) return
   pageIndex = (pageIndex + 1) % pages.length
   await showPage()
+  // Reading the next page is fresh activity: give it the full time again.
+  if (lastShown) armAutoClear()
 }
 
 // ── Voice ─────────────────────────────────────────────────────────────────
@@ -109,14 +159,26 @@ function watchVoice(): void {
 }
 
 function speakNarration(entry: GuideEntry, force = false): void {
-  if (!speechAvailable() || !entry.narration) return
+  if (!entry.narration.trim()) return
   if (!force && !settings.ttsOn) return
-  if (!speak(entry.narration, settings.ttsRate)) {
-    ui.showTtsTest('소리를 재생하지 못했습니다. 휴대폰 음량을 확인하세요.', false)
+  if (speechAvailable()) {
+    if (!speak(entry.narration, settings.ttsRate)) {
+      ui.showTtsTest('소리를 재생하지 못했습니다. 휴대폰 음량을 확인하세요.', false)
+      return
+    }
+    ui.setTtsBusy(true)
+    watchVoice()
     return
   }
-  ui.setTtsBusy(true)
-  watchVoice()
+  // This WebView has no speech engine (Even app). MacroDroid can still speak
+  // with the phone's own voice, so the line goes out through the webhook.
+  void speakThroughWebhook(entry.narration)
+}
+
+async function speakThroughWebhook(text: string): Promise<void> {
+  if (!normalizeWebhookUrl(settings.ttsWebhookUrl)) return
+  const result = await sendSpeechWebhook(settings.ttsWebhookUrl, text)
+  if (!result.ok) ui.showTtsTest(result.message ?? 'MacroDroid 웹훅을 부르지 못했습니다.', false)
 }
 
 function stopVoice(): void {
@@ -132,6 +194,8 @@ function stopVoice(): void {
 async function analyze(dataUrl: string): Promise<void> {
   if (busy) return
   busy = true
+  // A new photo replaces whatever the lens had, so the old countdown is void.
+  autoClear.cancel()
   stopVoice()
   ui.showShot(dataUrl)
   ui.setShutterBusy(true)
@@ -155,7 +219,9 @@ async function analyze(dataUrl: string): Promise<void> {
     ui.renderHistory(history.list())
     ui.showResult(entry)
     setPages(entry)
+    lastShown = entry
     await showPage()
+    armAutoClear()
     ui.setCaptureStatus('완료', 'ok')
     ui.setCaptureNote(
       !speechAvailable()
@@ -181,6 +247,8 @@ async function analyze(dataUrl: string): Promise<void> {
 // ── Camera ────────────────────────────────────────────────────────────────
 async function openLive(): Promise<void> {
   if (liveOn) return
+  // The lens is about to show a live camera, not a waiting room.
+  if (relayTimer) stopRelayWait()
   if (!liveCameraSupported()) {
     ui.setCaptureNote(
       '이 화면에서는 라이브 카메라를 쓸 수 없습니다. “🖼️ 앨범에서 고르기”로 사진을 골라 해설하거나 “📷 사진 찍어 해설” 버튼을 쓰세요.',
@@ -229,12 +297,161 @@ async function shoot(): Promise<void> {
   await analyze(dataUrl)
 }
 
+// ── Relay: 잠금 없이 사진 받기 ─────────────────────────────────────────────
+// The phone may be locked in a pocket; MacroDroid watches the room and uploads
+// a photo. This side only opens the room, watches it, and explains what lands.
+let relayTimer: ReturnType<typeof setInterval> | null = null
+let relayDeadline = 0
+let relayPolling = false
+
+function relayConfigured(): boolean {
+  return !!normalizeRelayUrl(settings.relayUrl) && isValidToken(settings.relayToken)
+}
+
+function stopRelayWait(note?: string, kind?: 'ok' | 'error'): void {
+  const wasOpen = relayTimer !== null
+  if (relayTimer) clearInterval(relayTimer)
+  relayTimer = null
+  relayDeadline = 0
+  relayPolling = false
+  ui.setRelayWaiting(false)
+  // Closing the room matters as much as opening it: an armed room lets
+  // MacroDroid take a photo for nobody, which would be explained later as if
+  // it were new. Fire and forget — the note below is about the phone, not this.
+  if (wasOpen) void disarmRelay(settings.relayUrl, settings.relayToken)
+  if (note) {
+    ui.setCaptureStatus('대기', kind === 'error' ? 'error' : 'idle')
+    ui.setCaptureNote(note, kind)
+  }
+}
+
+/** What the lens says while the phone is in a pocket and the room is open. */
+async function paintRelayWait(extra?: string): Promise<void> {
+  await paintLens(
+    lensStatus([modeInfo(settings.mode).tag, '중계 대기', extra]),
+    '사진을 기다립니다.',
+  )
+}
+
+async function restoreLens(): Promise<void> {
+  if (lastShown) {
+    setPages(lastShown)
+    await showPage()
+  } else {
+    await showIdleLens()
+  }
+}
+
+async function startRelayWait(): Promise<void> {
+  if (!relayConfigured()) {
+    ui.setCaptureStatus('중계 미설정', 'error')
+    ui.setCaptureNote('설정에서 중계 서버 주소와 토큰(6자 이상)을 먼저 넣어 주세요.', 'error')
+    return
+  }
+  if (busy) return
+  stopVoice()
+  autoClear.cancel()
+  ui.setCaptureStatus('중계 여는 중…', 'busy')
+  ui.setCaptureNote('중계 서버에 2분짜리 사진 대기를 켜는 중입니다…')
+  const armed = await armRelay(settings.relayUrl, settings.relayToken, RELAY_ARM_SECONDS)
+  if (!armed.ok) {
+    ui.setCaptureStatus('중계 실패', 'error')
+    ui.setCaptureNote(armed.message ?? '중계 서버에 연결하지 못했습니다.', 'error')
+    return
+  }
+  relayDeadline = Date.now() + RELAY_ARM_SECONDS * 1000
+  ui.setRelayWaiting(true, RELAY_ARM_SECONDS * 1000)
+  ui.setCaptureStatus('사진 기다리는 중', 'busy')
+  ui.setCaptureNote(
+    '폰을 잠그거나 주머니에 넣어도 됩니다. 2분 안에 MacroDroid가 사진을 올리면 바로 해설합니다. 안경 다리를 톡 누르면 2분 더 기다립니다.',
+  )
+  await paintRelayWait()
+  // While the window is open the lens itself says so: the phone may be locked.
+  if (relayTimer) clearInterval(relayTimer)
+  relayTimer = setInterval(() => void pollRelayOnce(), RELAY_POLL_MS)
+  void pollRelayOnce()
+}
+
+/** A temple tap while the room is open buys another two minutes. */
+async function extendRelayWait(): Promise<void> {
+  const armed = await armRelay(settings.relayUrl, settings.relayToken, RELAY_ARM_SECONDS)
+  if (!armed.ok) {
+    stopRelayWait('중계 서버에 다시 연결하지 못했습니다. 인터넷을 확인하세요.', 'error')
+    return
+  }
+  relayDeadline = Date.now() + RELAY_ARM_SECONDS * 1000
+  ui.setRelayWaiting(true, RELAY_ARM_SECONDS * 1000)
+  ui.setCaptureNote('2분 더 기다립니다. 폰을 잠가 두어도 됩니다.')
+  await paintRelayWait(remainingTag(relayDeadline))
+}
+
+async function pollRelayOnce(): Promise<void> {
+  if (relayPolling || busy) return
+  relayPolling = true
+  try {
+    const status = await pollRelay(settings.relayUrl, settings.relayToken)
+    if (!status.ok) {
+      // One lost poll is not the end: the phone may blink offline for a moment.
+      if (Date.now() >= relayDeadline) {
+        stopRelayWait('중계 서버에 연결하지 못했습니다. 인터넷과 주소를 확인하세요.', 'error')
+      }
+      return
+    }
+    if (status.hasPhoto) {
+      const photo = await fetchRelayPhoto(settings.relayUrl, settings.relayToken)
+      if (!photo.ok) {
+        // The upload may still be finishing: the window stays open.
+        ui.setRelayWaiting(true, Math.max(0, relayDeadline - Date.now()))
+        return
+      }
+      stopRelayWait()
+      let dataUrl = photo.dataUrl ?? ''
+      if (!dataUrl && photo.blob) {
+        try {
+          dataUrl = await photoToDataUrl(photo.blob)
+        } catch {
+          dataUrl = ''
+        }
+      }
+      if (!dataUrl) {
+        ui.setCaptureStatus('사진 열기 실패', 'error')
+        ui.setCaptureNote('중계로 사진이 왔지만 열지 못했습니다. 다시 시도해 주세요.', 'error')
+        return
+      }
+      await analyze(dataUrl)
+      ui.setCaptureNote('중계로 받은 사진을 해설했습니다. 안경 다리를 톡 누르면 다음 장입니다.', 'ok')
+      return
+    }
+    if (!status.armed && Date.now() >= relayDeadline) {
+      stopRelayWait('시간 안에 사진이 오지 않았습니다. “📡 잠금없이 사진 받기”를 다시 눌러 주세요.', 'error')
+      await paintLens(lensStatus([modeInfo(settings.mode).tag, '중계 끝']), '폰에서 다시 눌러 주세요.')
+      return
+    }
+    await paintRelayWait(remainingTag(relayDeadline))
+  } finally {
+    relayPolling = false
+  }
+}
+
+function remainingTag(deadline: number): string {
+  const sec = Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
+  // The lens says roughly how long is left, not every second: one BLE write
+  // per 15 seconds is enough for a countdown in the corner of the eye.
+  const rounded = Math.ceil(sec / 15) * 15
+  const mm = Math.floor(rounded / 60)
+  const ss = String(rounded % 60).padStart(2, '0')
+  return `${mm}:${ss}`
+}
+
 // ── Glasses input ─────────────────────────────────────────────────────────
 glasses.onInput((input) => {
   if (input === 'tap') {
+    // While the room is open the temple buys more time instead of turning a
+    // page: the phone is in the pocket and this is the only control left.
+    if (relayTimer) void extendRelayWait()
     // While the camera is live the temple is the shutter (that is the point of
     // the live route); otherwise it turns the lens page.
-    if (liveOn) void shoot()
+    else if (liveOn) void shoot()
     else void nextPage()
   } else if (input === 'doubleTap') {
     const latest = history.latest()
@@ -242,22 +459,36 @@ glasses.onInput((input) => {
   } else if (input === 'foregroundExit') {
     stopVoice()
     closeLive()
+    // Leaving the app is a pause: the countdown stops and the room closes.
+    autoClear.cancel()
+    stopRelayWait()
+  } else if (input === 'foregroundEnter') {
+    // Coming back with a stale “사진을 기다립니다” on the lens would lie.
+    if (!relayTimer && !liveOn) void restoreLens()
   }
 })
 
 // ── UI wiring ─────────────────────────────────────────────────────────────
 function applySettings(next: Settings, note?: string): void {
+  const before = settings
   settings = next
   persist(settings)
   ui.syncSettings(settings)
   ui.setStatus('idle', `준비됨 · ${modeInfo(settings.mode).tag} · ${engineLabel(settings)}`)
   if (note) ui.setCaptureNote(note)
+  // A changed countdown applies to what is already on the lens.
+  if (before.autoClearSec !== settings.autoClearSec && lastShown && !busy) {
+    if (settings.autoClearSec > 0) armAutoClear()
+    else autoClear.cancel()
+  }
+  // Turning the relay off while it waits closes the room.
+  if (relayTimer && !relayConfigured()) stopRelayWait()
 }
 
 ui.mountUi(settings, glasses.isReal, {
   onMode: (mode) => {
     applySettings({ ...settings, mode })
-    if (!busy) void (history.latest() ? showPage() : showIdleLens())
+    if (!busy) void (lastShown ? showPage() : showIdleLens())
   },
   onPrefs: (patch) => {
     applySettings({ ...settings, ...patch })
@@ -277,6 +508,15 @@ ui.mountUi(settings, glasses.isReal, {
   },
   onStop: () => stopVoice(),
   onTtsTest: () => {
+    if (!speechAvailable()) {
+      if (!normalizeWebhookUrl(settings.ttsWebhookUrl)) {
+        ui.showTtsTest(NO_SPEECH_TEXT, false)
+        return
+      }
+      ui.showTtsTest('MacroDroid 웹훅으로 소리 테스트를 보냈습니다. 2~3초 뒤 이어폰에서 들리는지 확인하세요.', true)
+      void speakThroughWebhook(TTS_SAMPLE)
+      return
+    }
     const r = testSpeak(settings.ttsRate)
     ui.showTtsTest(r.message, r.ok)
     if (r.ok) watchVoice()
@@ -284,11 +524,15 @@ ui.mountUi(settings, glasses.isReal, {
   onHistory: (entry) => {
     ui.showResult(entry)
     setPages(entry)
+    lastShown = entry
     void showPage()
+    armAutoClear()
     ui.setStatus('ok', `${modeInfo(entry.mode).tag} · ${entry.provider === 'groq' ? 'Groq' : 'Gemini'}`)
   },
   onClearHistory: () => {
     stopVoice()
+    autoClear.cancel()
+    lastShown = null
     history.clear()
     ui.renderHistory([])
     ui.clearResult()
@@ -296,8 +540,47 @@ ui.mountUi(settings, glasses.isReal, {
     pageIndex = 0
     void showIdleLens()
   },
+  onClearLens: () => {
+    // Only the glasses go quiet; the narration and 지난 해설 stay as they are.
+    void clearLensToIdle()
+  },
+  onRelay: (on) => {
+    if (on) void startRelayWait()
+    else {
+      stopRelayWait('중계 대기를 그쳤습니다. 폰 카메라로 찍어도 됩니다.')
+      void restoreLens()
+    }
+  },
+  onRelayCheck: (url, token) => {
+    if (!normalizeRelayUrl(url)) {
+      ui.showRelayCheck('중계 서버 주소를 확인해 주세요. 예: https://txdenton.vercel.app', 'error')
+      return
+    }
+    ui.showRelayCheck('확인 중…', 'busy')
+    checkRelay(url)
+      .then((r) => {
+        const message = r.message ?? (r.ok ? '연결됨' : '연결하지 못했습니다.')
+        if (!r.ok) {
+          ui.showRelayCheck(message, 'error')
+          return
+        }
+        // The address can be reached before the room name exists; say which
+        // half is still missing instead of failing the whole check.
+        if (!isValidToken(token)) {
+          ui.showRelayCheck(`${message} · 토큰(6자 이상)을 넣어야 사진을 받을 수 있습니다.`, 'error')
+          return
+        }
+        ui.showRelayCheck(message, 'ok')
+      })
+      .catch((e: unknown) =>
+        ui.showRelayCheck(e instanceof Error ? e.message : '중계 서버를 확인하지 못했습니다.', 'error'),
+      )
+  },
   onSave: (next) => {
-    applySettings(next, hasKey(next) ? '저장했습니다. 이제 무엇이든 찍어 보세요.' : '키를 넣어야 해설이 됩니다.')
+    // The saved form passes the same validation as a stored setting (relay
+    // address and webhook trimmed, countdown on one of the five choices).
+    const clean = parseSettings(JSON.stringify(next))
+    applySettings(clean, hasKey(clean) ? '저장했습니다. 이제 무엇이든 찍어 보세요.' : '키를 넣어야 해설이 됩니다.')
   },
   onCheckKey: (provider: GuideProvider, key: string) => {
     if (!key) {
