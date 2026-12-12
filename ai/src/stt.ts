@@ -84,7 +84,7 @@ export function rankSttModels(ids: string[]): string[] {
 export function buildGroqForm(
   wav: Uint8Array,
   model = GROQ_STT_MODEL,
-  /** Undefined leaves Whisper to detect the language itself. */
+  /** An empty string passes no language, leaving Whisper to detect it. */
   language: string | undefined = STT_LANGUAGE,
 ): FormData {
   const form = new FormData()

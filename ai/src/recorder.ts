@@ -80,10 +80,8 @@ export function trimTrailingSilence(
     }
   }
   if (loudFrame < 0) return pcm
-  const keep = Math.min(
-    pcm.length,
-    Math.min(loudFrame * frame + frame, pcm.length) + Math.round((SAMPLE_RATE * tailMs) / 1000),
-  )
+  const tailSamples = Math.round((SAMPLE_RATE * tailMs) / 1000)
+  const keep = Math.min(pcm.length, (loudFrame + 1) * frame + tailSamples)
   return keep >= pcm.length ? pcm : pcm.subarray(0, keep)
 }
 
