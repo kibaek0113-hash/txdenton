@@ -1,0 +1,133 @@
+import { describe, expect, it } from 'vitest'
+import {
+  DEFAULT_SETTINGS,
+  SETTINGS_KEY,
+  engineLabel,
+  hasAnswerKey,
+  hasSpeechKey,
+  parseSettings,
+  sttLabel,
+  sttRoute,
+} from '../src/settings'
+
+describe('parseSettings', () => {
+  it('falls back to defaults for empty or broken input', () => {
+    expect(parseSettings('')).toEqual(DEFAULT_SETTINGS)
+    expect(parseSettings('{not json')).toEqual(DEFAULT_SETTINGS)
+    expect(parseSettings('null')).toEqual(DEFAULT_SETTINGS)
+    expect(parseSettings('[]')).toEqual(DEFAULT_SETTINGS)
+  })
+
+  it('starts hands-free: auto engines, the phone mic and answers read aloud', () => {
+    expect(DEFAULT_SETTINGS.stt).toBe('auto')
+    expect(DEFAULT_SETTINGS.llm).toBe('auto')
+    expect(DEFAULT_SETTINGS.micSource).toBe('phone')
+    expect(DEFAULT_SETTINGS.autoStop).toBe(true)
+    expect(DEFAULT_SETTINGS.silenceMs).toBe(1200)
+    expect(DEFAULT_SETTINGS.ttsOn).toBe(true)
+    expect(DEFAULT_SETTINGS.ttsRate).toBe(1)
+    expect(SETTINGS_KEY).toBe('even-ai-voice.settings.v1')
+  })
+
+  it('keeps the wearer’s keys and trims stray spaces', () => {
+    const s = parseSettings(
+      JSON.stringify({ groqKey: '  gsk_abc  ', deepgramKey: ' dg ', geminiKey: ' AIza ' }),
+    )
+    expect(s.groqKey).toBe('gsk_abc')
+    expect(s.deepgramKey).toBe('dg')
+    expect(s.geminiKey).toBe('AIza')
+  })
+
+  it('moves a retired Llama model to the current default', () => {
+    expect(parseSettings(JSON.stringify({ groqChatModel: 'llama-3.3-70b-versatile' })).groqChatModel).toBe(
+      DEFAULT_SETTINGS.groqChatModel,
+    )
+    expect(
+      parseSettings(JSON.stringify({ groqChatModel: 'meta-llama/llama-4-scout-17b-16e-instruct' })).groqChatModel,
+    ).toBe(DEFAULT_SETTINGS.groqChatModel)
+    // A model the wearer actually chose is left alone.
+    expect(parseSettings(JSON.stringify({ groqChatModel: 'qwen/qwen3-32b' })).groqChatModel).toBe('qwen/qwen3-32b')
+  })
+
+  it('repairs an unknown engine, mic or model name', () => {
+    const s = parseSettings(
+      JSON.stringify({
+        stt: 'telepathy',
+        llm: 'oracle',
+        micSource: 'toe',
+        groqSttModel: '  ',
+        deepgramModel: '',
+        geminiModel: '',
+      }),
+    )
+    expect(s.stt).toBe('auto')
+    expect(s.llm).toBe('auto')
+    expect(s.micSource).toBe('phone')
+    expect(s.groqSttModel).toBe(DEFAULT_SETTINGS.groqSttModel)
+    expect(s.deepgramModel).toBe(DEFAULT_SETTINGS.deepgramModel)
+    expect(s.geminiModel).toBe(DEFAULT_SETTINGS.geminiModel)
+  })
+
+  it('keeps a switched-off auto-send and voice switch off', () => {
+    const s = parseSettings(JSON.stringify({ autoStop: false, ttsOn: false }))
+    expect(s.autoStop).toBe(false)
+    expect(s.ttsOn).toBe(false)
+  })
+
+  it('clamps the pause and the reading rate to usable values', () => {
+    expect(parseSettings(JSON.stringify({ silenceMs: 100 })).silenceMs).toBe(500)
+    expect(parseSettings(JSON.stringify({ silenceMs: 99999 })).silenceMs).toBe(3000)
+    expect(parseSettings(JSON.stringify({ silenceMs: 1249 })).silenceMs).toBe(1200)
+    expect(parseSettings(JSON.stringify({ silenceMs: 'soon' })).silenceMs).toBe(1200)
+    expect(parseSettings(JSON.stringify({ ttsRate: 9 })).ttsRate).toBe(1.5)
+    expect(parseSettings(JSON.stringify({ ttsRate: 0.1 })).ttsRate).toBe(0.6)
+    expect(parseSettings(JSON.stringify({ ttsRate: 'fast' })).ttsRate).toBe(1)
+  })
+})
+
+describe('key helpers', () => {
+  it('knows whether an answer or a recording can be made', () => {
+    expect(hasAnswerKey(DEFAULT_SETTINGS)).toBe(false)
+    expect(hasAnswerKey({ ...DEFAULT_SETTINGS, groqKey: 'gsk_1' })).toBe(true)
+    expect(hasAnswerKey({ ...DEFAULT_SETTINGS, geminiKey: 'AIza' })).toBe(true)
+    expect(hasSpeechKey(DEFAULT_SETTINGS)).toBe(false)
+    expect(hasSpeechKey({ ...DEFAULT_SETTINGS, groqKey: 'gsk_1' })).toBe(true)
+    expect(hasSpeechKey({ ...DEFAULT_SETTINGS, deepgramKey: 'dg' })).toBe(true)
+  })
+})
+
+describe('sttRoute', () => {
+  it('uses Groq first, then Deepgram, then the phone, in auto mode', () => {
+    expect(sttRoute({ ...DEFAULT_SETTINGS, groqKey: 'g', deepgramKey: 'd' }, true)).toBe('groq')
+    expect(sttRoute({ ...DEFAULT_SETTINGS, deepgramKey: 'd' }, true)).toBe('deepgram')
+    expect(sttRoute(DEFAULT_SETTINGS, true)).toBe('browser')
+  })
+
+  it('says none when there is no key and no phone recogniser', () => {
+    expect(sttRoute(DEFAULT_SETTINGS, false)).toBe('none')
+    expect(sttRoute({ ...DEFAULT_SETTINGS, stt: 'browser' }, false)).toBe('none')
+  })
+
+  it('honours a picked engine and falls back when its key is missing', () => {
+    expect(sttRoute({ ...DEFAULT_SETTINGS, stt: 'browser', groqKey: 'g' }, true)).toBe('browser')
+    expect(sttRoute({ ...DEFAULT_SETTINGS, stt: 'deepgram' }, true)).toBe('browser')
+    expect(sttRoute({ ...DEFAULT_SETTINGS, stt: 'groq' }, true)).toBe('browser')
+    expect(sttRoute({ ...DEFAULT_SETTINGS, stt: 'groq' }, false)).toBe('none')
+  })
+
+  it('labels each route for the phone screen', () => {
+    expect(sttLabel('groq')).toBe('Groq Whisper')
+    expect(sttLabel('deepgram')).toBe('Deepgram')
+    expect(sttLabel('browser')).toBe('폰 음성인식')
+    expect(sttLabel('none')).toBe('음성인식 없음')
+  })
+})
+
+describe('engineLabel', () => {
+  it('names the engine that will answer', () => {
+    expect(engineLabel({ ...DEFAULT_SETTINGS, groqKey: 'g', geminiKey: 'a' })).toBe('Groq')
+    expect(engineLabel({ ...DEFAULT_SETTINGS, geminiKey: 'a' })).toBe('Gemini')
+    expect(engineLabel({ ...DEFAULT_SETTINGS, groqKey: 'g', llm: 'gemini', geminiKey: 'a' })).toBe('Gemini')
+    expect(engineLabel(DEFAULT_SETTINGS)).toBe('AI 없음')
+  })
+})

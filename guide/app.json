@@ -1,0 +1,23 @@
+{
+  "package_id": "com.gyeongmindamu.ailensguide",
+  "edition": "202601",
+  "name": "AI Lens Guide",
+  "version": "1.0.0",
+  "min_sdk_version": "0.0.16",
+  "entrypoint": "index.html",
+  "permissions": [
+    {
+      "name": "camera",
+      "desc": "Takes a photo of an artwork, building, product or document to explain it on the lens."
+    },
+    {
+      "name": "network",
+      "desc": "Sends the photo to Groq or Gemini for a Korean docent explanation, then shows the summary on the lens and the full text on the phone.",
+      "whitelist": [
+        "https://api.groq.com",
+        "https://generativelanguage.googleapis.com"
+      ]
+    }
+  ],
+  "supported_languages": ["en", "ko"]
+}

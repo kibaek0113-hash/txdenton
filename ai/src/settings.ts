@@ -1,0 +1,144 @@
+import { GEMINI_CHAT_MODEL, GROQ_CHAT_MODEL } from './ask'
+import { DEEPGRAM_STT_MODEL, GROQ_STT_MODEL } from './stt'
+import { DEFAULT_TTS_RATE, MAX_TTS_RATE, MIN_TTS_RATE } from './tts'
+
+export type MicSource = 'phone' | 'glasses' | 'browser'
+
+/** Which service turns the recording into text. */
+export type SttEngine = 'auto' | 'groq' | 'deepgram' | 'browser'
+
+/** Which service turns the question (and the recent turns) into an answer. */
+export type LlmEngine = 'auto' | 'groq' | 'gemini'
+
+export interface Settings {
+  /** Speech recognition: auto picks Groq, then Deepgram, then the phone's own. */
+  stt: SttEngine
+  /** Answer engine: auto picks Groq, then Gemini. */
+  llm: LlmEngine
+  /** Groq key (console.groq.com/keys). Free, no card; does Whisper and answers. */
+  groqKey: string
+  groqSttModel: string
+  groqChatModel: string
+  /** Deepgram key (console.deepgram.com). Optional live-quality recognition. */
+  deepgramKey: string
+  deepgramModel: string
+  /** Google AI Studio key (Gemini). Stored on this device only. */
+  geminiKey: string
+  geminiModel: string
+  micSource: MicSource
+  /** Send the question by itself when the wearer stops talking. */
+  autoStop: boolean
+  /** A pause this long (ms) ends the question. */
+  silenceMs: number
+  /** Read the answer aloud through the phone's Korean voice (earphones). */
+  ttsOn: boolean
+  /** Speaking rate for the answer. */
+  ttsRate: number
+}
+
+export const SETTINGS_KEY = 'even-ai-voice.settings.v1'
+
+export const DEFAULT_SETTINGS: Settings = {
+  stt: 'auto',
+  llm: 'auto',
+  groqKey: '',
+  groqSttModel: GROQ_STT_MODEL,
+  groqChatModel: GROQ_CHAT_MODEL,
+  deepgramKey: '',
+  deepgramModel: DEEPGRAM_STT_MODEL,
+  geminiKey: '',
+  geminiModel: GEMINI_CHAT_MODEL,
+  // The glasses mic struggles in a noisy street; the phone mic is the safe default.
+  micSource: 'phone',
+  autoStop: true,
+  silenceMs: 1200,
+  // The wearer asked for the answer to arrive in their earphones by default.
+  ttsOn: true,
+  ttsRate: DEFAULT_TTS_RATE,
+}
+
+/**
+ * Models older builds may have saved. Groq shut the Llama 4 names down in 2026
+ * (Maverick 2026-03-09, Scout 2026-07-17) and this app never answers with a
+ * Llama 3 model, so a saved value that matches one is moved to the current
+ * default instead of failing at the first question.
+ */
+const RETIRED_CHAT_MODELS = [
+  'llama-3.3-70b-versatile',
+  'llama-3.1-8b-instant',
+  'llama-3.1-70b-versatile',
+  'meta-llama/llama-4-maverick-17b-128e-instruct',
+  'meta-llama/llama-4-scout-17b-16e-instruct',
+]
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+export function parseSettings(raw: string | null | undefined): Settings {
+  if (!raw) return { ...DEFAULT_SETTINGS }
+  try {
+    const obj = JSON.parse(raw) as Partial<Settings>
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { ...DEFAULT_SETTINGS }
+    const s = { ...DEFAULT_SETTINGS, ...obj }
+    if (!['auto', 'groq', 'deepgram', 'browser'].includes(s.stt)) s.stt = 'auto'
+    if (!['auto', 'groq', 'gemini'].includes(s.llm)) s.llm = 'auto'
+    s.groqKey = text(obj.groqKey)
+    s.deepgramKey = text(obj.deepgramKey)
+    s.geminiKey = text(obj.geminiKey)
+    s.groqSttModel = text(obj.groqSttModel) || GROQ_STT_MODEL
+    s.groqChatModel = text(obj.groqChatModel) || GROQ_CHAT_MODEL
+    if (RETIRED_CHAT_MODELS.includes(s.groqChatModel)) s.groqChatModel = GROQ_CHAT_MODEL
+    s.deepgramModel = text(obj.deepgramModel) || DEEPGRAM_STT_MODEL
+    s.geminiModel = text(obj.geminiModel) || GEMINI_CHAT_MODEL
+    if (!['phone', 'glasses', 'browser'].includes(s.micSource)) s.micSource = 'phone'
+    s.autoStop = s.autoStop !== false
+    if (typeof s.silenceMs !== 'number' || !Number.isFinite(s.silenceMs)) s.silenceMs = DEFAULT_SETTINGS.silenceMs
+    s.silenceMs = Math.min(3000, Math.max(500, Math.round(s.silenceMs / 100) * 100))
+    s.ttsOn = s.ttsOn !== false
+    if (typeof s.ttsRate !== 'number' || !Number.isFinite(s.ttsRate)) s.ttsRate = DEFAULT_TTS_RATE
+    s.ttsRate = Math.min(MAX_TTS_RATE, Math.max(MIN_TTS_RATE, s.ttsRate))
+    return s
+  } catch {
+    return { ...DEFAULT_SETTINGS }
+  }
+}
+
+/** True when at least one saved key can make an answer. */
+export function hasAnswerKey(s: Settings): boolean {
+  return !!(s.groqKey || s.geminiKey)
+}
+
+/** True when at least one saved key can recognise speech. */
+export function hasSpeechKey(s: Settings): boolean {
+  return !!(s.groqKey || s.deepgramKey)
+}
+
+/**
+ * The speech route that will actually be used, or 'none' when nothing can
+ * listen (no key and no Web Speech API). Kept out of UI code so the label and
+ * the real route can never disagree.
+ */
+export function sttRoute(s: Settings, webSpeech = true): 'groq' | 'deepgram' | 'browser' | 'none' {
+  if (s.stt === 'browser') return webSpeech ? 'browser' : 'none'
+  if (s.stt === 'groq') return s.groqKey ? 'groq' : webSpeech ? 'browser' : 'none'
+  if (s.stt === 'deepgram') return s.deepgramKey ? 'deepgram' : webSpeech ? 'browser' : 'none'
+  if (s.groqKey) return 'groq'
+  if (s.deepgramKey) return 'deepgram'
+  return webSpeech ? 'browser' : 'none'
+}
+
+export function sttLabel(route: ReturnType<typeof sttRoute>): string {
+  if (route === 'groq') return 'Groq Whisper'
+  if (route === 'deepgram') return 'Deepgram'
+  if (route === 'browser') return '폰 음성인식'
+  return '음성인식 없음'
+}
+
+export function engineLabel(s: Settings): string {
+  if (s.llm === 'groq') return 'Groq'
+  if (s.llm === 'gemini') return 'Gemini'
+  if (s.groqKey) return 'Groq'
+  if (s.geminiKey) return 'Gemini'
+  return 'AI 없음'
+}

@@ -1,0 +1,7 @@
+node_modules
+dist
+*.ehpk
+.pack
+.check
+.env.local
+.env.*.local

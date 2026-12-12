@@ -1,0 +1,322 @@
+// @vitest-environment happy-dom
+// Loads the real index.html and drives the phone screen without a browser, so a
+// broken element id or a missing handler fails here instead of on the phone.
+
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_SETTINGS, type Settings } from '../src/settings'
+import { stopSpeaking } from '../src/tts'
+import {
+  clearAnswer,
+  lensGeometry,
+  mountUi,
+  openSettings,
+  previewLens,
+  renderLog,
+  setAskNote,
+  showGroqChatModel,
+  setHeard,
+  setMicLevel,
+  setPhase,
+  setStatus,
+  setTtsBusy,
+  showAnswer,
+  showKeyCheck,
+  showTtsTest,
+  syncSettings,
+} from '../src/ui'
+
+const html = readFileSync(join(process.cwd(), 'index.html'), 'utf8')
+const bodyHtml = html
+  .slice(html.indexOf('<body>') + 6, html.indexOf('</body>'))
+  .replace(/<script[\s\S]*?<\/script>/g, '')
+
+class FakeUtterance {
+  lang = ''
+  rate = 1
+  voice: unknown = null
+  onend: (() => void) | null = null
+  onerror: (() => void) | null = null
+  constructor(readonly text: string) {}
+}
+
+class FakeSynth {
+  spoken: FakeUtterance[] = []
+  getVoices() {
+    return [{ name: 'Korean phone voice', lang: 'ko-KR' }]
+  }
+  speak(u: FakeUtterance) {
+    this.spoken.push(u)
+  }
+  cancel() {}
+}
+
+function installSpeech() {
+  Object.defineProperty(window, 'speechSynthesis', {
+    value: new FakeSynth(),
+    configurable: true,
+    writable: true,
+  })
+  ;(globalThis as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance = FakeUtterance
+}
+
+function mount(overrides: Partial<Settings> = {}) {
+  document.body.innerHTML = bodyHtml
+  const settings: Settings = { ...DEFAULT_SETTINGS, ...overrides }
+  const handlers = {
+    onMic: vi.fn(),
+    onAsk: vi.fn(),
+    onPrefs: vi.fn(),
+    onSave: vi.fn(),
+    onCheckKey: vi.fn(),
+    onReplay: vi.fn(),
+    onStop: vi.fn(),
+    onTtsTest: vi.fn(),
+    onClear: vi.fn(),
+  }
+  mountUi(settings, true, handlers)
+  return { settings, handlers }
+}
+
+beforeEach(() => {
+  installSpeech()
+  stopSpeaking()
+})
+
+describe('phone screen', () => {
+  it('finds every element the screen code looks up in index.html', () => {
+    mount()
+    const source = readFileSync(join(process.cwd(), 'src/ui.ts'), 'utf8')
+    const ids = new Set<string>()
+    for (const m of source.matchAll(/#([a-zA-Z][a-zA-Z0-9_-]*)/g)) ids.add(m[1])
+    expect(ids.size).toBeGreaterThan(30)
+    const missing = [...ids].filter((id) => !document.getElementById(id))
+    expect(missing).toEqual([])
+  })
+
+  it('opens on the talk button, with no answer and an empty conversation', () => {
+    mount()
+    expect(document.querySelector('#mic-label')?.textContent).toBe('눌러서 말하기')
+    expect((document.querySelector('#answer-card') as HTMLElement).hidden).toBe(true)
+    renderLog([])
+    expect(document.querySelector('#log .empty')?.textContent).toContain('아직 대화가 없어요')
+    expect((document.querySelector('#set-tts') as HTMLInputElement).checked).toBe(true)
+    expect((document.querySelector('#set-autostop') as HTMLInputElement).checked).toBe(true)
+  })
+
+  it('tells the wearer what a second tap does, by the auto-send setting', () => {
+    mount()
+    setPhase('listening')
+    expect(document.querySelector('#mic-label')?.textContent).toBe('듣고 있어요')
+    expect(document.querySelector('#mic-sub')?.textContent).toContain('알아서 보내요')
+
+    mount({ autoStop: false })
+    setPhase('listening')
+    expect(document.querySelector('#mic-sub')?.textContent).toContain('다시 눌러')
+  })
+
+  it('shows the thinking state and blocks a second typed question', () => {
+    mount()
+    setPhase('thinking')
+    expect(document.querySelector('#mic-label')?.textContent).toContain('생각하는 중')
+    expect((document.querySelector('#ask-btn') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('keeps the answer title, short lines and provider on screen', () => {
+    mount()
+    showAnswer(
+      { headline: '다낭은 지금 선선해요', lines: ['낮에는 27도예요', '저녁엔 22도예요'], detail: '긴팔을 챙기세요.' },
+      'Groq · openai/gpt-oss-120b',
+    )
+    expect((document.querySelector('#answer-card') as HTMLElement).hidden).toBe(false)
+    expect(document.querySelector('#answer-title')?.textContent).toBe('다낭은 지금 선선해요')
+    expect(document.querySelectorAll('#answer-lines li')).toHaveLength(2)
+    expect(document.querySelector('#answer-meta')?.textContent).toContain('openai/gpt-oss-120b')
+    expect(document.querySelector('#answer-detail')?.textContent).toBe('긴팔을 챙기세요.')
+    expect((document.querySelector('#replay-btn') as HTMLButtonElement).disabled).toBe(false)
+
+    setTtsBusy(true)
+    expect(document.querySelector('#replay-btn')?.textContent).toContain('읽는 중')
+    expect((document.querySelector('#stop-btn') as HTMLButtonElement).disabled).toBe(false)
+
+    clearAnswer()
+    expect((document.querySelector('#answer-card') as HTMLElement).hidden).toBe(true)
+  })
+
+  it('renders the conversation as question and answer bubbles', () => {
+    mount()
+    renderLog([
+      { role: 'user', text: '다낭 날씨 어때?', at: 1 },
+      { role: 'assistant', text: '낮에는 더워요.', at: 2, meta: 'Groq · gpt-oss-120b' },
+    ])
+    const turns = document.querySelectorAll('#log .turn')
+    expect(turns).toHaveLength(2)
+    expect(turns[0].classList.contains('user')).toBe(true)
+    expect(turns[1].classList.contains('assistant')).toBe(true)
+    expect(turns[1].querySelector('.turn-meta')?.textContent).toBe('Groq · gpt-oss-120b')
+
+    renderLog([])
+    expect(document.querySelector('#log .empty')).toBeTruthy()
+  })
+
+  it('starts listening from the big button', () => {
+    const { handlers } = mount()
+    document.querySelector<HTMLButtonElement>('#mic-btn')?.click()
+    expect(handlers.onMic).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends a typed question and clears the box', () => {
+    const { handlers } = mount()
+    const input = document.querySelector('#ask-input') as HTMLInputElement
+    input.value = '  다낭 날씨 어때?  '
+    document
+      .querySelector('#ask-form')
+      ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    expect(handlers.onAsk).toHaveBeenCalledWith('다낭 날씨 어때?')
+    expect(input.value).toBe('')
+
+    input.value = '   '
+    document
+      .querySelector('#ask-form')
+      ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    expect(handlers.onAsk).toHaveBeenCalledTimes(1)
+  })
+
+  it('turns the earphone switch off and stops what is playing', () => {
+    const { handlers } = mount()
+    const box = document.querySelector('#set-tts') as HTMLInputElement
+    box.checked = false
+    box.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(handlers.onPrefs).toHaveBeenCalledWith({ ttsOn: false })
+    expect(handlers.onStop).toHaveBeenCalled()
+  })
+
+  it('sends the reading rate, auto-send and mic choices straight through', () => {
+    const { handlers } = mount()
+    const rate = document.querySelector('#set-tts-rate') as HTMLInputElement
+    rate.value = '9'
+    rate.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(handlers.onPrefs).toHaveBeenCalledWith({ ttsRate: 1.5 })
+
+    const auto = document.querySelector('#set-autostop') as HTMLInputElement
+    auto.checked = false
+    auto.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(handlers.onPrefs).toHaveBeenCalledWith({ autoStop: false })
+
+    const silence = document.querySelector('#set-silence') as HTMLInputElement
+    silence.value = '800'
+    silence.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(document.querySelector('#silence-label')?.textContent).toContain('0.8초')
+    silence.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(handlers.onPrefs).toHaveBeenCalledWith({ silenceMs: 800 })
+
+    const mic = document.querySelector('#set-mic') as HTMLSelectElement
+    mic.value = 'glasses'
+    mic.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(handlers.onPrefs).toHaveBeenCalledWith({ micSource: 'glasses' })
+  })
+
+  it('saves every key, engine and model from the settings form', () => {
+    const { handlers } = mount()
+    ;(document.querySelector('#set-stt') as HTMLSelectElement).value = 'deepgram'
+    ;(document.querySelector('#set-llm') as HTMLSelectElement).value = 'gemini'
+    ;(document.querySelector('#set-groq-key') as HTMLInputElement).value = ' gsk_abc '
+    ;(document.querySelector('#set-groq-stt') as HTMLInputElement).value = 'whisper-large-v3'
+    ;(document.querySelector('#set-groq-chat') as HTMLInputElement).value = 'qwen/qwen3-32b'
+    ;(document.querySelector('#set-deepgram-key') as HTMLInputElement).value = 'dg'
+    ;(document.querySelector('#set-key') as HTMLInputElement).value = 'AIza'
+    ;(document.querySelector('#set-model') as HTMLInputElement).value = 'gemini-flash-latest'
+    ;(document.querySelector('#set-mic') as HTMLSelectElement).value = 'phone'
+    document
+      .querySelector('#settings-form')
+      ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+
+    const saved = handlers.onSave.mock.calls[0][0] as Settings
+    expect(saved.stt).toBe('deepgram')
+    expect(saved.llm).toBe('gemini')
+    expect(saved.groqKey).toBe('gsk_abc')
+    expect(saved.groqSttModel).toBe('whisper-large-v3')
+    expect(saved.groqChatModel).toBe('qwen/qwen3-32b')
+    expect(saved.deepgramKey).toBe('dg')
+    expect(saved.geminiKey).toBe('AIza')
+    expect(saved.geminiModel).toBe('gemini-flash-latest')
+    expect(document.querySelector('#save-note')?.textContent).toBe('저장했어요.')
+  })
+
+  it('checks each key against the service it belongs to', () => {
+    const { handlers } = mount()
+    ;(document.querySelector('#set-groq-key') as HTMLInputElement).value = ' gsk_1 '
+    ;(document.querySelector('#set-deepgram-key') as HTMLInputElement).value = 'dg_1'
+    ;(document.querySelector('#set-key') as HTMLInputElement).value = 'AIza_1'
+    document.querySelector<HTMLButtonElement>('#groq-check-btn')?.click()
+    document.querySelector<HTMLButtonElement>('#deepgram-check-btn')?.click()
+    document.querySelector<HTMLButtonElement>('#check-btn')?.click()
+    expect(handlers.onCheckKey.mock.calls).toEqual([
+      ['groq', 'gsk_1'],
+      ['deepgram', 'dg_1'],
+      ['gemini', 'AIza_1'],
+    ])
+  })
+
+  it('shows what was heard and the microphone level', () => {
+    mount()
+    setHeard('다낭 날씨 어때')
+    expect((document.querySelector('#heard') as HTMLElement).hidden).toBe(false)
+    expect(document.querySelector('#heard')?.textContent).toContain('다낭 날씨 어때')
+    setHeard(null)
+    expect((document.querySelector('#heard') as HTMLElement).hidden).toBe(true)
+
+    setMicLevel(0.5)
+    expect(document.querySelector<HTMLElement>('#meter-fill')?.style.width).toBe('50.0%')
+  })
+
+  it('reports state, notes and key results with the right tone', () => {
+    mount()
+    setStatus('ok', '준비됐어요')
+    expect(document.querySelector('#status')?.getAttribute('data-kind')).toBe('ok')
+    setAskNote('잘 못 들었어요', 'error')
+    expect(document.querySelector('#ask-note')?.getAttribute('data-kind')).toBe('error')
+    showKeyCheck('groq', 'Groq 키가 정상이에요', 'ok')
+    expect(document.querySelector('#groq-check-note')?.getAttribute('data-kind')).toBe('ok')
+    showKeyCheck('deepgram', '키가 올바르지 않아요', 'error')
+    expect(document.querySelector('#deepgram-check-note')?.textContent).toContain('올바르지')
+    showTtsTest({ ok: true, message: '한국어 음성으로 읽어요.' })
+    expect(document.querySelector('#tts-note')?.textContent).toContain('한국어')
+  })
+
+  it('keeps the model box in step when the key check finds a better model', () => {
+    mount()
+    showGroqChatModel('qwen/qwen3-32b')
+    expect((document.querySelector('#set-groq-chat') as HTMLInputElement).value).toBe('qwen/qwen3-32b')
+    syncSettings({ ...DEFAULT_SETTINGS, groqKey: 'gsk', ttsOn: false })
+    expect((document.querySelector('#set-groq-key') as HTMLInputElement).value).toBe('gsk')
+    expect((document.querySelector('#set-tts') as HTMLInputElement).checked).toBe(false)
+  })
+
+  it('shows and hides key characters', () => {
+    mount()
+    const key = document.querySelector('#set-groq-key') as HTMLInputElement
+    expect(key.type).toBe('password')
+    document.querySelectorAll<HTMLButtonElement>('.key-toggle')[0].click()
+    expect(key.type).toBe('text')
+    document.querySelectorAll<HTMLButtonElement>('.key-toggle')[0].click()
+    expect(key.type).toBe('password')
+  })
+
+  it('opens the settings box when a key is missing', () => {
+    mount()
+    const box = document.querySelector('#settings-box') as HTMLDetailsElement
+    expect(box.open).toBe(false)
+    openSettings()
+    expect(box.open).toBe(true)
+  })
+
+  it('mirrors the lens page and knows the lens geometry', () => {
+    mount()
+    previewLens('답변 · 2/3', '· 낮에는 27도예요')
+    expect(document.querySelector('#lens-preview .lens-status')?.textContent).toBe('답변 · 2/3')
+    expect(document.querySelector('#lens-preview .lens-body')?.textContent).toContain('27도')
+    expect(lensGeometry().maxLines).toBe(9)
+  })
+})

@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>txdenton · 이븐 G2 앱</title>
+<style>
+  :root {
+    --bg: #0e1110;
+    --card: #161b19;
+    --line: #24302b;
+    --text: #e8efe9;
+    --muted: #93a29a;
+    --accent: #5fe08a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo",
+      "Noto Sans KR", Roboto, sans-serif;
+    -webkit-text-size-adjust: 100%;
+  }
+  main { max-width: 720px; margin: 0 auto; padding: 40px 20px 56px; }
+  header { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+  .glasses { width: 40px; height: 40px; flex: none; }
+  h1 { font-size: 1.35rem; margin: 0; letter-spacing: -0.01em; }
+  .lede { color: var(--muted); margin: 10px 0 28px; font-size: 0.95rem; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 20px;
+    margin-bottom: 16px;
+  }
+  .card h2 { font-size: 1.08rem; margin: 0 0 2px; }
+  .card .who { color: var(--accent); font-size: 0.82rem; letter-spacing: 0.02em; margin-bottom: 10px; }
+  .card p { margin: 0 0 10px; color: var(--muted); font-size: 0.93rem; }
+  .card ul { margin: 0 0 16px; padding-left: 18px; color: var(--muted); font-size: 0.9rem; }
+  .card li { margin: 3px 0; }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  .btn {
+    display: inline-block;
+    padding: 11px 18px;
+    border-radius: 10px;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 0.93rem;
+    border: 1px solid var(--line);
+  }
+  .btn.primary { background: var(--accent); color: #08130c; border-color: var(--accent); }
+  .btn.ghost { color: var(--text); }
+  .btn:active { opacity: 0.8; }
+  footer { color: #6f7d76; font-size: 0.82rem; margin-top: 32px; line-height: 1.7; }
+  code { background: #1d2422; padding: 1px 6px; border-radius: 6px; font-size: 0.85em; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <svg class="glasses" viewBox="0 0 32 32" aria-hidden="true">
+      <rect width="32" height="32" rx="8" fill="#161b19"/>
+      <g fill="none" stroke="#5fe08a" stroke-width="2.5">
+        <circle cx="11" cy="17" r="5"/><circle cx="21" cy="17" r="5"/>
+        <path d="M16 17h0M6 15l2-4h16l2 4"/>
+      </g>
+    </svg>
+    <h1>이븐 G2 앱 두 개</h1>
+  </header>
+  <p class="lede">Even Realities G2 안경에서 쓰는 앱입니다. 폰에서 열어 쓰거나, 아래 설치 파일을 Even 앱에 넣으세요.</p>
+
+  <section class="card">
+    <h2>AI 카메라 도슨트</h2>
+    <div class="who">AI Lens Guide</div>
+    <p>무엇이든 사진으로 찍으면 <strong>안경 렌즈에는 짧은 요약</strong>, <strong>이어폰에는 긴 해설</strong>이 나옵니다.</p>
+    <ul>
+      <li>미술관 작품 · 건물·명소 — 작가·시대·양식, 먼저 볼 것</li>
+      <li>상품·메뉴·성분표 — 성분·가격·쓸 만한지</li>
+      <li>수학 문제 · 계약서·안내문 — 답과 단계별 풀이, 핵심만</li>
+    </ul>
+    <div class="actions">
+      <a class="btn primary" href="./guide/">앱 열기</a>
+      <a class="btn ghost" href="./guide/ai-lens-guide.ehpk" download>설치 파일 · .ehpk</a>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>음성 AI 비서</h2>
+    <div class="who">Even AI Voice</div>
+    <p>안경 다리(또는 R1 링)를 <strong>톡</strong> 누르고 말하면, 렌즈에 짧은 답이 뜨고 이어폰으로 읽어 줍니다.</p>
+    <ul>
+      <li>손댈 것 없이 묻고 바로 답을 들음</li>
+      <li>앞의 몇 마디를 기억해 “그럼 2번은?”도 알아들음</li>
+      <li>답이 길면 다리를 톡톡 눌러 다음 장</li>
+    </ul>
+    <div class="actions">
+      <a class="btn primary" href="./ai/">앱 열기</a>
+      <a class="btn ghost" href="./ai/even-ai-voice.ehpk" download>설치 파일 · .ehpk</a>
+    </div>
+  </section>
+
+  <footer>
+    <p>처음 한 번 Groq 또는 Gemini API 키를 앱 설정에 넣으면 됩니다. 키는 기기 안에만 저장됩니다.<br>
+    사진·음성은 해설과 답을 만들기 위해 해당 서비스로만 전송됩니다.</p>
+    <p>소스: <a href="https://github.com/kibaek0113-hash/txdenton" style="color:#5fe08a">github.com/kibaek0113-hash/txdenton</a></p>
+  </footer>
+</main>
+</body>
+</html>

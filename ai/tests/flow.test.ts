@@ -1,0 +1,196 @@
+// @vitest-environment happy-dom
+// Drives the whole app (main.ts) with a fake bridge, a fake microphone and a
+// fake answer engine: the temple/phone flow, auto-send on silence, the lens, the
+// conversation memory and 새 대화. This is the test that catches a wiring bug the
+// unit tests cannot see — for example an internal ask that a busy flag blocks.
+
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Glasses, GlassesInput } from '../src/glasses'
+
+const bridge = vi.hoisted(() => ({
+  status: '',
+  body: '',
+  pages: 0,
+  mic: '',
+  audioCbs: [] as ((pcm: Uint8Array) => void)[],
+  inputCbs: [] as ((i: GlassesInput) => void)[],
+}))
+
+vi.mock('../src/glasses', async () => {
+  const actual = await vi.importActual<typeof import('../src/glasses')>('../src/glasses')
+  const fake: Glasses = {
+    isReal: true,
+    async getItem(key: string) {
+      try {
+        return localStorage.getItem(key) ?? ''
+      } catch {
+        return ''
+      }
+    },
+    async setItem(key: string, value: string) {
+      try {
+        localStorage.setItem(key, value)
+      } catch {
+        /* ignore */
+      }
+    },
+    async createPage(status: string, body: string) {
+      bridge.status = status
+      bridge.body = body
+      bridge.pages++
+      return true
+    },
+    async setStatus(text: string) {
+      bridge.status = text
+    },
+    async setBody(text: string) {
+      bridge.body = text
+    },
+    async startMic(source: string) {
+      bridge.mic = source
+      return { ok: true, via: 'bridge' }
+    },
+    async stopMic() {},
+    onAudio(cb: (pcm: Uint8Array) => void) {
+      bridge.audioCbs.push(cb)
+    },
+    onInput(cb: (i: GlassesInput) => void) {
+      bridge.inputCbs.push(cb)
+    },
+    async exit() {},
+  }
+  return { ...actual, connectGlasses: async () => fake }
+})
+
+vi.mock('../src/web-speech', () => ({
+  webSpeechSupported: () => false,
+  startWebSpeech: () => null,
+}))
+
+vi.mock('../src/stt', async () => {
+  const actual = await vi.importActual<typeof import('../src/stt')>('../src/stt')
+  return { ...actual, transcribeGroq: vi.fn(async () => '다낭 날씨 어때?') }
+})
+
+vi.mock('../src/ask', async () => {
+  const actual = await vi.importActual<typeof import('../src/ask')>('../src/ask')
+  const askQuestion = vi.fn(async (question: string) => ({
+    headline: '다낭은 지금 선선해요',
+    lines: ['낮에는 27도예요', '저녁엔 22도예요', '얇은 긴팔이 좋아요'],
+    detail: `${question}에 대한 답이에요. 얇은 긴팔을 챙기면 좋아요.`,
+    provider: 'groq' as const,
+    model: 'openai/gpt-oss-120b',
+  }))
+  return { ...actual, askQuestion }
+})
+
+vi.mock('../src/tts', async () => {
+  const actual = await vi.importActual<typeof import('../src/tts')>('../src/tts')
+  return {
+    ...actual,
+    speechAvailable: () => false,
+    speak: () => false,
+    stopSpeaking: () => {},
+    isSpeaking: () => false,
+    testSpeak: () => ({ ok: false, message: '' }),
+  }
+})
+
+const html = readFileSync(join(process.cwd(), 'index.html'), 'utf8')
+const bodyHtml = html
+  .slice(html.indexOf('<body>') + 6, html.indexOf('</body>'))
+  .replace(/<script[\s\S]*?<\/script>/g, '')
+
+function chunk(amp: number, ms = 100): Uint8Array {
+  return new Uint8Array(new Int16Array(Math.round((16000 * ms) / 1000)).fill(amp).buffer)
+}
+
+async function until(check: () => boolean, label: string, ms = 3000): Promise<void> {
+  const start = Date.now()
+  while (!check()) {
+    if (Date.now() - start > ms) throw new Error(`timed out waiting for ${label}`)
+    await new Promise((r) => setTimeout(r, 20))
+  }
+}
+
+const phase = () => document.querySelector('#mic-btn')?.getAttribute('data-phase')
+const answerVisible = () => !(document.querySelector('#answer-card') as HTMLElement).hidden
+
+describe('the app end to end', () => {
+  beforeEach(() => {
+    bridge.status = ''
+    bridge.body = ''
+    bridge.pages = 0
+    bridge.mic = ''
+    bridge.audioCbs = []
+    bridge.inputCbs = []
+    document.body.innerHTML = bodyHtml
+    localStorage.clear()
+    localStorage.setItem('even-ai-voice.settings.v1', JSON.stringify({ groqKey: 'gsk_test' }))
+  })
+
+  it('asks by voice, answers on the lens and phone, and forgets on 새 대화', async () => {
+    const { askQuestion } = await import('../src/ask')
+    const ask = vi.mocked(askQuestion)
+    ask.mockClear()
+
+    await import('../src/main')
+    await until(() => bridge.pages === 1, 'the glasses page')
+    await until(() => (document.querySelector('#status')?.textContent ?? '').includes('준비됐어요'), 'ready')
+
+    // The big phone button starts listening and opens the phone mic.
+    document.querySelector<HTMLButtonElement>('#mic-btn')?.click()
+    await until(() => phase() === 'listening', 'listening')
+    await until(() => bridge.mic === 'phone', 'the phone microphone')
+    expect(document.querySelector('#mic-label')?.textContent).toBe('듣고 있어요')
+    expect(bridge.status).toContain('듣는 중')
+
+    // Speak for 300 ms, then pause for 1.2 s: the app sends the question itself.
+    const emit = (bytes: Uint8Array) => bridge.audioCbs.forEach((cb) => cb(bytes))
+    for (let i = 0; i < 3; i++) emit(chunk(1500))
+    for (let i = 0; i < 12; i++) emit(chunk(0))
+
+    await until(() => answerVisible(), 'the answer card')
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(ask.mock.calls[0][0]).toBe('다낭 날씨 어때')
+    expect(ask.mock.calls[0][1]).toEqual([])
+
+    expect(document.querySelector('#answer-title')?.textContent).toBe('다낭은 지금 선선해요')
+    expect(document.querySelectorAll('#answer-lines li')).toHaveLength(3)
+    expect(document.querySelector('#answer-detail')?.textContent).toContain('얇은 긴팔')
+    expect(bridge.body).toContain('· 낮에는 27도예요')
+    expect(bridge.status).toContain('답변')
+    expect(document.querySelectorAll('#log .turn')).toHaveLength(2)
+
+    // With a single lens page a temple tap starts the next question.
+    bridge.inputCbs.forEach((cb) => cb('tap'))
+    await until(() => phase() === 'listening', 'listening again after a tap')
+    // Stop that recording without speech: the app says it heard nothing.
+    bridge.inputCbs.forEach((cb) => cb('tap'))
+    await until(() => phase() === 'idle', 'idle after an empty tap')
+    expect(document.querySelector('#ask-note')?.textContent).toContain('다시 말해')
+
+    // A typed follow-up carries the earlier turns back to the model.
+    document.querySelector<HTMLButtonElement>('#mic-btn')?.click()
+    await until(() => phase() === 'listening', 'listening for typed follow-up')
+    const input = document.querySelector('#ask-input') as HTMLInputElement
+    input.value = '그럼 2번은?'
+    document
+      .querySelector('#ask-form')
+      ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await until(() => ask.mock.calls.length === 2, 'the follow-up answer')
+    const turns = ask.mock.calls[1][1] as unknown as { role: string; text: string }[]
+    expect(turns.map((t) => t.role)).toEqual(['user', 'assistant'])
+    expect(turns[0].text).toBe('다낭 날씨 어때')
+    expect(document.querySelector('#ask-input')).toBeTruthy()
+
+    // 새 대화 clears the answer, the log and the lens.
+    document.querySelector<HTMLButtonElement>('#clear-btn')?.click()
+    await until(() => !answerVisible(), 'the cleared answer')
+    expect(document.querySelector('#log .empty')).toBeTruthy()
+    expect(bridge.body).toContain('안경 다리를 톡 누르고')
+    expect(phase()).toBe('idle')
+  })
+})
