@@ -190,6 +190,14 @@ button.link {
   margin-top: 4px;
 }
 
+/* The album route sits right under 📷: full width so it reads as a real second
+   way to start (it is the one that never fails inside the Even app), not as a
+   small escape hatch. */
+.album-btn {
+  width: 100%;
+  margin-top: 6px;
+}
+
 .live-btn {
   width: 100%;
   margin-top: 8px;

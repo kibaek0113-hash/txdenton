@@ -158,9 +158,11 @@ async function analyze(dataUrl: string): Promise<void> {
     await showPage()
     ui.setCaptureStatus('완료', 'ok')
     ui.setCaptureNote(
-      settings.ttsOn
-        ? '안경에 요약이 떴습니다. 이어폰으로 해설을 읽습니다. 안경 다리를 톡 누르면 다음 장입니다.'
-        : '안경에 요약이 떴습니다. “해설 자동 읽기”를 켜면 이어폰으로 들을 수 있습니다.',
+      !speechAvailable()
+        ? '안경에 요약이 떴습니다. 이 화면에서는 음성 읽기가 지원되지 않아 해설을 폰 텍스트와 안경으로 보여 드립니다. 안경 다리를 톡 누르면 다음 장입니다.'
+        : settings.ttsOn
+          ? '안경에 요약이 떴습니다. 이어폰으로 해설을 읽습니다. 안경 다리를 톡 누르면 다음 장입니다.'
+          : '안경에 요약이 떴습니다. “해설 자동 읽기”를 켜면 이어폰으로 들을 수 있습니다.',
     )
     ui.setStatus('ok', `완료 · ${result.provider === 'groq' ? 'Groq' : 'Gemini'} · ${modeInfo(settings.mode).tag}`)
     speakNarration(entry)
@@ -181,7 +183,7 @@ async function openLive(): Promise<void> {
   if (liveOn) return
   if (!liveCameraSupported()) {
     ui.setCaptureNote(
-      '이 화면에서는 라이브 카메라를 쓸 수 없습니다. “📷 사진 찍어 해설” 버튼을 쓰면 폰 카메라로 찍어 바로 해설합니다.',
+      '이 화면에서는 라이브 카메라를 쓸 수 없습니다. “🖼️ 앨범에서 고르기”로 사진을 골라 해설하거나 “📷 사진 찍어 해설” 버튼을 쓰세요.',
       'error',
     )
     ui.setCaptureStatus('사진 버튼 사용', 'idle')

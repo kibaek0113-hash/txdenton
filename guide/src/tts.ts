@@ -12,6 +12,15 @@ export const MAX_PENDING = 1
 
 export const TTS_SAMPLE = '안녕하세요. 안경 도슨트입니다. 이렇게 해설을 읽어 드립니다.'
 
+/**
+ * Said when this host has no speech engine at all — the Even Android WebView is
+ * the usual one (it disables `window.speechSynthesis` for security). It is a
+ * limit of the screen, not the wearer's mistake, so the line says what still
+ * works instead of telling someone already in the Even app to go there.
+ */
+export const NO_SPEECH_TEXT =
+  'Even 앱 화면에서는 기기 보안상 음성 읽기가 지원되지 않아 안경 화면과 폰 텍스트로 해설을 보여 드립니다.'
+
 let current: SpeechSynthesisUtterance | null = null
 let pending: { text: string; rate: number } | null = null
 let watchdog: ReturnType<typeof setTimeout> | null = null
@@ -159,7 +168,7 @@ export function testSpeak(rate = DEFAULT_TTS_RATE): TtsCheck {
   if (!speechAvailable()) {
     return {
       ok: false,
-      message: '이 화면에서는 음성 읽기를 쓸 수 없습니다. 휴대폰의 Even 앱에서 열어 보세요.',
+      message: NO_SPEECH_TEXT,
     }
   }
   stopSpeaking()

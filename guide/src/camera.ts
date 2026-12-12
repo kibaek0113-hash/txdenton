@@ -22,7 +22,8 @@ export function liveCameraSupported(): boolean {
   return typeof mediaDevices()?.getUserMedia === 'function'
 }
 
-const FALLBACK_HINT = '대신 “📷 사진 찍어 해설” 버튼을 쓰면 폰 카메라로 찍어 바로 해설합니다.'
+const FALLBACK_HINT =
+  '대신 “🖼️ 앨범에서 고르기”로 사진을 고르거나 “📷 사진 찍어 해설” 버튼을 쓰세요.'
 
 export function describeCameraError(err: unknown): string {
   const name = (err as { name?: string })?.name ?? ''

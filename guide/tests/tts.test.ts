@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_TTS_RATE,
   MAX_PENDING,
+  NO_SPEECH_TEXT,
   TTS_LANG,
   TTS_SAMPLE,
   clampTtsRate,
@@ -188,7 +189,7 @@ describe('testSpeak', () => {
     delete (window as unknown as { speechSynthesis?: FakeSynth }).speechSynthesis
     const r = testSpeak(1)
     expect(r.ok).toBe(false)
-    expect(r.message).toContain('음성 읽기를 쓸 수 없습니다')
+    expect(r.message).toBe(NO_SPEECH_TEXT)
   })
 })
 

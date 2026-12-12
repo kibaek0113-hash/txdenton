@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { GuideEntry } from '../src/history'
 import { newEntryId } from '../src/history'
 import { DEFAULT_SETTINGS, parseSettings, type Settings } from '../src/settings'
-import { stopSpeaking } from '../src/tts'
+import { stopSpeaking, NO_SPEECH_TEXT } from '../src/tts'
 import {
   mountUi,
   renderHistory,
@@ -27,6 +27,14 @@ import {
 } from '../src/ui'
 
 const html = readFileSync(join(process.cwd(), 'index.html'), 'utf8')
+
+// The shrink step needs a real canvas, which happy-dom does not draw. What this
+// file checks is the wiring: a chosen file must reach the same explain handler
+// whichever button opened the picker.
+vi.mock('../src/photo', () => ({
+  photoToDataUrl: vi.fn(async () => 'data:image/jpeg;base64,PICKED'),
+}))
+
 const bodyHtml = html
   .slice(html.indexOf('<body>') + 6, html.indexOf('</body>'))
   .replace(/<script[\s\S]*?<\/script>/g, '')
@@ -134,7 +142,38 @@ describe('phone screen', () => {
     expect(click).toHaveBeenCalled()
   })
 
-  it('opens and closes the live camera from the one button', () => {
+  it('offers the album picker as its own capture-free input under the camera button', () => {
+    giveSpeech()
+    mount()
+    const input = document.querySelector<HTMLInputElement>('#album-input')
+    expect(input?.getAttribute('accept')).toBe('image/*')
+    // No capture attribute: that is what makes the Even WebView open the album
+    // instead of the camera app it drops the callback from.
+    expect(input?.hasAttribute('capture')).toBe(false)
+    const click = vi.spyOn(input as HTMLInputElement, 'click')
+    document.querySelector<HTMLButtonElement>('#album-btn')?.click()
+    expect(click).toHaveBeenCalled()
+    const card = document.querySelector('.card.capture')
+    const ids = [...(card?.querySelectorAll('button.photo-btn') ?? [])].map((b) => b.id)
+    expect(ids).toEqual(['photo-btn', 'album-btn'])
+    expect(document.querySelector('#album-btn')?.textContent).toContain('앨범에서 고르기')
+  })
+
+  it('explains a photo picked from the album through the same path as a shot', async () => {
+    giveSpeech()
+    const { handlers } = mount()
+    const input = document.querySelector<HTMLInputElement>('#album-input') as HTMLInputElement
+    const file = new File(['jpeg'], 'art.jpg', { type: 'image/jpeg' })
+    Object.defineProperty(input, 'files', { value: [file], configurable: true })
+    input.dispatchEvent(new Event('change'))
+    await vi.waitFor(() =>
+      expect(handlers.onPhoto).toHaveBeenCalledWith('data:image/jpeg;base64,PICKED'),
+    )
+    // A second pick of the same photo has to work, so the box is emptied.
+    expect(input.value).toBe('')
+  })
+
+  it('offers the live camera from the one button', () => {
     giveSpeech()
     const { handlers } = mount()
     document.querySelector<HTMLButtonElement>('#live-btn')?.click()
@@ -417,6 +456,19 @@ describe('status and preview helpers', () => {
 })
 
 describe('a phone with no speech engine', () => {
+  it('does not promise earphones, and points at the text it does show', () => {
+    mount()
+    showResult(entry())
+    expect(document.querySelector('#result-narration-note')?.textContent).toContain('글로 보여 드립니다')
+  })
+
+  it('names the limit without sending the wearer to the app they are in', () => {
+    mount()
+    expect(NO_SPEECH_TEXT).toContain('Even 앱 화면에서는')
+    expect(NO_SPEECH_TEXT).toContain('안경 화면과 폰 텍스트로')
+    expect(document.querySelector('#tts-note')?.textContent).toBe(NO_SPEECH_TEXT)
+  })
+
   it('disables the voice switches instead of failing later', () => {
     document.body.innerHTML = bodyHtml
     const handlers = {
@@ -438,7 +490,11 @@ describe('a phone with no speech engine', () => {
     expect(box.disabled).toBe(true)
     expect(box.checked).toBe(false)
     expect(document.querySelector<HTMLButtonElement>('#tts-test-btn')?.disabled).toBe(true)
-    expect(document.querySelector('#tts-note')?.textContent).toContain('음성 읽기를 쓸 수 없습니다')
+    expect(document.querySelector('#tts-note')?.textContent).toContain('음성 읽기가 지원되지 않아')
+    // Said as a limit of the screen, never as a red error blaming the wearer
+    // for being in the Even app when they already are.
+    expect(document.querySelector('#tts-note')?.getAttribute('data-kind')).not.toBe('error')
+    expect(document.querySelector('#tts-note')?.textContent).not.toContain('Even 앱에서 열어')
     expect(document.querySelector<HTMLElement>('#preview-note')?.hidden).toBe(false)
   })
 })

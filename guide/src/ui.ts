@@ -8,7 +8,7 @@ import { pageTag } from './lens'
 import { MODES, modeInfo, type GuideMode } from './modes'
 import { photoToDataUrl } from './photo'
 import { clampTtsRate, DEFAULT_TTS_RATE, type Settings } from './settings'
-import { hasKoreanVoice, speechAvailable } from './tts'
+import { hasKoreanVoice, speechAvailable, NO_SPEECH_TEXT } from './tts'
 import type { GuideProvider } from './vision'
 
 export type StatusKind = 'idle' | 'busy' | 'ok' | 'error'
@@ -70,23 +70,8 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
     })
   }
 
-  const photoInput = $<HTMLInputElement>('#photo-input')
-  $('#photo-btn').addEventListener('click', () => photoInput.click())
-  photoInput.addEventListener('change', () => {
-    const file = photoInput.files?.[0]
-    // A second shot of the same spot must work too.
-    photoInput.value = ''
-    if (!file) return
-    setCaptureStatus('사진 준비 중…', 'busy')
-    photoToDataUrl(file)
-      .then((dataUrl) => handlers.onPhoto(dataUrl))
-      .catch((e: unknown) => {
-        const message = e instanceof Error ? e.message : '사진을 읽지 못했습니다.'
-        setCaptureStatus('실패', 'error')
-        setCaptureNote(message, 'error')
-        setStatus('error', message)
-      })
-  })
+  wirePhotoInput('#photo-btn', '#photo-input')
+  wirePhotoInput('#album-btn', '#album-input')
 
   $('#live-btn').addEventListener('click', () => handlers.onLive(true))
   $('#live-off-btn').addEventListener('click', () => handlers.onLive(false))
@@ -154,9 +139,12 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
     const box = $<HTMLInputElement>('#set-tts')
     box.checked = false
     box.disabled = true
+    // The app must not claim it is reading what it cannot read.
+    current = { ...current, ttsOn: false }
     $('#replay-btn').setAttribute('disabled', '')
     $('#tts-test-btn').setAttribute('disabled', '')
-    $('#tts-note').textContent = '이 화면에서는 음성 읽기를 쓸 수 없습니다. 휴대폰의 Even 앱에서 열어 보세요.'
+    $('#tts-note').textContent = NO_SPEECH_TEXT
+    $('#tts-note').dataset.kind = ''
   } else if (!hasKoreanVoice()) {
     $('#tts-note').textContent =
       '한국어 음성이 기기에 없으면 기본 음성으로 읽습니다. 안드로이드 설정 → 언어 및 입력 → 텍스트 음성 변환에서 설치할 수 있습니다.'
@@ -164,6 +152,38 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
   showTtsAvailability(current)
   // Nothing has been read yet: both voice buttons wait for an explanation.
   setTtsBusy(false)
+}
+
+/**
+ * One button, one file input, the same shrink-and-explain path for both.
+ *
+ * The two routes exist because the hosts differ: `📷` carries
+ * `capture="environment"`, which opens the phone's camera app (sharpest photo,
+ * works in most WebViews), while `🖼️ 앨범에서 고르기` has no `capture` at all, so
+ * the system opens the album picker and never leaves this page. The Even
+ * Android WebView can drop the camera-app callback — the picked album photo
+ * still arrives, which is why this second button is the one that always works.
+ */
+function wirePhotoInput(buttonSel: string, inputSel: string): void {
+  const input = $<HTMLInputElement>(inputSel)
+  const button = $(buttonSel)
+  if (!input || !button) return
+  button.addEventListener('click', () => input.click())
+  input.addEventListener('change', () => {
+    const file = input.files?.[0]
+    // A second pick of the same photo must work too.
+    input.value = ''
+    if (!file) return
+    setCaptureStatus('사진 준비 중…', 'busy')
+    photoToDataUrl(file)
+      .then((dataUrl) => handlers.onPhoto(dataUrl))
+      .catch((e: unknown) => {
+        const message = e instanceof Error ? e.message : '사진을 읽지 못했습니다.'
+        setCaptureStatus('실패', 'error')
+        setCaptureNote(message, 'error')
+        setStatus('error', message)
+      })
+  })
 }
 
 function modelValue(provider: GuideProvider): string {
@@ -264,9 +284,11 @@ export function showResult(entry: GuideEntry): void {
   $('#result-narration').textContent = entry.narration
   $<HTMLDetailsElement>('#narration-box').hidden = !entry.narration
   $('#result-narration-note').textContent = entry.narration
-    ? current.ttsOn
-      ? '이 해설을 이어폰으로 읽고 있습니다. 안경에는 위 요약이 떠 있습니다.'
-      : '“해설 자동 읽기”를 켜면 이 내용을 이어폰으로 들려드립니다.'
+    ? !speechAvailable()
+      ? '이 화면에서는 음성 읽기가 지원되지 않아 이 해설을 글로 보여 드립니다. 안경에는 위 요약이 떠 있습니다.'
+      : current.ttsOn
+        ? '이 해설을 이어폰으로 읽고 있습니다. 안경에는 위 요약이 떠 있습니다.'
+        : '“해설 자동 읽기”를 켜면 이 내용을 이어폰으로 들려드립니다.'
     : ''
   const replay = $<HTMLButtonElement>('#replay-btn')
   replay.disabled = !entry.narration || !speechAvailable()
@@ -304,8 +326,11 @@ export function setTtsBusy(speaking: boolean): void {
 export function showTtsAvailability(s: Settings): void {
   const el = $('#tts-note')
   if (!speechAvailable()) {
-    el.textContent = '이 화면에서는 음성 읽기를 쓸 수 없습니다. 휴대폰의 Even 앱에서 열어 보세요.'
-    el.dataset.kind = 'error'
+    // Not an error the wearer caused, and not a red alarm: the Even app's
+    // WebView simply has no speech engine, and the lens and the phone text
+    // still carry the whole explanation.
+    el.textContent = NO_SPEECH_TEXT
+    el.dataset.kind = ''
     return
   }
   el.dataset.kind = ''
