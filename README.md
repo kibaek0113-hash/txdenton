@@ -7,6 +7,7 @@
 | --- | --- | --- | --- |
 | **AI Lens Guide** (AI 카메라 도슨트) | 사진을 찍으면 렌즈에 요약, 이어폰에 해설 — 작품·명소·상품·문제·문서 | <https://kibaek0113-hash.github.io/txdenton/guide/> | <https://kibaek0113-hash.github.io/txdenton/guide/ai-lens-guide.ehpk> |
 | **Even AI Voice** (음성 AI 비서) | 안경 다리를 톡 누르고 물으면 렌즈에 짧은 답, 이어폰으로 읽어 줌 | <https://kibaek0113-hash.github.io/txdenton/ai/> | <https://kibaek0113-hash.github.io/txdenton/ai/even-ai-voice.ehpk> |
+| ↳ **Gemini 4 Live** (1.1.4) | 설정에서 고르면 녹음·받아쓰기 없이 말소리가 바로 모델로 가고 답이 목소리로 들림(한도·오류 시 Groq/Gemini 폴백) | — | — |
 
 입구 페이지: <https://kibaek0113-hash.github.io/txdenton/>
 
