@@ -186,6 +186,9 @@ vi.mock('../src/live', async () => {
       stop: () => {
         fakeLive.stopped++
       },
+      close: () => {
+        fakeLive.stopped++
+      },
       playedMs: 0,
     }),
   }

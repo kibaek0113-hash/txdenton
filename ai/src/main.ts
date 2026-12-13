@@ -733,7 +733,7 @@ function stopVoice(keepWebhook = false): void {
     clearInterval(liveVoiceTimer)
     liveVoiceTimer = null
   }
-  livePlayer?.stop()
+  livePlayer?.close()
   livePlayer = null
   if (live) {
     live.cancel()
@@ -764,7 +764,7 @@ async function fail(message: string): Promise<void> {
     live.cancel()
     live = null
   }
-  livePlayer?.stop()
+  livePlayer?.close()
   livePlayer = null
   liveAudioEndsAt = 0
   await glasses.stopMic()
@@ -988,6 +988,7 @@ async function startLiveListening(): Promise<void> {
     await session.open()
   } catch (e) {
     live = null
+    livePlayer?.close()
     livePlayer = null
     await liveFallback(null, e)
     return
@@ -995,6 +996,7 @@ async function startLiveListening(): Promise<void> {
   if (!listening()) {
     session.cancel()
     live = null
+    livePlayer?.close()
     livePlayer = null
     return
   }
@@ -1007,6 +1009,7 @@ async function startLiveListening(): Promise<void> {
     // The wearer tapped again while the mic was opening.
     session.cancel()
     live = null
+    livePlayer?.close()
     livePlayer = null
     await glasses.stopMic()
     return

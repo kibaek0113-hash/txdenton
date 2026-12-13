@@ -715,7 +715,10 @@ export class LiveSession {
 export interface LivePlayer {
   /** Queues one 24 kHz PCM chunk; playback is gapless across chunks. */
   enqueue(pcm: Uint8Array): void
+  /** Cuts the queued voice, keeping the context for the next chunk. */
   stop(): void
+  /** Stops and closes the audio context (a new question opens a new player). */
+  close(): void
   /** Milliseconds of audio handed to the speakers. */
   readonly playedMs: number
 }
@@ -791,6 +794,15 @@ export function createLivePlayer(rate = LIVE_OUTPUT_RATE): LivePlayer | null {
       }
       sources.clear()
       nextAt = 0
+    },
+    close() {
+      this.stop()
+      try {
+        document.removeEventListener('pointerdown', resume)
+      } catch {
+        /* no document events */
+      }
+      void ctx.close().catch(() => {})
     },
   }
 }
