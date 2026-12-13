@@ -93,7 +93,10 @@ async function paintList(): Promise<void> {
   mode = 'list'
   const label = catInfo(settings.cat).label
   const status = listStatus(label, selected, listCount() || LENS_LIST_SIZE)
-  const labels = listLabels(items, selected, lensGeo, LENS_LIST_SIZE, false)
+  // OS 목록(안경)은 선택을 테두리로 그리므로 글자로 ▶ 를 넣지 않는다.
+  // 미리보기와 목록 컴포넌트가 거절된 안경에서만 ▶ 를 글자로 옮긴다.
+  const mark = glasses.marksSelectionInList === true
+  const labels = listLabels(items, selected, lensGeo, LENS_LIST_SIZE, mark)
   await glasses.showList(status, labels)
   glasses.setSelected?.(selected)
 }
@@ -358,6 +361,11 @@ glasses.onInput((signal) => {
         : Math.max(0, Math.min(count - 1, base + (signal.kind === 'scrollDown' ? 1 : -1)))
     if (next === selected && signal.index === undefined) return
     selected = Math.max(0, Math.min(count - 1, next))
+    if (glasses.marksSelectionInList) {
+      // ▶ 를 옮겨야 하므로 목록을 다시 그린다(OS 목록만 다시 그리면 안 된다).
+      void paintList()
+      return
+    }
     void glasses.setStatus(listStatus(catInfo(settings.cat).label, selected, count))
     glasses.setSelected?.(selected)
     return

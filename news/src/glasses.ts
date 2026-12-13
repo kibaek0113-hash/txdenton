@@ -51,6 +51,8 @@ export interface InputSignal {
 
 export interface Glasses {
   readonly isReal: boolean
+  /** 목록의 고른 줄을 글자(▶)로 그리는가 — 실제 OS 목록에서는 false. */
+  readonly marksSelectionInList: boolean
   getItem(key: string): Promise<string>
   setItem(key: string, value: string): Promise<void>
   /** 미리보기에서만: 고른 줄 표시를 옮긴다(실제 안경은 OS 가 그린다). */
@@ -165,6 +167,16 @@ export function articlePage(status: string, body: string): PageLayout {
   return { containerTotalNum: 2, textObject: [statusObject(status), bodyObject(body)] }
 }
 
+/**
+ * 목록을 OS 목록 컴포넌트로 그리지 못했을 때의 대비책: 같은 5줄을 TextContainer
+ * 로 그린다(번호와 ▶ 를 글자로 넣는다). 목록이 뜨지 않는 안경/펌웨어라도
+ * 헤드라인은 보이고, 고른 줄이 바뀔 때마다 다시 그려 ▶ 를 옮긴다.
+ */
+export function listTextPage(status: string, items: string[]): PageLayout {
+  const safe = items.length ? items : ['불러오는 중…']
+  return { containerTotalNum: 2, textObject: [statusObject(status), bodyObject(safe.join('\n'))] }
+}
+
 /** 안경 입력 → 우리가 아는 여섯 가지. 목록 이벤트는 선택 항목까지 읽는다. */
 export function classifyInput(
   eventType: OsEventTypeList | undefined,
@@ -201,6 +213,12 @@ export class RealGlasses implements Glasses {
   private inputCbs: ((signal: InputSignal) => void)[] = []
   private created = false
   private allowScroll = createScrollGate()
+  /** 목록 컴포넌트가 이 안경에서 거절되면 텍스트 목록으로 돌아간다. */
+  private listBroken = false
+
+  get marksSelectionInList(): boolean {
+    return this.listBroken
+  }
 
   constructor(private bridge: EvenAppBridge) {
     bridge.onEvenHubEvent((event) => {
@@ -228,8 +246,14 @@ export class RealGlasses implements Glasses {
     await this.bridge.setLocalStorage(key, value)
   }
 
-  showList(status: string, items: string[]) {
-    return this.paint('list', listPage(status, items))
+  async showList(status: string, items: string[]): Promise<boolean> {
+    if (this.listBroken) return this.paint('list-text', listTextPage(status, items))
+    const ok = await this.paint('list', listPage(status, items))
+    if (ok) return true
+    // 목록 컴포넌트를 못 쓰는 펌웨어: 같은 줄을 텍스트로 그리고 계속 간다.
+    console.warn('[glasses] list container refused — falling back to a text list')
+    this.listBroken = true
+    return this.paint('list-text', listTextPage(status, items))
   }
 
   showArticle(status: string, body: string) {
@@ -286,6 +310,7 @@ export class RealGlasses implements Glasses {
 /** 브라우저 미리보기: #lens-preview 에 그리고, 클릭·휠을 안경 입력으로 바꾼다. */
 class PreviewGlasses implements Glasses {
   readonly isReal = false
+  readonly marksSelectionInList = true
   private inputCbs: ((signal: InputSignal) => void)[] = []
   private status = ''
   private kind: 'list' | 'article' = 'article'

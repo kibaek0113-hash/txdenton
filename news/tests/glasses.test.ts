@@ -9,6 +9,7 @@ import {
   classifyInput,
   createScrollGate,
   listPage,
+  listTextPage,
 } from '../src/glasses'
 
 describe('안경 화면 배치', () => {
@@ -39,6 +40,14 @@ describe('안경 화면 배치', () => {
   it('빈 목록이어도 안경이 비지 않는다', () => {
     const page = listPage('받는 중', [])
     expect(page.listObject?.[0].itemContainer?.itemName).toEqual(['불러오는 중…'])
+  })
+
+  it('목록 컴포넌트를 못 쓰는 안경: 같은 5줄을 텍스트로 그리고 ▶ 도 글자로', () => {
+    const page = listTextPage('주요 속보 · ▶2/5', ['1. 첫 기사', '▶2. 둘째 기사'])
+    expect(page.listObject).toBeUndefined()
+    expect(page.textObject).toHaveLength(2)
+    expect(page.textObject[1].content).toBe('1. 첫 기사\n▶2. 둘째 기사')
+    expect(page.textObject[1].isEventCapture).toBe(1)
   })
 
   it('기사 화면: 상태줄 + 넘치는 본문 한 덩어리', () => {
