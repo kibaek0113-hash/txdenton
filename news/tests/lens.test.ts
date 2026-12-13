@@ -33,13 +33,20 @@ function makeItem(over: Partial<NewsItem> = {}): NewsItem {
 }
 
 describe('sanitizeLensText', () => {
-  it('안경 폰트에 없는 글자(이모지·한자)를 버린다', () => {
-    expect(sanitizeLensText('속보 🔥 與 의원')).toBe('속보 의원')
+  it('안경 폰트에 없는 글자(이모지·드문 한자)를 버린다', () => {
+    expect(sanitizeLensText('속보 🔥 與 의원')).toBe('속보 여 의원')
+    expect(sanitizeLensText('발언 曰 있음')).toBe('발언 있음')
   })
 
   it('기호를 읽을 수 있는 글자로 바꾼다', () => {
     expect(sanitizeLensText('77×53cm')).toBe('77x53cm')
     expect(sanitizeLensText('32°C')).toBe('32도')
+    expect(sanitizeLensText('격차 37%p→9%p')).toBe('격차 37%p->9%p')
+  })
+
+  it('한자 약칭은 읽는 소리로 (안경 폰트에 한자가 없다)', () => {
+    expect(sanitizeLensText('李 대통령, 與·野 ‘중 테슬라’')).toBe('이 대통령, 여·야 ‘중 테슬라’')
+    expect(sanitizeLensText('美 구글 입사')).toBe('미 구글 입사')
   })
 
   it('여러 칸 공백을 하나로', () => {

@@ -37,6 +37,9 @@ function tidy(text: string): string {
 const READABLE: [RegExp, string][] = [
   [/[\u00D7\u2715\u2716\u2A2F]/g, 'x'],
   [/[\u2103\u00B0]C?/g, '도'],
+  [/[\u2192\u21D2\u2794\u279C\u279D\u27F6]/g, '->'],
+  [/[\u2190\u21D0]/g, '<-'],
+  [/[\u2024\u2025\u2026]{2,}/g, '…'],
   [/\u339C/g, 'mm'],
   [/\u339D/g, 'cm'],
   [/\u339E/g, 'km'],
@@ -45,9 +48,49 @@ const READABLE: [RegExp, string][] = [
   [/\u3389/g, 'kcal'],
 ]
 
+/**
+ * 한국 뉴스가 성(姓)·약칭으로 쓰는 한자. 안경 폰트에는 한자 글이 없어 네모로
+ * 그려지므로, 읽는 소리(한글)로 바꿔 준다: "李 대통령" → "이 대통령",
+ * "與·野" → "여·야", "中 테슬라" → "중 테슬라".
+ */
+const HANJA: [RegExp, string][] = [
+  [/\u674E/g, '이'], // 李
+  [/\u8207/g, '여'], // 與
+  [/\u91CE/g, '야'], // 野
+  [/\u5317/g, '북'], // 北
+  [/\u7F8E/g, '미'], // 美
+  [/\u4E2D/g, '중'], // 中
+  [/\u65E5/g, '일'], // 日
+  [/\u8ECD/g, '군'], // 軍
+  [/\u6AA2/g, '검'], // 檢
+  [/\u9751/g, '청'], // 靑
+  [/\u5C39/g, '윤'], // 尹
+  [/\u6587/g, '문'], // 文
+  [/\u91D1/g, '김'], // 金
+  [/\u6734/g, '박'], // 朴
+  [/\u5D14/g, '최'], // 崔
+  [/\u912D/g, '정'], // 鄭
+  [/\u97D3/g, '한'], // 韓
+  [/\u5B89/g, '안'], // 安
+  [/\u6D2A/g, '홍'], // 洪
+  [/\u6B0A/g, '권'], // 權
+  [/\u9EC3/g, '황'], // 黃
+  [/\u5B8B/g, '송'], // 宋
+  [/\u5143/g, '원'], // 元
+  [/\u6D41|\u67F3/g, '류'], // 流/柳
+  [/\u9AD8/g, '고'], // 高
+  [/\u5F90/g, '서'], // 徐
+  [/\u6C5F/g, '강'], // 江
+  [/\u7533/g, '신'], // 申
+  [/\u6797/g, '임'], // 林
+  [/\u5433/g, '오'], // 吳
+  [/\u5357/g, '남'], // 南
+]
+
 export function sanitizeLensText(text: string): string {
   let out = String(text ?? '').normalize('NFC')
   for (const [pattern, replacement] of READABLE) out = out.replace(pattern, replacement)
+  for (const [pattern, replacement] of HANJA) out = out.replace(pattern, replacement)
   return tidy(out.replace(KOREAN_ONLY, ''))
 }
 
