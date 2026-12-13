@@ -13,6 +13,8 @@
  *   1.1.2 추가: ?action=location (GET·POST 좌표 저장·읽기, 범위 검증, 24시간 TTL, 토큰 분리)
  *      Yahoo/환율은 진짜 인터넷을 부르지 않는다: TXDENTON_YAHOO_BASE · TXDENTON_FX_BASE 로
  *      이 스크립트가 띄운 가짜 서버를 가리킨다.
+ *   1.2.0 추가: ?action=news (카테고리 4개 · 제목/출처/시각/링크/3줄 · 5분 캐시 · 토큰 없이 ·
+ *      구글이 죽으면 지난 헤드라인) — TXDENTON_NEWS_BASE 로 가짜 구글 뉴스를 가리킨다.
  */
 
 import http from 'node:http';
@@ -487,6 +489,21 @@ async function testKvMode(base, mock) {
       return 'store=kv';
     });
 
+    await check('뉴스 캐시도 KV 에 쌓인다(인스턴스가 바뀌어도 유지)', async () => {
+      const path = '/rss/headlines/section/topic/NATION';
+      const before = mock.commands.length;
+      const first = await call(base, '?action=news&cat=society&limit=7&nocache=1');
+      assert.equal(first.status, 200, first.text);
+      assert.equal(first.json.store, 'kv');
+      assert.equal(first.json.items.length, 7);
+      const second = await call(base, '?action=news&cat=society&limit=7');
+      assert.equal(second.headers.get('x-news-cache'), 'hit');
+      assert.ok(mock.commands.length > before, 'KV 에 아무것도 쓰지 않았다');
+      assert.ok([...mock.store.keys()].some((key) => key.startsWith('txdenton:news:')), 'news 키가 없다');
+      void path;
+      return 'KV 캐시 hit';
+    });
+
     await check('KV 로 arm → poll "1" → photo POST → photo GET', async () => {
       const token = 'kvmode01';
       const arm = await call(base, `?action=arm&token=${token}`, { method: 'POST' });
@@ -689,6 +706,62 @@ function startMockUpstream() {
   });
 }
 
+/* --------------------------------------------------- fake Google News RSS */
+
+function escapeXml(text) {
+  return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/** 진짜 구글 뉴스처럼 "제목 - 출처", description 안에 <ol><li> 관련 헤드라인. */
+function newsFeedXml(prefix, count) {
+  const items = [];
+  for (let i = 0; i < count; i++) {
+    const lis = [1, 2, 3, 4]
+      .map(
+        (n) =>
+          `<li><a href="https://news.google.com/rss/articles/R${i}${n}?oc=5" target="_blank">${prefix} 관련 헤드라인 ${i + 1}-${n}</a>&nbsp;&nbsp;<font color="#6f6f6f">매체${n}</font></li>`,
+      )
+      .join('');
+    const title = `${prefix} 헤드라인 ${i + 1}`;
+    items.push(
+      `<item><title>${escapeXml(title)} - ${prefix}일보</title>` +
+        `<link>https://news.google.com/rss/articles/A${i}?oc=5</link>` +
+        `<guid isPermaLink="false">A${i}</guid>` +
+        `<pubDate>Sun, 13 Dec 2026 0${i % 10}:0${i % 6}:00 GMT</pubDate>` +
+        `<description>${escapeXml(`<ol>${lis}</ol>`)}</description></item>`,
+    );
+  }
+  return `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>${prefix} - Google 뉴스</title><link>https://news.google.com/?hl=ko&amp;gl=KR&amp;ceid=KR:ko</link>${items.join('')}</channel></rss>`;
+}
+
+const NEWS_PATHS = {
+  '/rss': '주요',
+  '/rss/headlines/section/topic/BUSINESS': '경제',
+  '/rss/headlines/section/topic/TECHNOLOGY': '테크',
+  '/rss/headlines/section/topic/NATION': '사회',
+};
+
+function startMockNews() {
+  const hits = [];
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url || '/', 'http://news.local');
+    const prefix = NEWS_PATHS[url.pathname];
+    hits.push(url.pathname);
+    if (!prefix) {
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('not found');
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/rss+xml; charset=utf-8' });
+    res.end(newsFeedXml(prefix, 24));
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () =>
+      resolve({ server, hits, url: `http://127.0.0.1:${server.address().port}` }),
+    );
+  });
+}
+
 /* ----------------------------------------------- ③ quote (KV 없이) */
 
 async function testQuoteLocal(base, upstream) {
@@ -832,6 +905,124 @@ async function testQuoteLocal(base, upstream) {
   await check('quote 는 POST 로 부르면 405', async () => {
     const r = await call(base, '?action=quote', { method: 'POST' });
     assert.equal(r.status, 405);
+  });
+}
+
+/* ------------------------------------------------------ ⑤ 뉴스 (KV 없이) */
+
+async function testNewsLocal(base, news) {
+  console.log('\n[5] ?action=news (가짜 구글 뉴스 · 4카테고리 · 5분 캐시)');
+  const feedHits = () => news.hits.length;
+
+  await check('경제: 10건, 제목·출처·시각·링크·3줄이 모두 채워진다', async () => {
+    const r = await call(base, '?action=news&cat=economy&nocache=1');
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.ok, true);
+    assert.equal(r.json.cat, 'economy');
+    assert.equal(r.json.label, '경제·증시');
+    assert.equal(r.json.items.length, 10);
+    const first = r.json.items[0];
+    assert.equal(first.title, '경제 헤드라인 1');
+    assert.equal(first.source, '경제일보');
+    assert.equal(first.link, 'https://news.google.com/rss/articles/A0?oc=5');
+    assert.equal(first.publishedAt, '2026-12-13T00:00:00.000Z');
+    assert.equal(first.summary.split('\n').length, 3, first.summary);
+    assert.equal(first.related[0].title, '경제 관련 헤드라인 1-1');
+    assert.equal(first.related[0].source, '매체1');
+    assert.equal(r.headers.get('x-news-cache'), 'miss');
+    // CORS: 안경 앱(WebView)이 직접 읽을 수 있어야 한다.
+    assert.equal(r.headers.get('access-control-allow-origin'), '*');
+    return `${r.json.items.length}건 · ${first.summary.split('\n').length}줄`;
+  });
+
+  await check('같은 요청은 5분 캐시를 쓴다(구글을 다시 부르지 않는다)', async () => {
+    const before = feedHits();
+    const r = await call(base, '?action=news&cat=economy');
+    assert.equal(r.headers.get('x-news-cache'), 'hit');
+    assert.equal(r.json.cached, true);
+    assert.ok(Number(r.json.ageMs) >= 0);
+    assert.equal(feedHits(), before, '캐시인데 구글을 또 불렀다');
+  });
+
+  await check('nocache=1 은 캐시를 건넌다', async () => {
+    const before = feedHits();
+    const r = await call(base, '?action=news&cat=economy&nocache=1');
+    assert.equal(r.headers.get('x-news-cache'), 'miss');
+    assert.equal(feedHits(), before + 1);
+  });
+
+  await check('카테고리마다 다른 피드(주요·경제·테크·사회)', async () => {
+    const seen = [];
+    for (const cat of ['top', 'tech', 'society']) {
+      const r = await call(base, `?action=news&cat=${cat}&nocache=1`);
+      assert.equal(r.status, 200, r.text);
+      seen.push(`${cat}:${r.json.items[0].title}`);
+    }
+    assert.ok(seen[0].startsWith('top:주요 헤드라인'), seen.join(' / '));
+    assert.ok(seen[1].startsWith('tech:테크 헤드라인'), seen.join(' / '));
+    assert.ok(seen[2].startsWith('society:사회 헤드라인'), seen.join(' / '));
+    return seen.join(' · ');
+  });
+
+  await check('limit 을 지키고 20건을 넘기지 않는다', async () => {
+    const three = await call(base, '?action=news&cat=tech&limit=3&nocache=1');
+    assert.equal(three.json.items.length, 3);
+    const many = await call(base, '?action=news&cat=tech&limit=99&nocache=1');
+    assert.equal(many.json.items.length, 20);
+    return `3 / ${many.json.items.length}`;
+  });
+
+  await check('token 없이 부를 수 있다(공개 헤드라인)', async () => {
+    const r = await call(base, '?action=news&cat=top');
+    assert.equal(r.status, 200);
+    assert.equal(r.json.ok, true);
+  });
+
+  await check('모르는 카테고리는 400 bad_category', async () => {
+    const r = await call(base, '?action=news&cat=vietnam');
+    assert.equal(r.status, 400);
+    assert.equal(r.json.error, 'bad_category');
+    assert.ok(r.json.message.includes('top'), r.json.message);
+  });
+
+  await check('news 는 POST 로 부르면 405', async () => {
+    const r = await call(base, '?action=news&cat=top', { method: 'POST' });
+    assert.equal(r.status, 405);
+  });
+
+  await check('구글이 죽어도 지난 헤드라인을 stale:true 로 준다', async () => {
+    const good = process.env.TXDENTON_NEWS_BASE;
+    process.env.TXDENTON_NEWS_BASE = 'http://127.0.0.1:1';
+    try {
+      const r = await call(base, '?action=news&cat=society&nocache=1');
+      assert.equal(r.status, 200, r.text);
+      assert.equal(r.json.ok, true);
+      assert.equal(r.json.stale, true);
+      assert.ok(r.json.items.length > 0);
+      assert.equal(r.headers.get('x-news-cache'), 'stale');
+      assert.ok(r.json.warning.includes('지난'), r.json.warning);
+      return `${r.json.items.length}건 stale`;
+    } finally {
+      process.env.TXDENTON_NEWS_BASE = good;
+    }
+  });
+
+  await check('캐시도 없고 구글도 죽으면 502 news_unavailable', async () => {
+    const good = process.env.TXDENTON_NEWS_BASE;
+    process.env.TXDENTON_NEWS_BASE = 'http://127.0.0.1:1';
+    try {
+      const r = await call(base, '?action=news&cat=top&limit=17');
+      assert.equal(r.status, 502, r.text);
+      assert.equal(r.json.error, 'news_unavailable');
+    } finally {
+      process.env.TXDENTON_NEWS_BASE = good;
+    }
+  });
+
+  await check('뿌리 문서에 news 가 적혀 있다', async () => {
+    const r = await call(base, '');
+    assert.ok(r.json.actions.news, JSON.stringify(r.json.actions));
+    assert.ok(r.json.version, r.json.version);
   });
 }
 
@@ -1074,9 +1265,12 @@ const relay = await startRelay();
 const base = `http://127.0.0.1:${relay.address().port}`;
 const mock = await startMockKv();
 const upstream = await startMockUpstream();
+const news = await startMockNews();
 // 시세 테스트는 이 스크립트가 띄운 가짜 Yahoo/환율 서버만 본다.
 process.env.TXDENTON_YAHOO_BASE = upstream.url;
 process.env.TXDENTON_FX_BASE = upstream.url;
+// 뉴스도 진짜 구글을 부르지 않는다.
+process.env.TXDENTON_NEWS_BASE = news.url;
 
 console.log('txdenton relay 자체 점검');
 console.log(`relay: ${base}/api/relay`);
@@ -1085,6 +1279,7 @@ console.log(`upstream mock: ${upstream.url}`);
 try {
   await testLocalMode(base);
   await testQuoteLocal(base, upstream);
+  await testNewsLocal(base, news);
   await testNotifyLocal(base);
   await testLocationLocal(base);
   await testKvMode(base, mock);
@@ -1092,6 +1287,7 @@ try {
   relay.close();
   mock.server.close();
   upstream.server.close();
+  news.server.close();
   fs.rmSync(process.env.TXDENTON_RELAY_TMP, { recursive: true, force: true });
 }
 

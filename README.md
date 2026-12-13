@@ -1,13 +1,14 @@
-# txdenton · 이븐 G2 앱 두 개
+# txdenton · 이븐 G2 앱 세 개
 
-이븐 리얼리티즈(Even Realities) **G2 안경**에서 쓰는 앱 두 개를 한 저장소에 담았습니다.
-둘 다 GitHub Pages에서 바로 열리고, `.ehpk` 설치 파일을 내려받아 Even 앱에 넣을 수 있습니다.
+이븐 리얼리티즈(Even Realities) **G2 안경**에서 쓰는 앱 세 개를 한 저장소에 담았습니다.
+셋 다 GitHub Pages에서 바로 열리고, `.ehpk` 설치 파일을 내려받아 Even 앱에 넣을 수 있습니다.
 
 | 앱 | 하는 일 | 앱 주소 | 설치 파일 |
 | --- | --- | --- | --- |
 | **AI Lens Guide** (AI 카메라 도슨트) | 사진을 찍으면 렌즈에 요약, 이어폰에 해설 — 작품·명소·상품·문제·문서 | <https://kibaek0113-hash.github.io/txdenton/guide/> | <https://kibaek0113-hash.github.io/txdenton/guide/ai-lens-guide.ehpk> |
 | **Even AI Voice** (음성 AI 비서) | 안경 다리를 톡 누르고 물으면 렌즈에 짧은 답, 이어폰으로 읽어 줌 | <https://kibaek0113-hash.github.io/txdenton/ai/> | <https://kibaek0113-hash.github.io/txdenton/ai/even-ai-voice.ehpk> |
 | ↳ **Gemini 4 Live** (1.1.4) | 설정에서 고르면 녹음·받아쓰기 없이 말소리가 바로 모델로 가고 답이 목소리로 들림(한도·오류 시 Groq/Gemini 폴백) | — | — |
+| **Even News** (한국어 뉴스) | 안경에 오늘의 헤드라인 5줄 — 쓸기로 고르고 톡으로 열면 제목+핵심 3줄, 두 번 톡이면 읽어 줌 | <https://kibaek0113-hash.github.io/txdenton/news/> | <https://kibaek0113-hash.github.io/txdenton/news/even-news.ehpk> |
 
 입구 페이지: <https://kibaek0113-hash.github.io/txdenton/>
 
@@ -20,23 +21,27 @@ guide/                  AI Lens Guide 소스 (Vite + TypeScript, Even Hub SDK 0.
 ai/                     Even AI Voice 소스
   app.json              패키지 ID com.gyeongmindamu.evenaivoice
   src/  tests/  index.html  vite.config.ts
-site/index.html         Pages 첫 페이지(두 앱으로 가는 카드)
-scripts/deploy-pages.sh 두 앱을 빌드·패키징해 main 과 gh-pages 로 배포
+news/                   Even News 소스 (1.0.0)
+  app.json              패키지 ID com.gyeongmindamu.evennews
+  src/  tests/  index.html  vite.config.ts
+site/index.html         Pages 첫 페이지(세 앱으로 가는 카드)
+scripts/deploy-pages.sh 세 앱을 빌드·패키징해 main 과 gh-pages 로 배포
 ```
 
 `main` 에는 소스만 둡니다. `gh-pages` 에는 빌드 결과와 `.ehpk` 가 앱별 폴더로 들어갑니다.
 
 ```
 gh-pages
-  index.html            두 앱으로 가는 첫 페이지
+  index.html            세 앱으로 가는 첫 페이지
   .nojekyll
   guide/                dist/* + ai-lens-guide.ehpk
   ai/                   dist/* + even-ai-voice.ehpk
+  news/                 dist/* + even-news.ehpk
 ```
 
 ## 배포
 
-두 앱 모두 `base: './'` 로 빌드하므로 `/txdenton/guide/`, `/txdenton/ai/` 같은 하위 경로에서
+세 앱 모두 `base: './'` 로 빌드하므로 `/txdenton/guide/`, `/txdenton/ai/`, `/txdenton/news/` 같은 하위 경로에서
 그대로 동작합니다. `.ehpk` 도 상대 경로라 하위 폴더에서 문제없이 열립니다.
 
 ```bash
@@ -90,6 +95,7 @@ npm install --prefix guide && npm install --prefix ai   # 처음 한 번
 | `GET ?action=quote&symbols=…` | 시세·환율 (60초 캐시, 기본 4종목) | `{ ok, quotes, fx }` |
 | `POST ?action=notify&token=…` | 안경에 띄울 알림 (JSON·form·평문, 120초 보관) | `{ ok, id, queued }` |
 | `GET ?action=notify_poll&token=…` | 가장 오래된 알림 하나 (받으면 지워짐) | `{ ok, notification }` |
+| `GET ?action=news&cat=top\|economy\|tech\|society` | 구글 뉴스 한국판 RSS → JSON (5분 캐시, token 불필요, `limit` 1~20) | `{ ok, cat, label, items[{ title, source, publishedAt, link, summary, related }] }` |
 
 대기 상태가 아닐 때 올리면 `409 not_armed` — MacroDroid 흐름을 건너뛰고 시험할 때만 `&force=1`.
 사진을 올리면 대기 창은 자동으로 닫힙니다.
@@ -118,6 +124,37 @@ MacroDroid 쪽은 `HTTP 요청` 으로 위 주소를 그대로 쓰면 됩니다 
 > 받을 때 JSON 은 응답 본문 한도(Vercel 4.5MB) 때문에 `dataUrl` 이 커집니다. 사진은 3MB 이하로
 > 찍거나, 클수록 `&raw=1` 로 받는 편이 안전합니다.
 
+## Even News 1.0.0 (한국어 뉴스)
+
+안경으로 오늘 뉴스만 훑는 앱입니다. 카테고리는 **주요 속보 · 경제·증시 · IT·테크 · 사회** 네 개(베트남 없음).
+
+| 조작 | 목록 화면 | 기사 화면 |
+| --- | --- | --- |
+| 안경테 쓸기 (`SCROLL_TOP/BOTTOM_EVENT`) | 이전 / 다음 헤드라인(1~5) | 안경이 본문을 스크롤, 끝에서 이전 / 다음 기사 |
+| 한 번 톡 (`CLICK_EVENT`) | 고른 기사 열기 | 목록으로 |
+| 두 번 톡 (`DOUBLE_CLICK_EVENT`) | 고른 기사 읽기 | 제목+3줄 읽기 · 읽는 중이면 `__STOP__` |
+
+**왜 목록은 OS 목록 컴포넌트인가.** 안경 펌웨어는 TextContainer 의 내용이 컨테이너보다 길 때만 스스로
+스크롤하고 `SCROLL_*` 이벤트를 보냅니다. 5줄짜리 목록은 한 화면에 다 들어가므로 텍스트로는 쓸기 이벤트를
+받을 수 없습니다. 그래서 목록은 `ListContainerProperty`(OS 목록)로 그립니다 — 쓸기 이동과 선택 테두리,
+`currentSelectItemIndex` 를 OS 가 책임집니다. 안경에는 글자로 `▶` 를 넣지 않고 **상태줄의 `▶2/5` + OS 선택
+테두리**로 지금 고른 줄을 보여 줍니다(목록을 다시 그리면 OS 선택이 첫 줄로 돌아가므로, 글자로 표시하면
+오히려 틀린 줄을 가리키게 됩니다). 폰 미리보기에서는 `▶` 와 테두리를 함께 그립니다. 목록이 비어 있으면
+불러오는 중/실패를 같은 목록 자리에 한 줄로 띄웁니다.
+
+**3줄 요약의 출처.** 구글 뉴스 RSS 에는 기사 본문이 없습니다. 대신 같은 사건을 다룬 다른 매체 헤드라인
+2~4개가 `description` 안에 들어 있어, 그중 3개가 그대로 "핵심 3줄"이 됩니다. 한 매체만 보도한 기사는
+지어내지 않고 "한 곳만 보도" 를 적고 원문을 폰에서 열게 합니다. Groq/Gemini 키를 넣으면 그 3줄을 AI가
+한 번 더 다듬습니다(없는 사실 금지 프롬프트). 키가 없어도 모든 화면이 그대로 동작합니다.
+
+**기사 본문 길이.** 제목·3줄·출처·안내를 붙여 한 덩어리로 보내되 `LENS_TEXT_MAX = 950` 자로 자릅니다
+(SDK 한도 1000/2000). 짧은 기사도 한 화면을 넘기도록 관련 헤드라인과 안내 줄을 함께 넣습니다.
+
+```bash
+# 중계 뉴스 한 판 (token 없음)
+curl -s "https://txdenton.vercel.app/api/relay?action=news&cat=economy" | head -c 600
+```
+
 ## 개인정보
 
 - **AI Lens Guide** — 사진은 해설을 만들기 위해 Groq 또는 Gemini 로만 전송됩니다.
@@ -125,4 +162,8 @@ MacroDroid 쪽은 `HTTP 요청` 으로 위 주소를 그대로 쓰면 됩니다 
   Gemini 로만 전송됩니다. 날씨 질문은 말한 도시 이름만 무료 Open-Meteo 로 갑니다(키·계정 없음).
   Gemini 4 Live 모드(1.1.4)에서는 말소리가 녹음 파일로 남지 않고 생성형 언어 API 의 WebSocket 으로
   바로 흘러가며, 앱은 그 소리를 저장하지 않습니다.
-- 두 앱 모두 다른 곳으로 보내거나 저장하지 않고, API 키는 기기 로컬 저장소에만 있습니다.
+- **Even News** — 헤드라인은 이 저장소의 중계 서버(`action=news`, 공개 기사만)를 거쳐 구글 뉴스에서
+  옵니다. 중계가 응답하지 않으면 앱이 공개 CORS 프록시로 같은 피드를 한 번 더 받아옵니다. AI 요약 키를
+  넣었을 때만 제목과 관련 헤드라인이 Groq 또는 Gemini 로 가고, 읽기는 MacroDroid 웹훅(직접 넣은 주소)으로만
+  나갑니다. 무엇을 골랐는지·무엇을 읽었는지는 어디에도 저장하지 않습니다(카테고리·키는 기기 안에만).
+- 세 앱 모두 다른 곳으로 보내거나 저장하지 않고, API 키는 기기 로컬 저장소에만 있습니다.

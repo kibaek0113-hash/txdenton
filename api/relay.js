@@ -30,7 +30,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const SERVICE = 'txdenton-relay';
-const VERSION = '1.1.2';
+const VERSION = '1.2.0';
 
 const MAX_PHOTO_BYTES = 4 * 1024 * 1024; // 4MB (Vercel 요청 본문 한도 4.5MB)
 const PHOTO_TTL_SECONDS = 180;
@@ -42,6 +42,28 @@ const MAX_TOKEN_LENGTH = 200;
 /* 📈 시세 (1.1.0) — 대기 화면 대쉬보드가 읽는 값 */
 const QUOTE_TTL_SECONDS = 60;
 const QUOTE_FETCH_TIMEOUT_MS = 7000;
+
+/* 📰 뉴스 (1.2.0) — Even News 가 읽는 구글 뉴스 한국판 RSS.
+   RSS 는 CORS 를 열어 주지 않아 안경 앱(WebView)이 직접 부를 수 없다. 여기서
+   받아 JSON 으로 바꿔 준다(키 없음·무료). */
+const NEWS_TTL_SECONDS = 300;
+/** 캐시가 지나도 구글 뉴스가 잠깐 죽었을 때는 이만큼은 되살려 준다. */
+const NEWS_KEEP_SECONDS = 6 * 60 * 60;
+const NEWS_FETCH_TIMEOUT_MS = 8000;
+const NEWS_DEFAULT_LIMIT = 10;
+const NEWS_MAX_LIMIT = 20;
+/** 한 기사에 붙는 요약 줄 수(안경 3줄). */
+const NEWS_SUMMARY_LINES = 3;
+/**
+ * 카테고리 → 구글 뉴스 피드 경로. `hl=ko&gl=KR&ceid=KR:ko` 는 한국판.
+ * 토픽 피드는 302 로 `/rss/topics/...` 로 넘어가는데, fetch 가 알아서 따라간다.
+ */
+const NEWS_CATS = {
+  top: { label: '주요 속보', path: '/rss?hl=ko&gl=KR&ceid=KR:ko' },
+  economy: { label: '경제·증시', path: '/rss/headlines/section/topic/BUSINESS?hl=ko&gl=KR&ceid=KR:ko' },
+  tech: { label: 'IT·테크', path: '/rss/headlines/section/topic/TECHNOLOGY?hl=ko&gl=KR&ceid=KR:ko' },
+  society: { label: '사회', path: '/rss/headlines/section/topic/NATION?hl=ko&gl=KR&ceid=KR:ko' },
+};
 /** 기본 종목: 삼성전자 · HLB · 엔비디아 · 코스피 (이름은 렌즈에 한국어로). */
 const DEFAULT_SYMBOLS = ['005930.KS', '028300.KQ', 'NVDA', '^KS11'];
 const MAX_SYMBOLS = 8;
@@ -293,6 +315,8 @@ const TMP_DIR = process.env.TXDENTON_RELAY_TMP || os.tmpdir();
 /** 1.1.0: the quote cache and the notification queues, for a relay with no KV. */
 const LOCAL_QUOTES = new Map();
 const LOCAL_NOTIFY = new Map();
+/** 1.2.0: 카테고리별 뉴스 캐시(메모리, 5분 신선도). */
+const LOCAL_NEWS = new Map();
 
 function localFile(token) {
   return path.join(TMP_DIR, `txdenton-relay-${sha(token)}.json`);
@@ -401,6 +425,20 @@ const localOps = {
     if (LOCAL_QUOTES.size > 50) LOCAL_QUOTES.clear();
     LOCAL_QUOTES.set(key, row);
   },
+  // 📰 뉴스는 공개 헤드라인이라 token 없이 카테고리별로 5분만 재사용한다.
+  async getNews(key) {
+    const row = LOCAL_NEWS.get(key);
+    if (!row) return null;
+    if (Date.now() - Number(row.at) > NEWS_KEEP_SECONDS * 1000) {
+      LOCAL_NEWS.delete(key);
+      return null;
+    }
+    return row;
+  },
+  async setNews(key, row) {
+    if (LOCAL_NEWS.size > 40) LOCAL_NEWS.clear();
+    LOCAL_NEWS.set(key, row);
+  },
   // 📍 위치는 좌표 두 개와 이름 하나뿐이라 armed/photo 와 같은 /tmp 파일에 둔다.
   async getLocation(token) {
     const entry = localEntry(token);
@@ -445,6 +483,7 @@ function kvOps(cfg) {
   const armedKey = (token) => `txdenton:${sha(token)}:armed`;
   const photoKey = (token) => `txdenton:${sha(token)}:photo`;
   const quoteKey = (key) => `txdenton:quote:${key}`;
+  const newsKey = (key) => `txdenton:news:${key}`;
   const notifyKey = (token) => `txdenton:notify:${sha(token)}`;
   // 토큰은 비밀이라 키 이름에도 그대로 쓰지 않는다(다른 action 과 같은 sha).
   const locationKey = (token) => `txdenton:loc:${sha(token)}`;
@@ -550,6 +589,32 @@ function kvOps(cfg) {
         'setQuote',
         () => kvCommand(cfg, ['SET', quoteKey(key), JSON.stringify(row), 'EX', QUOTE_TTL_SECONDS]),
         () => localOps.setQuote(key, row),
+      );
+    },
+    async getNews(key) {
+      return guard(
+        'getNews',
+        async () => {
+          const raw = await kvCommand(cfg, ['GET', newsKey(key)]);
+          if (raw === null || raw === undefined) return null;
+          let row = null;
+          try {
+            row = typeof raw === 'string' ? JSON.parse(raw) : raw;
+          } catch {
+            return null;
+          }
+          if (!row || typeof row !== 'object') return null;
+          return row;
+        },
+        () => localOps.getNews(key),
+      );
+    },
+    async setNews(key, row) {
+      return guard(
+        'setNews',
+        () =>
+          kvCommand(cfg, ['SET', newsKey(key), JSON.stringify(row), 'EX', NEWS_KEEP_SECONDS]),
+        () => localOps.setNews(key, row),
       );
     },
     async getLocation(token) {
@@ -1153,6 +1218,262 @@ async function handleQuote(req, res, store, url) {
   sendJson(req, res, 200, payload, { 'X-Relay-Store': store.kind, 'X-Quote-Cache': 'miss' });
 }
 
+/* ------------------------------------------------------- 📰 뉴스 (news) */
+
+/** 테스트가 진짜 구글 뉴스 대신 자기 서버를 보게 하는 문. */
+function newsBase() {
+  return String(process.env.TXDENTON_NEWS_BASE || 'https://news.google.com').replace(/\/+$/, '');
+}
+
+const NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+
+/** `&amp;` `&#39;` `&#x2018;` 같은 것을 글자로 되돌린다(한 번만). */
+function decodeEntities(text) {
+  return String(text === null || text === undefined ? '' : text).replace(
+    /&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g,
+    (whole, name) => {
+      if (name.charAt(0) === '#') {
+        const hex = name.charAt(1) === 'x' || name.charAt(1) === 'X';
+        const code = Number.parseInt(hex ? name.slice(2) : name.slice(1), hex ? 16 : 10);
+        if (!Number.isFinite(code) || code <= 0 || code > 0x10ffff) return whole;
+        try {
+          return String.fromCodePoint(code);
+        } catch {
+          return whole;
+        }
+      }
+      const value = NAMED_ENTITIES[name.toLowerCase()];
+      return value === undefined ? whole : value;
+    },
+  );
+}
+
+/** 제어문자와 여러 칸 공백을 한 칸으로: 안경에 줄바꿈이 엉키지 않게. */
+function tidyText(text) {
+  return String(text)
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+    .replace(/[\s\u00A0]+/g, ' ')
+    .trim();
+}
+
+/** 제목·링크처럼 태그가 없어야 하는 값: CDATA 를 풀고 엔티티를 되돌린다. */
+function rssText(raw) {
+  let text = String(raw === null || raw === undefined ? '' : raw);
+  const cdata = /<!\[CDATA\[([\s\S]*?)\]\]>/.exec(text);
+  if (cdata) text = cdata[1];
+  return tidyText(decodeEntities(text));
+}
+
+/** description 은 두 번 감싸여 온다(`&lt;ol&gt;...`): 태그를 살려 두고 엔티티만 푼다. */
+function rssHtml(raw) {
+  let text = String(raw === null || raw === undefined ? '' : raw);
+  const cdata = /<!\[CDATA\[([\s\S]*?)\]\]>/.exec(text);
+  if (cdata) text = cdata[1];
+  return decodeEntities(text);
+}
+
+function rssField(block, name) {
+  const re = new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${name}>`, 'i');
+  const m = re.exec(block);
+  return m ? m[1] : '';
+}
+
+/** 같은 사건을 다룬 다른 매체 헤드라인을 비교할 때 쓰는 열쇠. */
+function titleKey(title) {
+  return String(title)
+    .replace(/[\s]/g, '')
+    .replace(/[.,'"“”‘’·…!?\[\]()<>|~-]/g, '')
+    .toLowerCase();
+}
+
+/** 구글 뉴스 제목은 "제목 - 출처" 꼴이다. 마지막 ' - ' 뒤가 출처. */
+function splitTitleSource(raw) {
+  const text = rssText(raw);
+  const at = text.lastIndexOf(' - ');
+  const tail = at >= 0 ? text.slice(at + 3).trim() : '';
+  // 출처는 짧다. 제목 안의 ' - ' ("국회 - 여야")는 꼬리표가 아니다.
+  if (at >= 2 && tail && tail.length <= 30) {
+    return { title: text.slice(0, at).trim(), source: tail };
+  }
+  return { title: text, source: '' };
+}
+
+function pubDateToIso(raw) {
+  const text = rssText(raw);
+  if (!text) return null;
+  const at = new Date(text);
+  return Number.isNaN(at.getTime()) ? null : at.toISOString();
+}
+
+/**
+ * description 안의 `<ol><li>` 는 같은 사건을 다룬 다른 매체 헤드라인 목록이다.
+ * 구글 뉴스 RSS 에는 본문이 없어서, 안경의 '핵심 3줄'은 이 헤드라인들로 채운다
+ * (앱에 Groq/Gemini 키를 넣으면 이 3줄을 AI가 한 번 더 줄여 준다).
+ */
+function relatedFromDescription(html, mainTitle) {
+  const out = [];
+  const seen = new Set([titleKey(mainTitle)]);
+  const parts = String(html || '').split(/<li\b[^>]*>/i).slice(1);
+  for (const part of parts) {
+    const anchor = /<a\b[^>]*>([\s\S]*?)<\/a>/i.exec(part);
+    if (!anchor) continue;
+    const title = tidyText(decodeEntities(anchor[1].replace(/<[^>]*>/g, ' ')));
+    if (!title) continue;
+    const key = titleKey(title);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const href = /href="([^"]+)"/i.exec(anchor[0]);
+    const source = /<font\b[^>]*>([\s\S]*?)<\/font>/i.exec(part);
+    out.push({
+      title,
+      source: source ? tidyText(decodeEntities(source[1])) : '',
+      link: href ? decodeEntities(href[1]) : '',
+    });
+    if (out.length >= NEWS_SUMMARY_LINES) break;
+  }
+  return out;
+}
+
+/** RSS XML → 앱이 그리는 기사 목록(상위 limit 건). */
+function parseGoogleNewsRss(xml, limit) {
+  const items = [];
+  const seen = new Set();
+  const re = /<item\b[^>]*>([\s\S]*?)<\/item>/gi;
+  let match;
+  while ((match = re.exec(String(xml || ''))) !== null) {
+    const block = match[1];
+    const parsed = splitTitleSource(rssField(block, 'title'));
+    if (!parsed.title) continue;
+    const key = titleKey(parsed.title);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const related = relatedFromDescription(rssHtml(rssField(block, 'description')), parsed.title);
+    const link = rssText(rssField(block, 'link'));
+    if (!link) continue;
+    items.push({
+      title: parsed.title,
+      source: parsed.source || (related[0] && related[0].source) || '구글 뉴스',
+      publishedAt: pubDateToIso(rssField(block, 'pubDate')),
+      link,
+      summary: related.map((row) => row.title).join('\n'),
+      related,
+    });
+    if (items.length >= limit) break;
+  }
+  return items;
+}
+
+/**
+ * `?action=news&cat=<top|economy|tech|society>[&limit=10][&nocache=1]`
+ *
+ * 공개 헤드라인만 담아 token 이 필요 없다. 5분은 같은 응답을 재사용하고, 그
+ * 사이 구글 뉴스가 죽으면 6시간까지는 지난 헤드라인을 `stale: true` 로 준다.
+ */
+async function handleNews(req, res, store, url) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    fail(req, res, 405, 'method_not_allowed', 'news 는 GET 으로 호출해 주세요.');
+    return;
+  }
+  const requested = String(url.searchParams.get('cat') || 'top')
+    .trim()
+    .toLowerCase();
+  const cat = Object.prototype.hasOwnProperty.call(NEWS_CATS, requested) ? requested : '';
+  if (!cat) {
+    fail(
+      req,
+      res,
+      400,
+      'bad_category',
+      `cat 은 ${Object.keys(NEWS_CATS).join(' · ')} 중 하나여야 합니다.`,
+    );
+    return;
+  }
+  const limit = clampInt(url.searchParams.get('limit'), 1, NEWS_MAX_LIMIT, NEWS_DEFAULT_LIMIT);
+  const key = `${cat}:${limit}`;
+  const now = Date.now();
+  const age = (row) => Math.max(0, now - Number(row && row.at));
+
+  if (!flag(url, 'nocache')) {
+    const cached = await store.getNews(key);
+    if (cached && cached.payload && age(cached) <= NEWS_TTL_SECONDS * 1000) {
+      sendJson(
+        req,
+        res,
+        200,
+        { ...cached.payload, cached: true, ageMs: age(cached) },
+        { 'X-Relay-Store': store.kind, 'X-News-Cache': 'hit' },
+      );
+      return;
+    }
+  }
+
+  let items = [];
+  try {
+    const feedUrl = `${newsBase()}${NEWS_CATS[cat].path}`;
+    const upstream = await fetch(feedUrl, {
+      headers: {
+        // 구글 뉴스는 브라우저 같은 UA 가 없으면 빈 피드를 준다.
+        'User-Agent':
+          'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36',
+        Accept: 'application/rss+xml, application/xml;q=0.9, text/xml;q=0.8',
+        'Accept-Language': 'ko-KR,ko;q=0.9',
+      },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(NEWS_FETCH_TIMEOUT_MS),
+    });
+    if (!upstream.ok) throw new Error(`google news ${upstream.status}`);
+    items = parseGoogleNewsRss(await upstream.text(), limit);
+    if (!items.length) throw new Error('google news empty');
+  } catch (err) {
+    items = [];
+    // eslint-disable-next-line no-console
+    console.warn('[txdenton-relay] news', cat, err && err.message ? err.message : err);
+  }
+
+  if (!items.length) {
+    const stale = await store.getNews(key);
+    if (stale && stale.payload && Array.isArray(stale.payload.items) && stale.payload.items.length) {
+      sendJson(
+        req,
+        res,
+        200,
+        {
+          ...stale.payload,
+          cached: true,
+          stale: true,
+          ageMs: age(stale),
+          warning: '구글 뉴스에 잠깐 연결하지 못해 지난 헤드라인을 보여 줍니다.',
+        },
+        { 'X-Relay-Store': store.kind, 'X-News-Cache': 'stale' },
+      );
+      return;
+    }
+    fail(
+      req,
+      res,
+      502,
+      'news_unavailable',
+      '뉴스를 받지 못했어요. 잠시 뒤 다시 시도해 주세요.',
+      { 'X-Relay-Store': store.kind },
+    );
+    return;
+  }
+
+  const payload = {
+    ok: true,
+    cat,
+    label: NEWS_CATS[cat].label,
+    items,
+    count: items.length,
+    source: 'Google News',
+    updatedAt: new Date().toISOString(),
+    cached: false,
+    store: store.kind,
+  };
+  await store.setNews(key, { at: now, payload });
+  sendJson(req, res, 200, payload, { 'X-Relay-Store': store.kind, 'X-News-Cache': 'miss' });
+}
+
 /* ------------------------------------------------ 💬 중요 알림 (notify) */
 
 function cleanNotifyText(value, max) {
@@ -1433,6 +1754,8 @@ module.exports = async function handler(req, res) {
           notify_poll: 'GET  ?action=notify_poll&token=... → { notification }  (받은 알림은 사라짐)',
           location:
             'GET  ?action=location&token=...&lat=16.0544&lon=108.2472[&label=]  → 좌표 저장 · 좌표 없이 부르면 지금 저장된 위치',
+          news:
+            'GET  ?action=news&cat=top|economy|tech|society[&limit=10][&nocache=1]  → { items }  (5분 캐시)',
         },
       });
       return;
@@ -1445,8 +1768,8 @@ module.exports = async function handler(req, res) {
       return;
     }
 
-    // 시세는 공개 자료라 token 없이도 읽을 수 있다. 나머지는 모두 token 이 방 이름이다.
-    if (action !== 'quote') {
+    // 시세와 뉴스는 공개 자료라 token 없이도 읽을 수 있다. 나머지는 모두 token 이 방 이름이다.
+    if (action !== 'quote' && action !== 'news') {
       if (!token) {
         fail(req, res, 400, 'missing_token', 'token 이 필요합니다. ?token=... 또는 X-Relay-Token 헤더로 6자 이상 보내 주세요.');
         return;
@@ -1514,6 +1837,11 @@ module.exports = async function handler(req, res) {
       }
       case 'location': {
         await handleLocation(req, res, store, token, url);
+        return;
+      }
+      // 📰 뉴스도 token 이 필요 없다(공개 헤드라인).
+      case 'news': {
+        await handleNews(req, res, store, url);
         return;
       }
       default:

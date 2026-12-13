@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build both Even G2 apps, publish the source to main, and the built sites
-# (+ .ehpk) to gh-pages under guide/ and ai/.
+# Build every Even G2 app, publish the source to main, and the built sites
+# (+ .ehpk) to gh-pages under guide/, ai/ and news/.
 #
 #   ./scripts/deploy-pages.sh [owner/repo]
 #
@@ -24,7 +24,7 @@ fi
 command -v npm >/dev/null 2>&1 || { echo "npm not found: install node 20+ or add it to PATH" >&2; exit 1; }
 
 # app folder : bundle name
-APPS=("guide:ai-lens-guide.ehpk" "ai:even-ai-voice.ehpk")
+APPS=("guide:ai-lens-guide.ehpk" "ai:even-ai-voice.ehpk" "news:even-news.ehpk")
 
 for entry in "${APPS[@]}"; do
   app="${entry%%:*}"
@@ -75,7 +75,7 @@ gh api -X POST "repos/$REPO/pages/builds" >/dev/null 2>&1 || true
 
 BASE="https://${REPO%%/*}.github.io/${REPO##*/}/"
 echo "Waiting for $BASE"
-for path in "" "guide/" "guide/ai-lens-guide.ehpk" "ai/" "ai/even-ai-voice.ehpk"; do
+for path in "" "guide/" "guide/ai-lens-guide.ehpk" "ai/" "ai/even-ai-voice.ehpk" "news/" "news/even-news.ehpk"; do
   code=""
   for _ in $(seq 1 40); do
     code="$(curl -s -o /dev/null -w '%{http_code}' "$BASE$path")"

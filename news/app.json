@@ -1,0 +1,26 @@
+{
+  "package_id": "com.gyeongmindamu.evennews",
+  "edition": "202601",
+  "name": "Even News",
+  "version": "1.0.0",
+  "min_sdk_version": "0.0.16",
+  "entrypoint": "index.html",
+  "permissions": [
+    {
+      "name": "network",
+      "desc": "Reads today's Korean headlines (Google News Korea, top/economy/tech/society) through the wearer's own relay, and - only when the wearer adds a key - asks Groq or Gemini for a three-line summary. The MacroDroid webhook reads an article aloud.",
+      "whitelist": [
+        "https://txdenton.vercel.app",
+        "https://api.allorigins.win",
+        "https://news.google.com",
+        "https://api.groq.com",
+        "https://generativelanguage.googleapis.com",
+        "https://trigger.macrodroid.com"
+      ]
+    }
+  ],
+  "supported_languages": [
+    "ko",
+    "en"
+  ]
+}
