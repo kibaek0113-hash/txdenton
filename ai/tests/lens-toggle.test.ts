@@ -126,7 +126,7 @@ async function boot(settings: Record<string, unknown> = {}): Promise<void> {
   localStorage.clear()
   localStorage.setItem(
     'even-ai-voice.settings.v1',
-    JSON.stringify({ groqKey: 'gsk_test', ...settings }),
+    JSON.stringify({ groqKey: 'gsk_test', dashOn: false, ...settings }),
   )
   await import('../src/main')
 }

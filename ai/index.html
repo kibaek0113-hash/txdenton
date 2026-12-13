@@ -87,6 +87,87 @@
       </div>
     </section>
 
+    <section class="card dash">
+      <div class="row between">
+        <h2>📈 주식 · 환율 대쉬보드</h2>
+        <span id="dash-note" class="note inline"></span>
+      </div>
+      <label class="check">
+        <input id="set-dash" type="checkbox" checked /> <span>대기 화면에 시세 띄우기</span>
+      </label>
+      <label>
+        내 종목 (한 줄에 하나 · 매수했으면 @평단)
+        <textarea
+          id="set-stocks"
+          rows="4"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="삼성전자(005930.KS)@56000&#10;HLB(028300.KQ)&#10;엔비디아(NVDA)@135.5&#10;코스피(^KS11)"
+        >삼성전자(005930.KS)
+HLB(028300.KQ)
+엔비디아(NVDA)
+코스피(^KS11)</textarea>
+        <small>
+          안경 대기 화면에 <b>시각 · 날씨</b>, 종목별 <b>현재가 · 오늘 등락</b>, <b>달러/원 · 100동/원</b>이 떠요. 줄 끝에
+          <code>@평단</code>을 붙이면 내 수익률도 같이 계산해요(예: <code>삼성전자(005930.KS)@56000</code>).
+          <b>평단은 그 종목의 화폐로</b> 넣어 주세요 — 미국 주식은 달러(<code>엔비디아(NVDA)@135.5</code> → $135.20과 비교),
+          한국 주식은 원(<code>005930.KS=56000</code> → 55,200원과 비교). 코스피 같은 지수는 평단을 쓰지 않아요.
+          평단은 <b>이 기기에만</b> 저장되고 중계 서버로 보내지 않아요(종목 이름만 보내요). 입력하면 바로 저장돼요.
+        </small>
+      </label>
+      <label>
+        대쉬보드 날씨 도시
+        <input id="set-dash-city" type="text" autocomplete="off" placeholder="다낭" />
+        <small>무료 Open-Meteo로 지금 날씨를 한 줄에 보여 줘요. 비우면 다낭이에요.</small>
+      </label>
+      <div class="row">
+        <button id="dash-refresh-btn" class="ghost" type="button">🔄 지금 새로고침</button>
+      </div>
+      <div id="dash-list" class="dash-list"></div>
+    </section>
+
+    <section class="card notify">
+      <div class="row between">
+        <h2>💬 중요 알림 받기</h2>
+        <span id="notify-note" class="note inline"></span>
+      </div>
+      <label class="check">
+        <input id="set-notify" type="checkbox" /> <span>MacroDroid 알림을 안경에 띄우기</span>
+      </label>
+      <label>
+        알림 토큰 (이 기기만의 비밀)
+        <span class="field">
+          <input id="notify-token" type="text" readonly autocomplete="off" spellcheck="false" />
+          <button id="notify-copy-btn" class="link" type="button">URL 복사</button>
+        </span>
+        <small>
+          이 토큰을 아는 사람만 이 안경에 알림을 보낼 수 있어요. 길고 무작위로 만들어지며, 밖에 보였다면 <b>새 토큰 만들기</b>로
+          바꿔 주세요(예전 주소는 바로 멈춰요).
+        </small>
+      </label>
+      <label>
+        MacroDroid에 넣을 주소
+        <input id="notify-url" type="text" readonly autocomplete="off" spellcheck="false" />
+        <small>
+          MacroDroid의 <b>HTTP 요청</b>에 이 주소를 넣고 <code>&amp;title=제목&amp;text=내용&amp;app=카카오톡</code>을 더하거나,
+          본문(JSON <code>{ "title", "text", "app" }</code>)으로 보내면 돼요. 이 화면이 켜져 있는 동안만 확인하고,
+          알림이 오면 안경에 잠깐 떴다가 대쉬보드로 돌아가요.
+        </small>
+      </label>
+      <label>
+        안경에 보이는 시간
+        <select id="set-notify-sec">
+          <option value="5">5초 (기본)</option>
+          <option value="8">8초</option>
+          <option value="12">12초</option>
+        </select>
+      </label>
+      <div class="row">
+        <button id="notify-new-token-btn" class="ghost" type="button">🔑 새 토큰 만들기</button>
+      </div>
+      <div id="notify-list" class="notify-list"></div>
+    </section>
+
     <section class="card voice">
       <h2>이어폰으로 듣기</h2>
       <label class="check">
@@ -285,6 +366,15 @@
             들려줍니다. 매크로에서는 트리거의 <b>“문자열 변수에 본문 저장”</b>으로 받은 본문을 TTS로 읽게 해 주세요.
             <b>정지</b>(또는 안경 두 번 톡)를 누르면 같은 주소로 본문이 <code>__STOP__</code> 으로 오니, 그때는
             음성을 중지하는 동작을 넣어 주세요.
+          </small>
+        </label>
+
+        <label>
+          시세 · 알림 중계 서버 (보통 그대로)
+          <input id="set-relay" type="url" autocomplete="off" spellcheck="false" placeholder="https://txdenton.vercel.app/api/relay" />
+          <small>
+            시세와 알림은 이 무료 중계 서버에서 받아요(직접 만든 Vercel 주소로 바꿀 수 있어요). 비우면 기본 주소를 써요. 이 주소로는
+            종목 이름과 알림 토큰만 가고, 평단·API 키는 가지 않아요.
           </small>
         </label>
 

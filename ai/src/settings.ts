@@ -1,5 +1,7 @@
 import { GEMINI_CHAT_MODEL, GROQ_CHAT_MODEL } from './ask'
 import { DEFAULT_AUTO_CLEAR_SEC, clampAutoClearSec } from './autoclear'
+import { DEFAULT_NOTIFY_SEC, clampNotifySec } from './notify'
+import { DEFAULT_DASH_CITY, DEFAULT_RELAY_URL, DEFAULT_STOCK_LINES } from './stocks'
 import { DEEPGRAM_STT_MODEL, GROQ_STT_MODEL } from './stt'
 import { DEFAULT_TTS_RATE, MAX_TTS_RATE, MIN_TTS_RATE } from './tts'
 import { normalizeWebhookUrl } from './webhook'
@@ -53,6 +55,20 @@ export interface Settings {
    * (the Even app blocks `speechSynthesis`). '' = the webhook is off.
    */
   ttsWebhookUrl: string
+  /** 📈 Idle lens: clock, weather, the wearer's stocks and the exchange rates. */
+  dashOn: boolean
+  /** The wearer's stock list, one per line: `삼성전자(005930.KS)@56000`. */
+  dashStocks: string
+  /** The place the dashboard's first line shows the weather for. */
+  dashCity: string
+  /** 💬 Ask the relay for MacroDroid notifications while this screen is open. */
+  notifyOn: boolean
+  /** The secret this device's notifications arrive under (in the notify URL). */
+  notifyToken: string
+  /** Seconds a notification stays on the lens before the dashboard returns. */
+  notifySec: number
+  /** The relay that serves quotes and notifications. '' = dashboard and popups off. */
+  relayUrl: string
 }
 
 export const SETTINGS_KEY = 'even-ai-voice.settings.v1'
@@ -84,6 +100,33 @@ export const DEFAULT_SETTINGS: Settings = {
   ttsRate: DEFAULT_TTS_RATE,
   // Empty: the MacroDroid route is opt-in, like the guide app's.
   ttsWebhookUrl: '',
+  // The idle lens is where the wearer waits: a glance at their stocks, the two
+  // rates they spend in, the clock and the sky beats a blank screen (1.1.0).
+  dashOn: true,
+  dashStocks: DEFAULT_STOCK_LINES,
+  dashCity: DEFAULT_DASH_CITY,
+  // Notifications reach the lens only when the wearer set the trigger up.
+  notifyOn: false,
+  // Made here on first run (a long random token — never a word) and kept.
+  notifyToken: '',
+  notifySec: DEFAULT_NOTIFY_SEC,
+  relayUrl: DEFAULT_RELAY_URL,
+}
+
+/**
+ * A relay address that can actually be called: https, with no trailing slash.
+ * '' means the wearer turned the relay features off (or typed nonsense).
+ */
+export function normalizeRelayUrl(value: unknown): string {
+  const s = typeof value === 'string' ? value.trim() : ''
+  if (!s) return ''
+  try {
+    const url = new URL(s)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return ''
+    return url.toString().replace(/\/+$/, '')
+  } catch {
+    return ''
+  }
 }
 
 /**
@@ -138,6 +181,14 @@ export function parseSettings(raw: string | null | undefined): Settings {
     if (typeof s.ttsRate !== 'number' || !Number.isFinite(s.ttsRate)) s.ttsRate = DEFAULT_TTS_RATE
     s.ttsRate = Math.min(MAX_TTS_RATE, Math.max(MIN_TTS_RATE, s.ttsRate))
     s.ttsWebhookUrl = normalizeWebhookUrl(obj.ttsWebhookUrl)
+    // 1.0.x never stored these; a fresh install starts with the dashboard on.
+    s.dashOn = s.dashOn !== false
+    s.dashStocks = typeof obj.dashStocks === 'string' ? obj.dashStocks : DEFAULT_STOCK_LINES
+    s.dashCity = text(obj.dashCity) || DEFAULT_DASH_CITY
+    s.notifyOn = obj.notifyOn === true
+    s.notifyToken = text(obj.notifyToken)
+    s.notifySec = clampNotifySec(obj.notifySec ?? DEFAULT_NOTIFY_SEC)
+    s.relayUrl = obj.relayUrl === undefined ? DEFAULT_RELAY_URL : normalizeRelayUrl(obj.relayUrl)
     return s
   } catch {
     return { ...DEFAULT_SETTINGS }

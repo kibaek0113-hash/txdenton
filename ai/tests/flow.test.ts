@@ -154,7 +154,7 @@ describe('the app end to end', () => {
     bridge.inputCbs = []
     document.body.innerHTML = bodyHtml
     localStorage.clear()
-    localStorage.setItem('even-ai-voice.settings.v1', JSON.stringify({ groqKey: 'gsk_test' }))
+    localStorage.setItem('even-ai-voice.settings.v1', JSON.stringify({ groqKey: 'gsk_test', dashOn: false }))
   })
 
   it('asks by voice, answers on the lens and phone, and forgets on 새 대화', async () => {

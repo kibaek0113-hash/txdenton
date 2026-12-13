@@ -15,7 +15,11 @@ import {
   previewLens,
   renderLog,
   setAskNote,
+  setDashNote,
+  setNotifyNote,
+  showDashQuotes,
   showGroqChatModel,
+  showNotifyList,
   setHeard,
   setMicLevel,
   setPhase,
@@ -26,6 +30,9 @@ import {
   showTtsTest,
   syncSettings,
 } from '../src/ui'
+import { parseStocks } from '../src/stocks'
+import type { QuoteSnapshot } from '../src/dashboard'
+import type { NotifyItem } from '../src/notify'
 
 const html = readFileSync(join(process.cwd(), 'index.html'), 'utf8')
 const bodyHtml = html
@@ -75,6 +82,8 @@ function mount(overrides: Partial<Settings> = {}) {
     onTtsTest: vi.fn(),
     onClear: vi.fn(),
     onClearLens: vi.fn(),
+    onDashRefresh: vi.fn(),
+    onNewNotifyToken: vi.fn(),
   }
   mountUi(settings, true, handlers)
   return { settings, handlers }
@@ -436,5 +445,128 @@ describe('a MacroDroid webhook where there is no speech engine', () => {
     expect((document.querySelector('#tts-test-btn') as HTMLButtonElement).disabled).toBe(true)
     expect((document.querySelector('#replay-btn') as HTMLButtonElement).disabled).toBe(true)
     expect((document.querySelector('#stop-btn') as HTMLButtonElement).disabled).toBe(true)
+  })
+})
+
+// ── 📈 대쉬보드 · 💬 알림 카드 ─────────────────────────────────────────────
+
+const SNAPSHOT: QuoteSnapshot = {
+  quotes: [
+    { symbol: '005930.KS', label: '삼성전자', currency: 'KRW', price: 55200, changePercent: -1.2, ok: true },
+    { symbol: '028300.KQ', label: 'HLB', currency: 'KRW', price: 26950, changePercent: -4.3, ok: true },
+    { symbol: 'NVDA', label: '엔비디아', currency: 'USD', price: 135.2, changePercent: -1.8, ok: true },
+    { symbol: '^KS11', label: '코스피', currency: 'KRW', price: 2480.54, changePercent: -0.7, ok: true },
+  ],
+  fx: { usdKrw: 1324.53, vnd100Krw: 5.09 },
+  updatedAt: '2026-12-13T04:20:00.000Z',
+}
+
+const NOTIFY: NotifyItem = {
+  id: 'n-1',
+  app: '카카오톡',
+  title: '엄마',
+  text: '보고 싶다\n밥은 먹었니?',
+  at: '2026-12-13T04:20:00.000Z',
+}
+
+describe('the dashboard and notification cards', () => {
+  it('saves the stock list as it is edited, and says how many stocks it read', () => {
+    const { handlers } = mount()
+    const box = document.querySelector<HTMLTextAreaElement>('#set-stocks')!
+    box.value = '삼성전자(005930.KS)@56000\nNVDA@135.5'
+    box.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(handlers.onPrefs).toHaveBeenCalledWith({ dashStocks: '삼성전자(005930.KS)@56000\nNVDA@135.5' })
+    expect(document.querySelector('#dash-note')?.textContent).toContain('2종목')
+  })
+
+  it('turns the dashboard off and on, and the city it names', () => {
+    const { handlers } = mount()
+    const dash = document.querySelector<HTMLInputElement>('#set-dash')!
+    dash.checked = false
+    dash.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(handlers.onPrefs).toHaveBeenCalledWith({ dashOn: false })
+    expect(document.querySelector('#dash-note')?.textContent).toContain('비워')
+
+    const city = document.querySelector<HTMLInputElement>('#set-dash-city')!
+    city.value = '하노이'
+    city.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(handlers.onPrefs).toHaveBeenCalledWith({ dashCity: '하노이' })
+  })
+
+  it('refreshes on the button', () => {
+    const { handlers } = mount()
+    document.querySelector<HTMLButtonElement>('#dash-refresh-btn')?.click()
+    expect(handlers.onDashRefresh).toHaveBeenCalled()
+  })
+
+  it('shows each stock with its price, day move and my return', () => {
+    mount()
+    showDashQuotes(parseStocks('삼성전자(005930.KS)@56000\nHLB(028300.KQ)\n엔비디아(NVDA)@135.5\n코스피(^KS11)'), SNAPSHOT)
+    const rows = [...document.querySelectorAll('#dash-list .dash-row')]
+    expect(rows).toHaveLength(4)
+    expect(rows[0].textContent).toContain('55,200원')
+    expect(rows[0].textContent).toContain('-1.2%')
+    expect(rows[0].textContent).toContain('내 -1.4%')
+    expect(rows[0].textContent).toContain('평단 56,000원')
+    expect(rows[2].textContent).toContain('$135.20')
+    expect(rows[3].textContent).toContain('2,480.54')
+    expect(rows[3].textContent).not.toContain('내 ')
+    expect(document.querySelector('#dash-list')?.textContent).toContain('달러 1,324.5원')
+  })
+
+  it('says a quote is missing instead of showing an empty price', () => {
+    mount()
+    showDashQuotes(parseStocks('NVDA'), null)
+    expect(document.querySelector('#dash-list')?.textContent).toContain('아직 시세를 못 받았어요')
+  })
+
+  it('shows the notification token and the URL MacroDroid needs', () => {
+    mount({ notifyToken: 'abcdefghijklmnopqrstuvwx', relayUrl: 'https://txdenton.vercel.app/api/relay' })
+    expect(document.querySelector<HTMLInputElement>('#notify-token')?.value).toBe('abcdefghijklmnopqrstuvwx')
+    const url = new URL(document.querySelector<HTMLInputElement>('#notify-url')?.value ?? '')
+    expect(url.searchParams.get('action')).toBe('notify')
+    expect(url.searchParams.get('token')).toBe('abcdefghijklmnopqrstuvwx')
+    expect(document.querySelector<HTMLButtonElement>('#notify-copy-btn')?.disabled).toBe(false)
+  })
+
+  it('keeps the copy button off until there is a secret to copy', () => {
+    mount({ notifyToken: '' })
+    expect(document.querySelector<HTMLButtonElement>('#notify-copy-btn')?.disabled).toBe(true)
+  })
+
+  it('passes the notification switch, duration and a new token to the app', () => {
+    const { handlers } = mount()
+    const sw = document.querySelector<HTMLInputElement>('#set-notify')!
+    sw.checked = true
+    sw.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(handlers.onPrefs).toHaveBeenCalledWith({ notifyOn: true })
+
+    const sec = document.querySelector<HTMLSelectElement>('#set-notify-sec')!
+    sec.value = '8'
+    sec.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(handlers.onPrefs).toHaveBeenCalledWith({ notifySec: 8 })
+
+    document.querySelector<HTMLButtonElement>('#notify-new-token-btn')?.click()
+    expect(handlers.onNewNotifyToken).toHaveBeenCalled()
+  })
+
+  it('lists the notifications this screen has seen, and says when there are none', () => {
+    mount()
+    showNotifyList([])
+    expect(document.querySelector('#notify-list')?.textContent).toContain('아직 받은 알림이 없어요')
+    showNotifyList([NOTIFY])
+    const text = document.querySelector('#notify-list')?.textContent ?? ''
+    expect(text).toContain('카카오톡 · 엄마')
+    expect(text).toContain('보고 싶다')
+    expect(text).not.toContain('밥은 먹었니')
+  })
+
+  it('writes the notes beside the two card titles', () => {
+    mount()
+    setDashNote('3종목 · 저장했어요', 'ok')
+    expect(document.querySelector('#dash-note')?.textContent).toContain('저장했어요')
+    expect(document.querySelector('#dash-note')?.getAttribute('data-kind')).toBe('ok')
+    setNotifyNote('안경에 알림을 띄웠어요', 'ok')
+    expect(document.querySelector('#notify-note')?.textContent).toContain('띄웠어요')
   })
 })

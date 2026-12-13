@@ -95,6 +95,60 @@ describe('parseSettings', () => {
     expect(parseSettings(JSON.stringify({ silenceMs: 1500 })).silenceMs).toBe(1500)
   })
 
+  it('starts 1.1.0 with the dashboard on, the brief’s four stocks and Da Nang', () => {
+    expect(DEFAULT_SETTINGS.dashOn).toBe(true)
+    expect(DEFAULT_SETTINGS.dashStocks.split('\n')).toEqual([
+      '삼성전자(005930.KS)',
+      'HLB(028300.KQ)',
+      '엔비디아(NVDA)',
+      '코스피(^KS11)',
+    ])
+    expect(DEFAULT_SETTINGS.dashCity).toBe('다낭')
+    expect(DEFAULT_SETTINGS.relayUrl).toBe('https://txdenton.vercel.app/api/relay')
+    // Notifications stay off until the wearer sets MacroDroid up; the secret is
+    // made on the first run (main.ts), so a saved 1.0.x device has none yet.
+    expect(DEFAULT_SETTINGS.notifyOn).toBe(false)
+    expect(DEFAULT_SETTINGS.notifySec).toBe(5)
+    expect(DEFAULT_SETTINGS.notifyToken).toBe('')
+  })
+
+  it('keeps the dashboard switch, the stock list and the secret the wearer chose', () => {
+    const s = parseSettings(
+      JSON.stringify({
+        dashOn: false,
+        dashStocks: '삼성전자(005930.KS)@56000\nNVDA@135.5',
+        dashCity: '하노이',
+        notifyOn: true,
+        notifyToken: 'abcdefghijklmnopqrstuvwx',
+        notifySec: 8,
+      }),
+    )
+    expect(s.dashOn).toBe(false)
+    expect(s.dashStocks).toBe('삼성전자(005930.KS)@56000\nNVDA@135.5')
+    expect(s.dashCity).toBe('하노이')
+    expect(s.notifyOn).toBe(true)
+    expect(s.notifyToken).toBe('abcdefghijklmnopqrstuvwx')
+    expect(s.notifySec).toBe(8)
+    // A 1.0.x blob has none of these: the dashboard is on, notifications off.
+    const old = parseSettings(JSON.stringify({ groqKey: 'gsk_1' }))
+    expect(old.dashOn).toBe(true)
+    expect(old.dashStocks).toBe(DEFAULT_SETTINGS.dashStocks)
+    expect(old.notifyOn).toBe(false)
+  })
+
+  it('accepts only a callable relay address, and a sane notification duration', () => {
+    expect(parseSettings(JSON.stringify({ relayUrl: 'https://example.com/api/relay/' })).relayUrl).toBe(
+      'https://example.com/api/relay',
+    )
+    expect(parseSettings(JSON.stringify({ relayUrl: '' })).relayUrl).toBe('')
+    expect(parseSettings(JSON.stringify({ relayUrl: 'ftp://example.com' })).relayUrl).toBe('')
+    expect(parseSettings(JSON.stringify({ relayUrl: 'nonsense' })).relayUrl).toBe('')
+    expect(parseSettings(JSON.stringify({ notifySec: 2 })).notifySec).toBe(3)
+    expect(parseSettings(JSON.stringify({ notifySec: 99 })).notifySec).toBe(30)
+    expect(parseSettings(JSON.stringify({ notifySec: 'soon' })).notifySec).toBe(5)
+    expect(parseSettings(JSON.stringify({ notifySec: 12 })).notifySec).toBe(12)
+  })
+
   it('adds the 1.0.6 lens auto-clear with 30 seconds for a saved 1.0.5 device', () => {
     // 1.0.5 never stored the value, so an old settings blob gets the default.
     expect(DEFAULT_SETTINGS.autoClearSec).toBe(30)

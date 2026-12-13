@@ -10,8 +10,17 @@ import {
 } from './ask'
 import { Conversation, MAX_CONTEXT_TURNS, parseTurns, serializeTurns } from './conversation'
 import { AutoClearTimer, autoClearLabel } from './autoclear'
+import { DASHBOARD_REFRESH_MS, QuoteBoard, loadDashboardWeather } from './dashboard'
 import { bodyGeometry, connectGlasses } from './glasses'
 import { EMPTY_LENS, buildAnswerDoc, buildFullLensText, lensStatus } from './lens'
+import {
+  NOTIFY_POLL_MS,
+  buildNotifyPopup,
+  clampNotifySec,
+  generateNotifyToken,
+  pollNotification,
+  type NotifyItem,
+} from './notify'
 import { Recorder, trimTrailingSilence } from './recorder'
 import {
   SETTINGS_KEY,
@@ -22,6 +31,8 @@ import {
   sttRoute,
   type Settings,
 } from './settings'
+import { DEFAULT_DASH_CITY, buildDashboardStatus, buildDashboardText, parseStocks } from './stocks'
+import type { WeatherNow } from './weather'
 import {
   NO_SPEECH_MESSAGE,
   checkDeepgramKey,
@@ -160,6 +171,13 @@ async function restoreSession(): Promise<void> {
 
 let settings = await loadSettings()
 
+// Every install gets its own notification secret the first time it runs: long,
+// random, and kept in settings from then on (never a guessable word).
+if (!settings.notifyToken) {
+  settings = { ...settings, notifyToken: generateNotifyToken() }
+  persist(settings)
+}
+
 const geo = bodyGeometry()
 const lensGeo = { maxWidth: geo.maxWidth, maxLines: geo.maxLines, measure: getTextWidth }
 
@@ -174,6 +192,25 @@ let lastAnswer: AskResult | null = null
 let voiceTimer: ReturnType<typeof setInterval> | null = null
 let lastPcmAt = 0
 let micStartedAt = 0
+
+/** The idle screen's quotes, kept between refreshes (see dashboard.ts). */
+const board = new QuoteBoard({
+  relayUrl: () => settings.relayUrl,
+  entries: () => parseStocks(settings.dashStocks),
+  onSnapshot: (snapshot) => ui.showDashQuotes(parseStocks(settings.dashStocks), snapshot),
+})
+
+/** The sky for the dashboard's first line (Open-Meteo caches it for ten minutes). */
+let weatherNow: WeatherNow | null = null
+let weatherAt = 0
+const WEATHER_REFRESH_MS = 10 * 60 * 1000
+
+/** 💬 Notifications this screen has seen, newest first. */
+const recentNotifies: NotifyItem[] = []
+let notifyTimer: ReturnType<typeof setInterval> | null = null
+let popupTimer: ReturnType<typeof setTimeout> | null = null
+/** A notification that arrived while the lens was busy; shown when it is free. */
+let pendingNotify: NotifyItem | null = null
 
 const HINT =
   '안경 다리 한 번 톡: 말하기 · 답이 뜬 뒤 한 번 톡: 또 묻기 · 안경테를 위아래로 쓸면 스크롤 · 두 번 톡: 답 접기(읽는 중엔 정지).'
@@ -208,6 +245,126 @@ async function showIdleLens(): Promise<void> {
   await paintLens('Even AI', EMPTY_LENS)
 }
 
+// ── 📈 Idle dashboard ────────────────────────────────────────────────────────
+// While the wearer waits, the lens is their glance: the clock and the sky, their
+// stocks with today's move and (if they typed one) their own return, and the two
+// exchange rates they spend in. Off keeps the lens blank as before.
+function idleNow(): boolean {
+  return phase === 'idle'
+}
+
+async function showDashboardLens(): Promise<void> {
+  if (!idleNow()) return
+  const entries = parseStocks(settings.dashStocks)
+  const snapshot = board.current
+  await paintLens(
+    buildDashboardStatus({ hasLastAnswer: !!lastAnswer }),
+    buildDashboardText(entries, snapshot?.quotes ?? [], snapshot?.fx ?? null, lensGeo, {
+      hasLastAnswer: !!lastAnswer,
+      weather: weatherNow,
+      city: settings.dashCity || DEFAULT_DASH_CITY,
+    }),
+  )
+}
+
+async function refreshQuotes(force = false): Promise<void> {
+  if (!settings.dashOn) return
+  const snapshot = await board.refresh(force)
+  if (!snapshot) ui.setDashNote(board.error || '시세를 받지 못했어요. 잠시 뒤 다시 시도할게요.', 'error')
+  if (idleNow() && !popupTimer) await showDashboardLens()
+}
+
+async function refreshWeather(force = false): Promise<void> {
+  if (!settings.dashOn) return
+  if (!force && Date.now() - weatherAt < WEATHER_REFRESH_MS) return
+  weatherNow = await loadDashboardWeather(settings.dashCity || DEFAULT_DASH_CITY)
+  weatherAt = Date.now()
+  if (idleNow() && !popupTimer) await showDashboardLens()
+}
+
+async function refreshDashboard(force = false): Promise<void> {
+  if (!settings.dashOn) return
+  await Promise.all([refreshQuotes(force), refreshWeather(force)])
+}
+
+/**
+ * What belongs on the idle lens: a notification that was waiting, else the
+ * dashboard, else the blank invitation. One place, so every way back to idle
+ * (a countdown, 새 대화, a returning notification) lands on the same screen.
+ */
+async function restoreIdleLens(): Promise<void> {
+  if (!idleNow()) return
+  clearPopup()
+  if (pendingNotify) {
+    const item = pendingNotify
+    pendingNotify = null
+    await showNotification(item)
+    return
+  }
+  if (!settings.dashOn) {
+    await showIdleLens()
+    return
+  }
+  await showDashboardLens()
+  void refreshQuotes()
+  void refreshWeather()
+}
+
+// ── 💬 Important notifications ───────────────────────────────────────────────
+// While this screen is open it asks the relay gently (one KV read every few
+// seconds). What arrives takes the lens for the wearer's chosen few seconds and
+// then the dashboard (or the waiting notification) comes back by itself.
+function clearPopup(): void {
+  if (popupTimer) clearTimeout(popupTimer)
+  popupTimer = null
+}
+
+async function showNotification(item: NotifyItem): Promise<void> {
+  if (!idleNow()) {
+    pendingNotify = item
+    return
+  }
+  clearPopup()
+  const popup = buildNotifyPopup(item, lensGeo)
+  await paintLens(popup.status, popup.body)
+  ui.setNotifyNote(`안경에 알림을 띄웠어요: ${item.app}`, 'ok')
+  popupTimer = setTimeout(() => {
+    popupTimer = null
+    void restoreIdleLens()
+  }, clampNotifySec(settings.notifySec) * 1000)
+}
+
+function deliverNotification(item: NotifyItem): void {
+  if (recentNotifies.some((n) => n.id === item.id)) return
+  recentNotifies.unshift(item)
+  recentNotifies.splice(5)
+  ui.showNotifyList(recentNotifies)
+  if (idleNow() && !popupTimer) {
+    void showNotification(item)
+    return
+  }
+  pendingNotify = item
+  ui.setNotifyNote('지금은 안경이 다른 일을 하고 있어요. 알림은 폰에 적어 뒀다가 잠시 뒤 보여 줄게요.', 'ok')
+}
+
+async function pollNotifyNow(): Promise<void> {
+  if (!settings.notifyOn || !settings.notifyToken || !settings.relayUrl) return
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+  const item = await pollNotification(settings.relayUrl, settings.notifyToken)
+  if (item) deliverNotification(item)
+}
+
+function syncNotifyLoop(): void {
+  const on = !!(settings.notifyOn && settings.notifyToken && settings.relayUrl)
+  if (!on) {
+    if (notifyTimer) clearInterval(notifyTimer)
+    notifyTimer = null
+    return
+  }
+  if (!notifyTimer) notifyTimer = setInterval(() => void pollNotifyNow(), NOTIFY_POLL_MS)
+  void pollNotifyNow()
+}
+
 // ── Auto-clear and putting the answer away ──────────────────────────────────
 // The lens empties itself after the wearer's chosen time; `lastAnswer`, the
 // phone's answer card and the conversation are never touched by it, and two
@@ -236,7 +393,6 @@ function voiceSpeaking(): boolean {
  */
 async function putAnswerAway(told: boolean): Promise<void> {
   autoClear.cancel()
-  await paintLens('Even AI', HIDDEN_LENS)
   setPhase('idle')
   ui.setStatus('idle', readyStatus())
   // The phone now says where the answer went, instead of "안경에 떠 있어요".
@@ -246,11 +402,16 @@ async function putAnswerAway(told: boolean): Promise<void> {
       `안경 화면을 비웠어요(${autoClearLabel(settings.autoClearSec)}). 답변은 폰에 그대로 있고, 안경 다리를 두 번 톡 하면 다시 떠요.`,
     )
   }
+  // The idle lens comes back — the dashboard when it is on (with the hint for
+  // bringing this answer back), or the invitation when it is not.
+  if (settings.dashOn) await restoreIdleLens()
+  else await paintLens('Even AI', HIDDEN_LENS)
 }
 
 /** Puts `lastAnswer` back on the lens, with a fresh countdown. */
 async function reopenAnswer(): Promise<void> {
   if (!lastAnswer) return
+  clearPopup()
   answerLensText = buildFullLensText(buildAnswerDoc(lastAnswer), lensGeo)
   const meta = answerMeta(lastAnswer)
   setPhase('answer')
@@ -426,6 +587,9 @@ function listening(): boolean {
 async function startListening(): Promise<void> {
   if (busy || phase === 'thinking' || listening()) return
   stopVoice()
+  // A tap ends a notification's turn on the lens before the microphone opens;
+  // a notification still waiting in line stays for after this answer.
+  clearPopup()
   // Without an answer key a recording would only end in an error, so say what
   // is missing before the wearer talks into the microphone.
   if (!hasAnswerKey(settings)) {
@@ -559,7 +723,7 @@ async function noSpeech(): Promise<void> {
   ui.setStatus('idle', '잘 못 들었어요')
   ui.setAskNote(NO_SPEECH_MESSAGE, 'error')
   setPhase('idle')
-  await showIdleLens()
+  await restoreIdleLens()
 }
 
 async function transcribeAndAsk(pcm: Int16Array): Promise<void> {
@@ -692,6 +856,13 @@ glasses.onInput((input) => {
     // MacroDroid speaks through the phone itself, so a locked screen does not
     // cut its line: the wearer is listening with the phone in a pocket.
     stopVoice(true)
+  } else if (input === 'foregroundEnter') {
+    // Back on screen: prices may be minutes old and a notification may be
+    // waiting, so both are asked for now rather than at the next tick.
+    clearPopup()
+    if (idleNow()) void restoreIdleLens()
+    void refreshDashboard(true)
+    void pollNotifyNow()
   }
 })
 
@@ -716,11 +887,39 @@ ui.mountUi(settings, glasses.isReal, {
     // A new countdown value applies to the answer already on the lens.
     if (patch.autoClearSec !== undefined && phase === 'answer') armAutoClear()
     if (!busy && phase === 'idle') ui.setStatus('idle', readyStatus())
+    // 📈 the list, the switch and the city each change what idle shows.
+    if (patch.dashStocks !== undefined) {
+      board.reset()
+      void refreshQuotes(true)
+    }
+    if (patch.dashCity !== undefined) {
+      weatherAt = 0
+      void refreshWeather(true)
+    }
+    if (patch.dashOn !== undefined && idleNow()) {
+      void (patch.dashOn ? restoreIdleLens() : showIdleLens())
+    }
+    // 💬 a changed secret, switch or duration takes effect at once.
+    if (patch.notifyToken !== undefined || patch.notifyOn !== undefined) syncNotifyLoop()
+    if (patch.notifyOn === false) {
+      clearPopup()
+      pendingNotify = null
+      if (idleNow()) void restoreIdleLens()
+    }
+    if (patch.notifySec !== undefined && popupTimer) {
+      // The new duration applies to the notification that is up right now.
+      const shown = recentNotifies[0]
+      if (shown) void showNotification(shown)
+    }
   },
   onSave: (next) => {
     settings = next
     persist(settings)
     ui.syncSettings(settings)
+    // The relay address may have changed: the old prices are not that server's.
+    board.reset()
+    void refreshDashboard(true)
+    syncNotifyLoop()
     if (!hasAnswerKey(settings)) {
       ui.setStatus('error', 'Groq 또는 Gemini 키가 필요해요')
       ui.setAskNote('아래 “설정 · 목소리 인식과 AI”에서 무료 Groq 키를 넣어 주세요.', 'error')
@@ -788,7 +987,19 @@ ui.mountUi(settings, glasses.isReal, {
     setPhase('idle')
     ui.setAskNote(HINT)
     ui.setStatus('idle', readyStatus())
-    void showIdleLens()
+    void restoreIdleLens()
+  },
+  // 🔄 대쉬보드 지금 새로고침: ask the relay and Open-Meteo again, now.
+  onDashRefresh: () => {
+    void refreshDashboard(true)
+  },
+  // 🔑 새 토큰: a URL that leaked stops working; the new one is copied again.
+  onNewNotifyToken: () => {
+    settings = { ...settings, notifyToken: generateNotifyToken() }
+    persist(settings)
+    ui.syncSettings(settings)
+    ui.setNotifyNote('새 토큰을 만들었어요. MacroDroid 주소도 새로 복사해 주세요.', 'ok')
+    syncNotifyLoop()
   },
   // 🧹 지금 안경 비우기: the same emptying as the countdown, on demand.
   onClearLens: () => {
@@ -796,7 +1007,7 @@ ui.mountUi(settings, glasses.isReal, {
     if (lastAnswer) void putAnswerAway(phase === 'answer')
     else {
       autoClear.cancel()
-      void showIdleLens()
+      void restoreIdleLens()
     }
   },
 })
@@ -821,3 +1032,24 @@ if (!hasAnswerKey(settings)) {
 } else {
   ui.setStatus('idle', readyStatus())
 }
+
+// The idle screen: the dashboard when it is on, else the invitation.
+void restoreIdleLens()
+ui.showNotifyList(recentNotifies)
+syncNotifyLoop()
+
+// Prices every two and a half minutes while the dashboard is up (the relay
+// caches for a minute, so this is one small request, not eight).
+setInterval(() => {
+  if (!settings.dashOn || !idleNow() || popupTimer) return
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+  void refreshDashboard()
+}, DASHBOARD_REFRESH_MS)
+
+// Leaving the screen keeps the app open in the Even app: stop asking for
+// notifications it cannot show, and start again when it comes back.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') return
+  void refreshDashboard()
+  void pollNotifyNow()
+})

@@ -457,6 +457,8 @@ label small,
 
 input[type='text'],
 input[type='password'],
+input[type='url'],
+textarea,
 select {
   font: inherit;
   color: var(--text);
@@ -466,6 +468,85 @@ select {
   padding: 10px 12px;
   width: 100%;
   min-width: 0;
+}
+
+textarea {
+  min-height: 96px;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+input[readonly] {
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+}
+
+/* 📈 대쉬보드 · 💬 알림 */
+.dash-list,
+.notify-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 12px;
+}
+
+.dash-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  font-size: 14px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+
+.dash-row b {
+  min-width: 88px;
+}
+
+.dash-row span[data-kind='up'],
+.dash-mine[data-kind='up'] {
+  color: var(--accent);
+}
+
+.dash-row span[data-kind='down'],
+.dash-mine[data-kind='down'] {
+  color: var(--error);
+}
+
+.dash-mine {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.notify-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+
+.notify-row small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.notify-text {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.notify-row .empty,
+.dash-list .empty {
+  border: 0;
 }
 
 input[type='range'] {

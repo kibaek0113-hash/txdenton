@@ -30,7 +30,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const SERVICE = 'txdenton-relay';
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 
 const MAX_PHOTO_BYTES = 4 * 1024 * 1024; // 4MB (Vercel 요청 본문 한도 4.5MB)
 const PHOTO_TTL_SECONDS = 180;
@@ -39,12 +39,39 @@ const MAX_ARM_SECONDS = 900;
 const MIN_TOKEN_LENGTH = 6;
 const MAX_TOKEN_LENGTH = 200;
 
+/* 📈 시세 (1.1.0) — 대기 화면 대쉬보드가 읽는 값 */
+const QUOTE_TTL_SECONDS = 60;
+const QUOTE_FETCH_TIMEOUT_MS = 7000;
+/** 기본 종목: 삼성전자 · HLB · 엔비디아 · 코스피 (이름은 렌즈에 한국어로). */
+const DEFAULT_SYMBOLS = ['005930.KS', '028300.KQ', 'NVDA', '^KS11'];
+const MAX_SYMBOLS = 8;
+const SYMBOL_PATTERN = /^[A-Z0-9.^=-]{1,15}$/;
+const SYMBOL_LABELS = {
+  '005930.KS': '삼성전자',
+  '000660.KS': 'SK하이닉스',
+  '028300.KQ': 'HLB',
+  'NVDA': '엔비디아',
+  'AAPL': '애플',
+  'TSLA': '테슬라',
+  'MSFT': '마이크로소프트',
+  '^KS11': '코스피',
+  '^KQ11': '코스닥',
+};
+
+/* 💬 중요 알림 (1.1.0) — MacroDroid → 여기 → 안경 */
+const NOTIFY_TTL_SECONDS = 120;
+const MAX_NOTIFY_QUEUE = 5;
+const MAX_NOTIFY_BYTES = 16 * 1024;
+const MAX_NOTIFY_TITLE = 160;
+const MAX_NOTIFY_TEXT = 900;
+const MAX_NOTIFY_APP = 40;
+
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Relay-Token',
   'Access-Control-Max-Age': '86400',
-  'Access-Control-Expose-Headers': 'Content-Type, Content-Length, X-Relay-Store',
+  'Access-Control-Expose-Headers': 'Content-Type, Content-Length, X-Relay-Store, X-Quote-Cache',
 };
 
 /* ------------------------------------------------------------------ utils */
@@ -64,6 +91,19 @@ function clampInt(value, min, max, fallback) {
   const n = Number.parseInt(String(value === null || value === undefined ? '' : value), 10);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, n));
+}
+
+function round(value, digits) {
+  const factor = 10 ** digits;
+  return Math.round(value * factor) / factor;
+}
+
+function yahooBase() {
+  return String(process.env.TXDENTON_YAHOO_BASE || 'https://query1.finance.yahoo.com').replace(/\/+$/, '');
+}
+
+function fxBase() {
+  return String(process.env.TXDENTON_FX_BASE || 'https://open.er-api.com').replace(/\/+$/, '');
 }
 
 function sniffMime(buf, fallback) {
@@ -160,6 +200,9 @@ async function kvCommand(cfg, args) {
 
 const LOCAL = new Map();
 const TMP_DIR = process.env.TXDENTON_RELAY_TMP || os.tmpdir();
+/** 1.1.0: the quote cache and the notification queues, for a relay with no KV. */
+const LOCAL_QUOTES = new Map();
+const LOCAL_NOTIFY = new Map();
 
 function localFile(token) {
   return path.join(TMP_DIR, `txdenton-relay-${sha(token)}.json`);
@@ -252,6 +295,38 @@ const localOps = {
       localSave(token, entry);
     }
   },
+  // 📈 시세 캐시는 프로세스 메모리에만 둔다(1분이면 충분하고, 디스크에 남길 값이 아니다).
+  async getQuote(key) {
+    const row = LOCAL_QUOTES.get(key);
+    if (!row) return null;
+    if (Date.now() - Number(row.at) > QUOTE_TTL_SECONDS * 1000) {
+      LOCAL_QUOTES.delete(key);
+      return null;
+    }
+    return row;
+  },
+  async setQuote(key, row) {
+    if (LOCAL_QUOTES.size > 50) LOCAL_QUOTES.clear();
+    LOCAL_QUOTES.set(key, row);
+  },
+  // 💬 알림은 120초짜리 메모리 큐. 서버리스 인스턴스가 바뀌면 사라질 수 있다.
+  async getNotify(token) {
+    const key = sha(token);
+    const row = LOCAL_NOTIFY.get(key);
+    if (!row || Date.now() - Number(row.at) > NOTIFY_TTL_SECONDS * 1000) {
+      LOCAL_NOTIFY.delete(key);
+      return [];
+    }
+    return Array.isArray(row.items) ? row.items : [];
+  },
+  async setNotify(token, items) {
+    const key = sha(token);
+    if (!items.length) {
+      LOCAL_NOTIFY.delete(key);
+      return;
+    }
+    LOCAL_NOTIFY.set(key, { at: Date.now(), items });
+  },
 };
 
 /* ------------------------------------------------ Upstash / Vercel KV REST */
@@ -260,6 +335,8 @@ function kvOps(cfg) {
   const warnings = [];
   const armedKey = (token) => `txdenton:${sha(token)}:armed`;
   const photoKey = (token) => `txdenton:${sha(token)}:photo`;
+  const quoteKey = (key) => `txdenton:quote:${key}`;
+  const notifyKey = (token) => `txdenton:notify:${sha(token)}`;
 
   async function guard(label, kvCall, fallback) {
     try {
@@ -336,6 +413,61 @@ function kvOps(cfg) {
         'clearPhoto',
         () => kvCommand(cfg, ['DEL', photoKey(token)]),
         () => localOps.clearPhoto(token),
+      );
+    },
+    async getQuote(key) {
+      return guard(
+        'getQuote',
+        async () => {
+          const raw = await kvCommand(cfg, ['GET', quoteKey(key)]);
+          if (raw === null || raw === undefined) return null;
+          let row = null;
+          try {
+            row = typeof raw === 'string' ? JSON.parse(raw) : raw;
+          } catch {
+            return null;
+          }
+          if (!row || typeof row !== 'object') return null;
+          if (Date.now() - Number(row.at) > QUOTE_TTL_SECONDS * 1000) return null;
+          return row;
+        },
+        () => localOps.getQuote(key),
+      );
+    },
+    async setQuote(key, row) {
+      return guard(
+        'setQuote',
+        () => kvCommand(cfg, ['SET', quoteKey(key), JSON.stringify(row), 'EX', QUOTE_TTL_SECONDS]),
+        () => localOps.setQuote(key, row),
+      );
+    },
+    async getNotify(token) {
+      return guard(
+        'getNotify',
+        async () => {
+          const raw = await kvCommand(cfg, ['GET', notifyKey(token)]);
+          if (raw === null || raw === undefined) return [];
+          let row = null;
+          try {
+            row = typeof raw === 'string' ? JSON.parse(raw) : raw;
+          } catch {
+            return [];
+          }
+          if (!row || typeof row !== 'object') return [];
+          if (Date.now() - Number(row.at) > NOTIFY_TTL_SECONDS * 1000) return [];
+          return Array.isArray(row.items) ? row.items : [];
+        },
+        () => localOps.getNotify(token),
+      );
+    },
+    async setNotify(token, items) {
+      return guard(
+        'setNotify',
+        () =>
+          items.length
+            ? kvCommand(cfg, ['SET', notifyKey(token), JSON.stringify({ at: Date.now(), items }), 'EX', NOTIFY_TTL_SECONDS])
+            : kvCommand(cfg, ['DEL', notifyKey(token)]),
+        () => localOps.setNotify(token, items),
       );
     },
   };
@@ -538,7 +670,13 @@ async function handleHealth(req, res, store) {
       kv: store.kind === 'kv',
       store: store.kind,
       version: VERSION,
-      limits: { maxPhotoBytes: MAX_PHOTO_BYTES, photoTtlSeconds: PHOTO_TTL_SECONDS, defaultArmSeconds: DEFAULT_ARM_SECONDS },
+      limits: {
+        maxPhotoBytes: MAX_PHOTO_BYTES,
+        photoTtlSeconds: PHOTO_TTL_SECONDS,
+        defaultArmSeconds: DEFAULT_ARM_SECONDS,
+        quoteTtlSeconds: QUOTE_TTL_SECONDS,
+        notifyTtlSeconds: NOTIFY_TTL_SECONDS,
+      },
       now: new Date().toISOString(),
     },
     { 'X-Relay-Store': store.kind },
@@ -682,6 +820,282 @@ async function handlePhotoGet(req, res, store, token, url) {
   sendJson(req, res, 200, payload, { 'X-Relay-Store': store.kind });
 }
 
+/* ------------------------------------------------------- 📈 시세 (quotes) */
+
+/**
+ * `?symbols=` → symbols. Empty means the four the dashboard starts with
+ * (삼성전자 · HLB · 엔비디아 · 코스피). Up to MAX_SYMBOLS, deduplicated.
+ */
+function parseSymbols(raw) {
+  const requested = String(raw === null || raw === undefined ? '' : raw).trim();
+  const list = requested
+    ? requested
+        .split(/[\s,]+/)
+        .filter(Boolean)
+        .map((s) => s.toUpperCase())
+    : DEFAULT_SYMBOLS.slice();
+  const symbols = [];
+  const seen = new Set();
+  for (const symbol of list) {
+    if (!SYMBOL_PATTERN.test(symbol)) {
+      return { error: 'bad_symbol', message: `symbol 형식이 올바르지 않습니다: ${symbol}` };
+    }
+    if (seen.has(symbol)) continue;
+    seen.add(symbol);
+    symbols.push(symbol);
+  }
+  if (!symbols.length) return { error: 'bad_symbol', message: 'symbol 이 필요합니다.' };
+  if (symbols.length > MAX_SYMBOLS) {
+    return { error: 'too_many_symbols', message: `시세는 한 번에 ${MAX_SYMBOLS}종목까지 볼 수 있어요.` };
+  }
+  return { symbols };
+}
+
+/** One quote from Yahoo's chart endpoint, in the shape the app draws. */
+async function fetchYahooQuote(symbol) {
+  const url = `${yahooBase()}/v8/finance/chart/${encodeURIComponent(symbol)}?range=1d&interval=1d`;
+  const res = await fetch(url, {
+    headers: {
+      // Yahoo answers 401 to a request with no browser-like agent.
+      'User-Agent': 'Mozilla/5.0 (compatible; txdenton-relay/1.1; +https://txdenton.vercel.app)',
+      Accept: 'application/json',
+    },
+    signal: AbortSignal.timeout(QUOTE_FETCH_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`yahoo ${res.status}`);
+  const data = await res.json();
+  const result = data && data.chart && Array.isArray(data.chart.result) ? data.chart.result[0] : null;
+  const meta = result && result.meta;
+  if (!meta) throw new Error('yahoo empty result');
+  const price = Number(meta.regularMarketPrice);
+  if (!Number.isFinite(price) || price <= 0) throw new Error('yahoo no price');
+  const previous = Number(meta.chartPreviousClose ?? meta.previousClose);
+  let change = Number(meta.regularMarketChange);
+  if (!Number.isFinite(change)) change = Number.isFinite(previous) && previous > 0 ? price - previous : NaN;
+  let changePercent = Number(meta.regularMarketChangePercent);
+  if (!Number.isFinite(changePercent)) {
+    changePercent = Number.isFinite(previous) && previous > 0 ? ((price - previous) / previous) * 100 : NaN;
+  }
+  return {
+    symbol,
+    label: SYMBOL_LABELS[symbol] || String(meta.shortName || meta.symbol || symbol).trim() || symbol,
+    name: String(meta.longName || meta.shortName || '').trim() || null,
+    currency: String(meta.currency || '').toUpperCase() || null,
+    price: round(price, 2),
+    change: Number.isFinite(change) ? round(change, 4) : null,
+    changePercent: Number.isFinite(changePercent) ? round(changePercent, 2) : null,
+    marketTime: Number.isFinite(Number(meta.regularMarketTime))
+      ? new Date(Number(meta.regularMarketTime) * 1000).toISOString()
+      : null,
+    ok: true,
+  };
+}
+
+/**
+ * USD/KRW and VND/KRW from exchangerate-api's free endpoint (no key). Queried
+ * with KRW as the base: one call gives both numbers the wearer lives on.
+ */
+async function fetchFx() {
+  const res = await fetch(`${fxBase()}/v6/latest/KRW`, {
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(QUOTE_FETCH_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`fx ${res.status}`);
+  const data = await res.json();
+  const rates = data && data.rates;
+  const usd = Number(rates && rates.USD);
+  const vnd = Number(rates && rates.VND);
+  if (!Number.isFinite(usd) || !Number.isFinite(vnd) || usd <= 0 || vnd <= 0) {
+    throw new Error('fx rates missing');
+  }
+  return {
+    usdKrw: round(1 / usd, 2),
+    vndKrw: round(1 / vnd, 4),
+    vnd100Krw: round(100 / vnd, 2),
+    base: 'KRW',
+    source: 'open.er-api.com',
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+async function handleQuote(req, res, store, url) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    fail(req, res, 405, 'method_not_allowed', 'quote 는 GET 으로 호출해 주세요.');
+    return;
+  }
+  const parsed = parseSymbols(url.searchParams.get('symbols'));
+  if (parsed.error) {
+    fail(req, res, 400, parsed.error, parsed.message);
+    return;
+  }
+  const symbols = parsed.symbols;
+  const key = sha(symbols.join(','));
+  const now = Date.now();
+  const skipCache = flag(url, 'nocache');
+
+  if (!skipCache) {
+    const cached = await store.getQuote(key);
+    if (cached && cached.payload) {
+      sendJson(
+        req,
+        res,
+        200,
+        { ...cached.payload, cached: true, ageMs: Math.max(0, now - Number(cached.at)) },
+        { 'X-Relay-Store': store.kind, 'X-Quote-Cache': 'hit' },
+      );
+      return;
+    }
+  }
+
+  const [settled, fxResult] = await Promise.all([
+    Promise.allSettled(symbols.map((symbol) => fetchYahooQuote(symbol))),
+    fetchFx().then(
+      (value) => ({ ok: true, value }),
+      (err) => ({ ok: false, error: err }),
+    ),
+  ]);
+  const quotes = settled.map((row, index) => {
+    if (row.status === 'fulfilled') return row.value;
+    const symbol = symbols[index];
+    return {
+      symbol,
+      label: SYMBOL_LABELS[symbol] || symbol,
+      currency: null,
+      price: null,
+      change: null,
+      changePercent: null,
+      ok: false,
+      error: 'quote_unavailable',
+    };
+  });
+  const live = quotes.filter((quote) => quote.ok).length;
+  if (!live && !fxResult.ok) {
+    fail(
+      req,
+      res,
+      502,
+      'upstream_failed',
+      '시세와 환율을 모두 받지 못했어요. 잠시 뒤 다시 시도해 주세요.',
+      { 'X-Relay-Store': store.kind },
+    );
+    return;
+  }
+
+  const payload = {
+    ok: true,
+    quotes,
+    fx: fxResult.ok ? fxResult.value : null,
+    updatedAt: new Date().toISOString(),
+    cached: false,
+    partial: live !== quotes.length || !fxResult.ok,
+    ...(fxResult.ok ? {} : { fxError: 'fx_unavailable' }),
+    store: store.kind,
+  };
+  if (live) await store.setQuote(key, { at: now, payload });
+  sendJson(req, res, 200, payload, { 'X-Relay-Store': store.kind, 'X-Quote-Cache': 'miss' });
+}
+
+/* ------------------------------------------------ 💬 중요 알림 (notify) */
+
+function cleanNotifyText(value, max) {
+  if (typeof value !== 'string') return '';
+  const text = value.replace(/\u0000/g, '').replace(/\r\n/g, '\n').trim();
+  return text.length > max ? text.slice(0, max) : text;
+}
+
+/**
+ * `?action=notify&token=…` — the line MacroDroid posts (JSON, a form, or plain
+ * text whose first line is the title). The item waits up to two minutes for the
+ * app to collect it; a burst of up to five arrives in order.
+ */
+async function handleNotify(req, res, store, token, url) {
+  if (req.method !== 'POST' && req.method !== 'GET') {
+    fail(req, res, 405, 'method_not_allowed', 'notify 는 POST(또는 GET)로 보내 주세요.');
+    return;
+  }
+
+  let body = {};
+  if (req.method === 'POST') {
+    let raw;
+    try {
+      raw = (await readBody(req, MAX_NOTIFY_BYTES)).toString('utf8');
+    } catch (err) {
+      if (err && err.status === 413) {
+        fail(req, res, 413, 'notification_too_large', '알림 본문이 너무 커요(16KB 까지).');
+        return;
+      }
+      throw err;
+    }
+    const contentType = String(req.headers['content-type'] || '').toLowerCase();
+    if (contentType.includes('application/json')) {
+      try {
+        const parsed = JSON.parse(raw);
+        body = parsed && typeof parsed === 'object' ? parsed : {};
+      } catch {
+        fail(req, res, 400, 'bad_notification', 'JSON 본문을 읽지 못했습니다.');
+        return;
+      }
+    } else if (contentType.includes('application/x-www-form-urlencoded')) {
+      body = Object.fromEntries(new URLSearchParams(raw));
+    } else if (raw.trim()) {
+      // Plain text: the first line is the title, the rest the message
+      // (MacroDroid's “send body” request, with no format to choose).
+      const lines = raw.split('\n');
+      body = { title: lines[0], text: lines.slice(1).join('\n') };
+    }
+  }
+  const query = (name) => url.searchParams.get(name);
+  const title = cleanNotifyText(body.title ?? query('title'), MAX_NOTIFY_TITLE);
+  const text = cleanNotifyText(body.text ?? body.body ?? query('text') ?? query('body'), MAX_NOTIFY_TEXT);
+  const app = cleanNotifyText(body.app ?? body.appName ?? query('app'), MAX_NOTIFY_APP) || '알림';
+  if (!title && !text) {
+    fail(req, res, 400, 'empty_notification', 'title 또는 text 가 필요합니다.');
+    return;
+  }
+
+  const item = { id: crypto.randomUUID(), app, title, text, at: new Date().toISOString() };
+  const queue = await store.getNotify(token);
+  const next = [...queue, item].slice(-MAX_NOTIFY_QUEUE);
+  await store.setNotify(token, next);
+  sendJson(
+    req,
+    res,
+    200,
+    {
+      ok: true,
+      id: item.id,
+      queued: next.length,
+      expiresInSeconds: NOTIFY_TTL_SECONDS,
+      store: store.kind,
+      ...(store.warnings.length ? { warnings: store.warnings.slice() } : {}),
+    },
+    { 'X-Relay-Store': store.kind },
+  );
+}
+
+/** `?action=notify_poll&token=…` — the oldest unseen notification, and it is consumed. */
+async function handleNotifyPoll(req, res, store, token) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    fail(req, res, 405, 'method_not_allowed', 'notify_poll 은 GET 으로 호출해 주세요.');
+    return;
+  }
+  const queue = await store.getNotify(token);
+  const notification = queue[0] || null;
+  if (!notification) {
+    sendJson(req, res, 200, { ok: true, notification: null, pending: 0, store: store.kind }, { 'X-Relay-Store': store.kind });
+    return;
+  }
+  const rest = queue.slice(1);
+  await store.setNotify(token, rest);
+  sendJson(
+    req,
+    res,
+    200,
+    { ok: true, notification, pending: rest.length, store: store.kind },
+    { 'X-Relay-Store': store.kind },
+  );
+}
+
 /* ---------------------------------------------------------------- handler */
 
 module.exports = async function handler(req, res) {
@@ -712,6 +1126,10 @@ module.exports = async function handler(req, res) {
           poll: 'GET  ?action=poll&token=...            → "1" / "0"  (JSON: &format=json)',
           'photo (POST)': 'POST ?action=photo&token=...      (raw image/*, JSON { imageBase64 }, multipart)',
           'photo (GET)': 'GET  ?action=photo&token=...      (&consume=1, &raw=1)',
+          quote:
+            'GET  ?action=quote&symbols=005930.KS,028300.KQ,NVDA,^KS11  → { quotes, fx }  (60초 캐시, 기본값 있음)',
+          notify: 'POST ?action=notify&token=...     (JSON { title, text, app } · form · text/plain)',
+          notify_poll: 'GET  ?action=notify_poll&token=... → { notification }  (받은 알림은 사라짐)',
         },
       });
       return;
@@ -724,17 +1142,20 @@ module.exports = async function handler(req, res) {
       return;
     }
 
-    if (!token) {
-      fail(req, res, 400, 'missing_token', 'token 이 필요합니다. ?token=... 또는 X-Relay-Token 헤더로 6자 이상 보내 주세요.');
-      return;
-    }
-    if (token.length < MIN_TOKEN_LENGTH) {
-      fail(req, res, 400, 'token_too_short', `token 은 ${MIN_TOKEN_LENGTH}자 이상이어야 합니다.`);
-      return;
-    }
-    if (token.length > MAX_TOKEN_LENGTH) {
-      fail(req, res, 400, 'token_too_long', `token 은 ${MAX_TOKEN_LENGTH}자 이하여야 합니다.`);
-      return;
+    // 시세는 공개 자료라 token 없이도 읽을 수 있다. 나머지는 모두 token 이 방 이름이다.
+    if (action !== 'quote') {
+      if (!token) {
+        fail(req, res, 400, 'missing_token', 'token 이 필요합니다. ?token=... 또는 X-Relay-Token 헤더로 6자 이상 보내 주세요.');
+        return;
+      }
+      if (token.length < MIN_TOKEN_LENGTH) {
+        fail(req, res, 400, 'token_too_short', `token 은 ${MIN_TOKEN_LENGTH}자 이상이어야 합니다.`);
+        return;
+      }
+      if (token.length > MAX_TOKEN_LENGTH) {
+        fail(req, res, 400, 'token_too_long', `token 은 ${MAX_TOKEN_LENGTH}자 이하여야 합니다.`);
+        return;
+      }
     }
 
     switch (action) {
@@ -772,6 +1193,20 @@ module.exports = async function handler(req, res) {
           return;
         }
         fail(req, res, 405, 'method_not_allowed', 'photo 는 POST 로 올리고 GET 으로 받습니다.');
+        return;
+      }
+      // 📈 시세는 token 이 필요 없다(공개 시세·환율만 담고, 누구의 것도 아니다).
+      case 'quote': {
+        await handleQuote(req, res, store, url);
+        return;
+      }
+      case 'notify': {
+        await handleNotify(req, res, store, token, url);
+        return;
+      }
+      case 'notify_poll':
+      case 'notifypoll': {
+        await handleNotifyPoll(req, res, store, token);
         return;
       }
       default:

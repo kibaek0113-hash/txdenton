@@ -8,6 +8,10 @@
  *      arm → poll("1") → photo POST → poll("0") → photo GET(consume=1) → photo GET(hasPhoto:false)
  * ② 가짜 Upstash REST 서버를 띄워 KV 저장 경로도 같은 흐름으로 검증
  * ③ 경계 조건: 토큰 없음/짧음, 강제 업로드, 4MB 초과, 대기 만료, 토큰 분리, multipart, raw 이미지
+ *   1.1.0 추가: ?action=quote (기본 종목·한국어 이름·60초 캐시·실패 처리) 과
+ *      ?action=notify / notify_poll (JSON·form·text, 순서, 소비, 토큰 분리, 120초 보관)
+ *      Yahoo/환율은 진짜 인터넷을 부르지 않는다: TXDENTON_YAHOO_BASE · TXDENTON_FX_BASE 로
+ *      이 스크립트가 띄운 가짜 서버를 가리킨다.
  */
 
 import http from 'node:http';
@@ -529,6 +533,43 @@ async function testKvMode(base, mock) {
       return keys.sort().join(', ');
     });
 
+    await check('KV 에 알림을 두고 poll 이 소비한다 (120초 TTL)', async () => {
+      const token = 'kvnotify01';
+      const post = await call(base, `?action=notify&token=${token}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: '엄마', text: '밥 먹었니', app: '카카오톡' }),
+      });
+      assert.equal(post.status, 200, post.text);
+      assert.equal(post.json.store, 'kv');
+      const key = `txdenton:notify:${shaOf(token)}`;
+      assert.ok(mock.store.has(key), [...mock.store.keys()].join(', '));
+      const row = JSON.parse(mock.store.get(key).value);
+      assert.equal(row.items.length, 1);
+      assert.ok(mock.store.get(key).exp - Date.now() > 100_000, 'TTL 이 120초가 아님');
+
+      const poll = await call(base, `?action=notify_poll&token=${token}`);
+      assert.equal(poll.json.notification.title, '엄마');
+      const again = await call(base, `?action=notify_poll&token=${token}`);
+      assert.equal(again.json.notification, null);
+      assert.equal(mock.store.has(key), false, '받은 알림이 KV 에 남아 있음');
+      return key;
+    });
+
+    await check('KV 에 시세를 60초 캐시한다', async () => {
+      const first = await call(base, '?action=quote&symbols=000660.KS&nocache=1');
+      assert.equal(first.status, 200, first.text);
+      assert.equal(first.json.store, 'kv');
+      const key = `txdenton:quote:${shaOf('000660.KS')}`;
+      assert.ok(mock.store.has(key), [...mock.store.keys()].join(', '));
+      assert.ok(mock.store.get(key).exp - Date.now() > 50_000, 'TTL 이 60초가 아님');
+
+      const second = await call(base, '?action=quote&symbols=000660.KS');
+      assert.equal(second.json.cached, true);
+      assert.equal(second.json.quotes[0].label, 'SK하이닉스');
+      return key;
+    });
+
     await check('KV 서버가 죽어도 요청은 살아 있음 (로컬로 폴백)', async () => {
       process.env.UPSTASH_REDIS_REST_URL = 'http://127.0.0.1:1';
       const r = await call(base, '?action=health');
@@ -557,21 +598,311 @@ async function testKvMode(base, mock) {
   });
 }
 
+/* -------------------------------------------------- fake Yahoo + FX prices */
+
+const QUOTE_PRICES = {
+  '005930.KS': { currency: 'KRW', price: 55200, prev: 55900, short: 'SamsungElec', long: 'Samsung Electronics Co., Ltd.' },
+  '028300.KQ': { currency: 'KRW', price: 26950, prev: 28150, short: 'HLB', long: 'HLB Co., Ltd.' },
+  NVDA: { currency: 'USD', price: 135.2, prev: 137.7, short: 'NVIDIA', long: 'NVIDIA Corporation' },
+  '^KS11': { currency: 'KRW', price: 2480.54, prev: 2498, short: 'KOSPI', long: 'KOSPI Composite Index' },
+  '000660.KS': { currency: 'KRW', price: 250000, prev: 253000, short: 'SKHynix', long: 'SK hynix Inc.' },
+  AAPL: { currency: 'USD', price: 280.1, prev: 278.9, short: 'Apple', long: 'Apple Inc.' },
+};
+
+function startMockUpstream() {
+  const hits = [];
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url || '/', 'http://upstream.local');
+    hits.push(url.pathname);
+    const send = (status, payload) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(payload));
+    };
+    const chart = /^\/v8\/finance\/chart\/(.+)$/.exec(url.pathname);
+    if (chart) {
+      const symbol = decodeURIComponent(chart[1]);
+      const row = QUOTE_PRICES[symbol];
+      if (!row) {
+        send(404, { chart: { result: null, error: { code: 'Not Found', description: 'No data found' } } });
+        return;
+      }
+      send(200, {
+        chart: {
+          result: [
+            {
+              meta: {
+                symbol,
+                currency: row.currency,
+                regularMarketPrice: row.price,
+                chartPreviousClose: row.prev,
+                regularMarketChange: row.price - row.prev,
+                regularMarketChangePercent: ((row.price - row.prev) / row.prev) * 100,
+                regularMarketTime: 1796970612,
+                shortName: row.short,
+                longName: row.long,
+              },
+            },
+          ],
+        },
+      });
+      return;
+    }
+    if (url.pathname === '/v6/latest/KRW') {
+      send(200, { result: 'success', base_code: 'KRW', rates: { KRW: 1, USD: 0.000755, VND: 19.66 } });
+      return;
+    }
+    send(404, { error: 'not found' });
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () =>
+      resolve({ server, hits, url: `http://127.0.0.1:${server.address().port}` }),
+    );
+  });
+}
+
+/* ----------------------------------------------- ③ quote (KV 없이) */
+
+async function testQuoteLocal(base, upstream) {
+  console.log('\n[3] ?action=quote (가짜 Yahoo · 환율)');
+  // 환율 호출도 hits 에 섞이므로 Yahoo 차트 요청만 센다.
+  const chartHits = () => upstream.hits.filter((path) => path.includes('/v8/finance/chart/')).length;
+
+  await check('기본값 = 삼성전자 · HLB · 엔비디아 · 코스피, 한국어 이름 + 달러·동 환율', async () => {
+    const r = await call(base, '?action=quote&nocache=1');
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.ok, true);
+    assert.deepEqual(
+      r.json.quotes.map((q) => q.symbol),
+      ['005930.KS', '028300.KQ', 'NVDA', '^KS11'],
+    );
+    assert.deepEqual(
+      r.json.quotes.map((q) => q.label),
+      ['삼성전자', 'HLB', '엔비디아', '코스피'],
+    );
+    for (const q of r.json.quotes) {
+      assert.equal(q.ok, true, JSON.stringify(q));
+      assert.ok(q.price > 0);
+      assert.ok(q.currency);
+    }
+    assert.equal(r.json.quotes[0].price, 55200);
+    assert.equal(r.json.quotes[2].currency, 'USD');
+    assert.ok(Math.abs(r.json.fx.usdKrw - 1324.5) < 0.1, String(r.json.fx.usdKrw));
+    assert.ok(Math.abs(r.json.fx.vnd100Krw - 5.09) < 0.01, String(r.json.fx.vnd100Krw));
+    assert.equal(r.json.fx.base, 'KRW');
+    assert.ok(!Number.isNaN(Date.parse(r.json.updatedAt)));
+    assert.equal(r.json.cached, false);
+    assert.equal(r.json.partial, false);
+    assert.equal(r.headers.get('x-quote-cache'), 'miss');
+    return `usdKrw=${r.json.fx.usdKrw}, vnd100Krw=${r.json.fx.vnd100Krw}`;
+  });
+
+  await check('symbols= 로 종목을 고른다 (이름은 한국어, 없으면 심볼)', async () => {
+    const r = await call(base, '?action=quote&symbols=aapl,000660.ks');
+    assert.equal(r.status, 200, r.text);
+    assert.deepEqual(
+      r.json.quotes.map((q) => q.symbol),
+      ['AAPL', '000660.KS'],
+    );
+    assert.deepEqual(
+      r.json.quotes.map((q) => q.label),
+      ['애플', 'SK하이닉스'],
+    );
+    return r.json.quotes.map((q) => `${q.label} ${q.price}`).join(', ');
+  });
+
+  await check('60초 캐시: 두 번째 호출은 upstream 을 부르지 않는다', async () => {
+    const before = chartHits();
+    const r = await call(base, '?action=quote&symbols=aapl,000660.ks');
+    assert.equal(r.json.cached, true);
+    assert.equal(chartHits(), before, '캐시인데 Yahoo 를 다시 불렀음');
+    assert.equal(r.headers.get('x-quote-cache'), 'hit');
+    assert.ok(Number(r.json.ageMs) >= 0);
+    return `ageMs=${r.json.ageMs}`;
+  });
+
+  await check('nocache=1 은 캐시를 건너뛰고 새로 받는다', async () => {
+    const before = chartHits();
+    const r = await call(base, '?action=quote&symbols=aapl,000660.ks&nocache=1');
+    assert.equal(r.json.cached, false);
+    assert.equal(chartHits(), before + 2, `Yahoo 요청 ${chartHits() - before}회`);
+  });
+
+  await check('모르는 심볼만 실패하고 나머지는 산다 (partial)', async () => {
+    const r = await call(base, '?action=quote&symbols=ZZZZ,NVDA&nocache=1');
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.ok, true);
+    assert.equal(r.json.partial, true);
+    assert.equal(r.json.quotes[0].ok, false);
+    assert.equal(r.json.quotes[0].price, null);
+    assert.equal(r.json.quotes[0].label, 'ZZZZ');
+    assert.equal(r.json.quotes[1].ok, true);
+    return `ZZZZ ok=${r.json.quotes[0].ok}, NVDA ok=${r.json.quotes[1].ok}`;
+  });
+
+  await check('이상한 심볼 → 400 bad_symbol', async () => {
+    const r = await call(base, '?action=quote&symbols=BAD%2FSYM');
+    assert.equal(r.status, 400);
+    assert.equal(r.json.error, 'bad_symbol');
+  });
+
+  await check('종목이 너무 많으면 → 400 too_many_symbols', async () => {
+    const many = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'].join(',');
+    const r = await call(base, `?action=quote&symbols=${many}`);
+    assert.equal(r.status, 400);
+    assert.equal(r.json.error, 'too_many_symbols');
+  });
+
+  await check('upstream 이 모두 죽으면 → 502 upstream_failed', async () => {
+    const yahoo = process.env.TXDENTON_YAHOO_BASE;
+    const fx = process.env.TXDENTON_FX_BASE;
+    process.env.TXDENTON_YAHOO_BASE = 'http://127.0.0.1:1';
+    process.env.TXDENTON_FX_BASE = 'http://127.0.0.1:1';
+    try {
+      const r = await call(base, '?action=quote&symbols=TSLA&nocache=1');
+      assert.equal(r.status, 502, r.text);
+      assert.equal(r.json.ok, false);
+      assert.equal(r.json.error, 'upstream_failed');
+    } finally {
+      process.env.TXDENTON_YAHOO_BASE = yahoo;
+      process.env.TXDENTON_FX_BASE = fx;
+    }
+  });
+
+  await check('quote 는 POST 로 부르면 405', async () => {
+    const r = await call(base, '?action=quote', { method: 'POST' });
+    assert.equal(r.status, 405);
+  });
+}
+
+/* --------------------------------------- ④ notify / notify_poll (KV 없이) */
+
+function postNotification(base, token, body, contentType = 'application/json') {
+  return call(base, `?action=notify&token=${token}`, {
+    method: 'POST',
+    headers: { 'Content-Type': contentType },
+    body,
+  });
+}
+
+async function testNotifyLocal(base) {
+  console.log('\n[4] ?action=notify · notify_poll (MacroDroid → 안경)');
+  const token = 'notifytoken01';
+
+  await check('토큰 없음 → 400 missing_token (알림은 비밀이 있어야 한다)', async () => {
+    const r = await call(base, '?action=notify');
+    assert.equal(r.status, 400);
+    assert.equal(r.json.error, 'missing_token');
+  });
+
+  await check('JSON 알림 → 저장, poll 이 받아 가면 사라짐', async () => {
+    const post = await postNotification(base, token, JSON.stringify({ title: '엄마', text: '밥은 먹었니?', app: '카카오톡' }));
+    assert.equal(post.status, 200, post.text);
+    assert.equal(post.json.ok, true);
+    assert.equal(post.json.queued, 1);
+    assert.ok(post.json.id);
+    assert.equal(post.json.expiresInSeconds, 120);
+
+    const first = await call(base, `?action=notify_poll&token=${token}`);
+    assert.equal(first.status, 200);
+    assert.equal(first.json.ok, true);
+    assert.equal(first.json.notification.title, '엄마');
+    assert.equal(first.json.notification.text, '밥은 먹었니?');
+    assert.equal(first.json.notification.app, '카카오톡');
+    assert.equal(first.json.notification.id, post.json.id);
+    assert.ok(!Number.isNaN(Date.parse(first.json.notification.at)));
+    assert.equal(first.json.pending, 0);
+
+    const second = await call(base, `?action=notify_poll&token=${token}`);
+    assert.equal(second.json.notification, null);
+    return 'title=' + first.json.notification.title;
+  });
+
+  await check('form 과 text/plain 본문도 받는다', async () => {
+    const form = await postNotification(base, token, 'title=배송&text=도착했어요&app=문자', 'application/x-www-form-urlencoded');
+    assert.equal(form.status, 200, form.text);
+    const got = await call(base, `?action=notify_poll&token=${token}`);
+    assert.equal(got.json.notification.title, '배송');
+    assert.equal(got.json.notification.app, '문자');
+
+    const text = await postNotification(base, token, '회의\n3시로 바뀌었어요', 'text/plain');
+    assert.equal(text.status, 200, text.text);
+    const got2 = await call(base, `?action=notify_poll&token=${token}`);
+    assert.equal(got2.json.notification.title, '회의');
+    assert.equal(got2.json.notification.text, '3시로 바뀌었어요');
+    assert.equal(got2.json.notification.app, '알림');
+    return 'form + text 둘 다 통과';
+  });
+
+  await check('GET 으로도 보낼 수 있다 (?title=&text=&app=)', async () => {
+    const r = await call(base, `?action=notify&token=${token}&title=${encodeURIComponent('은행')}&text=${encodeURIComponent('입금 10만원')}&app=${encodeURIComponent('문자')}`);
+    assert.equal(r.status, 200, r.text);
+    const got = await call(base, `?action=notify_poll&token=${token}`);
+    assert.equal(got.json.notification.title, '은행');
+    assert.equal(got.json.notification.text, '입금 10만원');
+  });
+
+  await check('빈 알림 → 400 empty_notification', async () => {
+    const r = await postNotification(base, token, JSON.stringify({}));
+    assert.equal(r.status, 400);
+    assert.equal(r.json.error, 'empty_notification');
+    const onlySpaces = await postNotification(base, token, JSON.stringify({ title: '   ', text: '  ' }));
+    assert.equal(onlySpaces.status, 400);
+  });
+
+  await check('여러 개는 보낸 순서대로, 최근 5 개만 남는다', async () => {
+    const many = 'notifyqueue01';
+    for (let i = 1; i <= 6; i++) {
+      const r = await postNotification(base, many, JSON.stringify({ title: `알림${i}`, text: `${i}번째` }));
+      assert.equal(r.status, 200, r.text);
+    }
+    const titles = [];
+    for (let i = 0; i < 5; i++) {
+      const r = await call(base, `?action=notify_poll&token=${many}`);
+      titles.push(r.json.notification.title);
+    }
+    assert.deepEqual(titles, ['알림2', '알림3', '알림4', '알림5', '알림6']);
+    const empty = await call(base, `?action=notify_poll&token=${many}`);
+    assert.equal(empty.json.notification, null);
+    return titles.join(' → ');
+  });
+
+  await check('토큰이 다르면 알림도 다르다', async () => {
+    await postNotification(base, 'notifyA0001', JSON.stringify({ title: 'A에게' }));
+    const b = await call(base, '?action=notify_poll&token=notifyB0001');
+    assert.equal(b.json.notification, null);
+    const a = await call(base, '?action=notify_poll&token=notifyA0001');
+    assert.equal(a.json.notification.title, 'A에게');
+  });
+
+  await check('notify_poll 은 POST 로 부르면 405', async () => {
+    const r = await call(base, `?action=notify_poll&token=${token}`, { method: 'POST' });
+    assert.equal(r.status, 405);
+  });
+}
+
 /* -------------------------------------------------------------------- run */
 
 const relay = await startRelay();
 const base = `http://127.0.0.1:${relay.address().port}`;
 const mock = await startMockKv();
+const upstream = await startMockUpstream();
+// 시세 테스트는 이 스크립트가 띄운 가짜 Yahoo/환율 서버만 본다.
+process.env.TXDENTON_YAHOO_BASE = upstream.url;
+process.env.TXDENTON_FX_BASE = upstream.url;
 
 console.log('txdenton relay 자체 점검');
 console.log(`relay: ${base}/api/relay`);
+console.log(`upstream mock: ${upstream.url}`);
 
 try {
   await testLocalMode(base);
+  await testQuoteLocal(base, upstream);
+  await testNotifyLocal(base);
   await testKvMode(base, mock);
 } finally {
   relay.close();
   mock.server.close();
+  upstream.server.close();
   fs.rmSync(process.env.TXDENTON_RELAY_TMP, { recursive: true, force: true });
 }
 

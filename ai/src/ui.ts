@@ -4,10 +4,20 @@
 import { getTextWidth } from '@evenrealities/pretext'
 import { autoClearLabel, clampAutoClearSec } from './autoclear'
 import type { Turn } from './conversation'
+import type { QuoteSnapshot } from './dashboard'
 import { bodyGeometry } from './glasses'
 import { pageTag } from './lens'
+import { firstLine, notifySummary, notifyUrl, type NotifyItem } from './notify'
+import {
+  formatPercent,
+  formatPrice,
+  fxLine,
+  parseStocks,
+  profitPercent,
+  type StockEntry,
+} from './stocks'
 import { clampTtsRate, hasKoreanVoice, speechAvailable, NO_TTS_TEXT, type TtsTestResult } from './tts'
-import { DEFAULT_SETTINGS, type Settings } from './settings'
+import { DEFAULT_SETTINGS, normalizeRelayUrl, type Settings } from './settings'
 import { normalizeWebhookUrl } from './webhook'
 
 export type StatusKind = 'idle' | 'busy' | 'ok' | 'error'
@@ -36,6 +46,10 @@ export interface UiHandlers {
   onClear: () => void
   /** 🧹 지금 안경 비우기: empty the lens now, keeping the answer on the phone. */
   onClearLens: () => void
+  /** 🔄 대쉬보드 지금 새로고침 (시세와 날씨). */
+  onDashRefresh: () => void
+  /** 🔑 새 알림 토큰 (a leaked URL stops working). */
+  onNewNotifyToken: () => void
 }
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T
@@ -63,6 +77,9 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
   }
   fillForm(settings)
   syncSettings(settings)
+  // The two new cards have something to say before the first refresh.
+  showDashQuotes(parseStocks(settings.dashStocks), null)
+  showNotifyList([])
 
   $('#mic-btn').addEventListener('click', () => handlers.onMic())
 
@@ -120,6 +137,46 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
     handlers.onPrefs({ web })
   })
 
+  // 📈 대쉬보드: the switch, the stock list and the city save as they are edited
+  // (the list is typed on a phone, so there is no save button to forget).
+  $<HTMLInputElement>('#set-dash').addEventListener('change', (e) => {
+    const dashOn = (e.target as HTMLInputElement).checked
+    current = { ...current, dashOn }
+    setDashNote(dashOn ? '대기 화면에 시세를 띄워요.' : '대기 화면을 비워 둬요.')
+    handlers.onPrefs({ dashOn })
+  })
+  $<HTMLTextAreaElement>('#set-stocks').addEventListener('change', (e) => {
+    const dashStocks = (e.target as HTMLTextAreaElement).value
+    current = { ...current, dashStocks }
+    const entries = parseStocks(dashStocks)
+    setDashNote(
+      entries.length ? `${entries.length}종목 · 저장했어요` : '종목을 한 줄에 하나씩 넣어 주세요',
+      entries.length ? 'ok' : 'error',
+    )
+    handlers.onPrefs({ dashStocks })
+  })
+  $<HTMLInputElement>('#set-dash-city').addEventListener('change', (e) => {
+    const dashCity = (e.target as HTMLInputElement).value.trim()
+    current = { ...current, dashCity }
+    handlers.onPrefs({ dashCity })
+  })
+  $('#dash-refresh-btn').addEventListener('click', () => handlers.onDashRefresh())
+
+  // 💬 알림: the switch, how long it stays, and the secret MacroDroid posts with.
+  $<HTMLInputElement>('#set-notify').addEventListener('change', (e) => {
+    const notifyOn = (e.target as HTMLInputElement).checked
+    current = { ...current, notifyOn }
+    setNotifyNote(notifyOn ? '이 화면이 켜져 있는 동안 알림을 확인해요.' : '알림 확인을 꿨어요.')
+    handlers.onPrefs({ notifyOn })
+  })
+  $<HTMLSelectElement>('#set-notify-sec').addEventListener('change', (e) => {
+    const notifySec = Number((e.target as HTMLSelectElement).value)
+    current = { ...current, notifySec }
+    handlers.onPrefs({ notifySec })
+  })
+  $('#notify-copy-btn').addEventListener('click', () => void copyNotifyUrl())
+  $('#notify-new-token-btn').addEventListener('click', () => handlers.onNewNotifyToken())
+
   $('#replay-btn').addEventListener('click', () => handlers.onReplay())
   $('#stop-btn').addEventListener('click', () => {
     handlers.onStop()
@@ -171,6 +228,7 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
       autoClearSec: clampAutoClearSec($<HTMLSelectElement>('#set-auto-clear').value),
       // An address that cannot be a trigger is not saved as if it were.
       ttsWebhookUrl: normalizeWebhookUrl($<HTMLInputElement>('#set-tts-webhook').value),
+      relayUrl: normalizeRelayUrl($<HTMLInputElement>('#set-relay').value) || DEFAULT_SETTINGS.relayUrl,
     }
     current = next
     handlers.onSave(next)
@@ -213,6 +271,14 @@ function fillForm(s: Settings): void {
   $<HTMLInputElement>('#set-tts-webhook').value = s.ttsWebhookUrl
   $<HTMLSelectElement>('#set-auto-clear').value = String(clampAutoClearSec(s.autoClearSec))
   setAutoClearNote(s.autoClearSec)
+  $<HTMLInputElement>('#set-dash').checked = s.dashOn
+  $<HTMLTextAreaElement>('#set-stocks').value = s.dashStocks
+  $<HTMLInputElement>('#set-dash-city').value = s.dashCity
+  $<HTMLInputElement>('#set-notify').checked = s.notifyOn
+  $<HTMLSelectElement>('#set-notify-sec').value = String(s.notifySec)
+  $<HTMLInputElement>('#set-relay').value = s.relayUrl
+  syncNotifySecret(s)
+  setDashNote(s.dashOn ? '' : '대기 화면을 비워 둬요.')
 }
 
 /** Reflects settings that another part of the app changed (load, save, model swap). */
@@ -480,4 +546,132 @@ export function lensPageTag(index: number, count: number): string {
 export function openSettings(): void {
   const box = $<HTMLDetailsElement>('#settings-box')
   if (box) box.open = true
+}
+
+// ── 📈 대쉬보드 카드 ────────────────────────────────────────────────────────
+
+/** The line beside the dashboard's title: what is saved, or what is missing. */
+export function setDashNote(text: string, kind?: 'ok' | 'error'): void {
+  const el = $('#dash-note')
+  el.textContent = text
+  el.dataset.kind = kind ?? ''
+}
+
+/** The line beside the notification card's title. */
+export function setNotifyNote(text: string, kind?: 'ok' | 'error'): void {
+  const el = $('#notify-note')
+  el.textContent = text
+  el.dataset.kind = kind ?? ''
+}
+
+function paragraph(text: string, className = 'empty'): HTMLParagraphElement {
+  const el = document.createElement('p')
+  el.className = className
+  el.textContent = text
+  return el
+}
+
+/** An ISO timestamp as the phone's clock shows it, or '' when unreadable. */
+function clockOf(iso: string): string {
+  const at = Date.parse(iso)
+  if (!Number.isFinite(at)) return ''
+  const d = new Date(at)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+/**
+ * The phone's copy of the dashboard: the same numbers the lens shows, with the
+ * average price spelled out so a typo in the list is easy to spot.
+ */
+export function showDashQuotes(entries: readonly StockEntry[], snapshot: QuoteSnapshot | null): void {
+  const box = $('#dash-list')
+  if (!box) return
+  if (!snapshot) {
+    box.replaceChildren(paragraph('아직 시세를 못 받았어요. 중계 서버 주소와 인터넷을 확인해 주세요.'))
+    return
+  }
+  const bySymbol = new Map(snapshot.quotes.map((quote) => [quote.symbol, quote]))
+  const frag = document.createDocumentFragment()
+  for (const entry of entries) {
+    const quote = bySymbol.get(entry.symbol)
+    const row = document.createElement('div')
+    row.className = 'dash-row'
+    const name = document.createElement('b')
+    name.textContent = entry.label
+    const price = document.createElement('span')
+    price.textContent = quote ? formatPrice(quote.price, quote.currency, entry.symbol) : '—'
+    const dayText = formatPercent(quote?.changePercent)
+    const day = document.createElement('span')
+    day.textContent = dayText
+    day.dataset.kind = dayText.startsWith('+') ? 'up' : dayText.startsWith('-') ? 'down' : ''
+    row.append(name, price, day)
+    if (quote && entry.avgPrice > 0 && !entry.symbol.startsWith('^')) {
+      const mine = profitPercent(quote.price, entry.avgPrice)
+      const mineEl = document.createElement('span')
+      mineEl.className = 'dash-mine'
+      const avg = formatPrice(entry.avgPrice, quote.currency, entry.symbol)
+      mineEl.textContent = mine === null ? `평단 ${avg}` : `내 ${formatPercent(mine)} · 평단 ${avg}`
+      mineEl.dataset.kind = mine !== null && mine > 0 ? 'up' : mine !== null && mine < 0 ? 'down' : ''
+      row.append(mineEl)
+    }
+    if (quote && quote.ok === false) row.append(paragraph('시세를 못 받았어요', 'note'))
+    frag.append(row)
+  }
+  const fx = fxLine(snapshot.fx)
+  const basis = clockOf(snapshot.updatedAt)
+  if (fx || basis) {
+    frag.append(
+      paragraph([fx, basis ? `기준 ${basis}` : ''].filter(Boolean).join(' · '), 'note'),
+    )
+  }
+  box.replaceChildren(frag)
+}
+
+/** The notifications this screen has seen, newest first. */
+export function showNotifyList(items: readonly NotifyItem[]): void {
+  const box = $('#notify-list')
+  if (!box) return
+  if (!items.length) {
+    box.replaceChildren(paragraph('아직 받은 알림이 없어요. 아래 주소를 MacroDroid에 넣으면 여기와 안경에 와요.'))
+    return
+  }
+  const frag = document.createDocumentFragment()
+  for (const item of items) {
+    const row = document.createElement('div')
+    row.className = 'notify-row'
+    const head = document.createElement('b')
+    head.textContent = notifySummary(item)
+    const when = document.createElement('small')
+    when.textContent = clockOf(item.at)
+    row.append(head, when)
+    const line = firstLine(item.text)
+    if (line && line !== item.title) row.append(paragraph(line, 'notify-text'))
+    frag.append(row)
+  }
+  box.replaceChildren(frag)
+}
+
+/** Shows the token and the URL MacroDroid posts to. */
+function syncNotifySecret(s: Settings): void {
+  $<HTMLInputElement>('#notify-token').value = s.notifyToken
+  $<HTMLInputElement>('#notify-url').value = notifyUrl(s.relayUrl, s.notifyToken)
+  $<HTMLButtonElement>('#notify-copy-btn').disabled = !s.notifyToken || !s.relayUrl
+}
+
+/** Copies the MacroDroid URL; a WebView without a clipboard gets a selection. */
+async function copyNotifyUrl(): Promise<void> {
+  const url = notifyUrl(current.relayUrl, current.notifyToken)
+  if (!url) {
+    setNotifyNote('중계 서버 주소와 토큰이 있어야 해요.', 'error')
+    return
+  }
+  try {
+    await navigator.clipboard.writeText(url)
+    setNotifyNote('복사했어요. MacroDroid HTTP 요청에 붙이고 &title=&text=&app=를 더하세요.', 'ok')
+  } catch {
+    const input = document.getElementById('notify-url') as HTMLInputElement | null
+    input?.focus()
+    input?.select()
+    setNotifyNote('주소를 길게 눌러 복사해 주세요.', 'error')
+  }
 }
