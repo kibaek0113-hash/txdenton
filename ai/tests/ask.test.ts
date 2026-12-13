@@ -1,14 +1,18 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AskError,
+  GEMINI_CHAT_LITE,
   GEMINI_SEARCH_TOOL,
   GROQ_CHAT_ALT,
   GROQ_CHAT_MODEL,
+  GROQ_SEARCH_MODELS,
   MAX_ANSWER_TOKENS,
   MAX_QUESTION_CHARS,
   NO_KEY_MESSAGE,
+  answerMeta,
   askGemini,
   askGroq,
+  askGroqSearch,
   askQuestion,
   buildGeminiRequest,
   buildGroqRequest,
@@ -20,9 +24,11 @@ import {
   narrationFor,
   parseAnswer,
   rankChatModels,
+  resetGroqSearchProbe,
 } from '../src/ask'
 import { Conversation } from '../src/conversation'
 import { DEFAULT_SETTINGS } from '../src/settings'
+import { clearWeatherCache } from '../src/weather'
 
 type Handler = (url: string, init?: RequestInit) => Response | Promise<Response>
 
@@ -460,14 +466,14 @@ describe('real-time search (Gemini Google Search)', () => {
     expect(bodyOf(calls[1].init).tools).toBeUndefined()
   })
 
-  it('starts a weather question on Gemini with search, not on Groq', async () => {
+  it('starts a real-time question on Gemini with search, not on Groq', async () => {
     const { fn, calls } = makeFetch((url) =>
       url.includes('generativelanguage')
         ? json({ candidates: [{ content: { parts: [{ text: GOOD }] } }] })
         : chat(GOOD),
     )
     const r = await askQuestion(
-      '내일 다낭 날씨 어때?',
+      '지금 환율 얼마야?',
       [],
       { ...DEFAULT_SETTINGS, groqKey: 'gsk', geminiKey: 'AIza' },
       fn,
@@ -494,14 +500,14 @@ describe('real-time search (Gemini Google Search)', () => {
     expect(calls[0].url).toContain('api.groq.com')
   })
 
-  it('still answers on Groq when the search route is blocked in Vietnam', async () => {
+  it('still answers whenever the search route is blocked in Vietnam', async () => {
     const { fn } = makeFetch((url) =>
       url.includes('generativelanguage')
         ? json({ error: { message: 'User location is not supported for the API use.' } }, 400)
         : chat(GOOD),
     )
     const r = await askQuestion(
-      '내일 다낭 날씨 어때?',
+      '지금 환율 얼마야?',
       [],
       { ...DEFAULT_SETTINGS, groqKey: 'gsk', geminiKey: 'AIza' },
       fn,
@@ -511,11 +517,10 @@ describe('real-time search (Gemini Google Search)', () => {
     expect(r.headline).toContain('선선')
   })
 
-  it('never touches Gemini with only a Groq key, even for the weather', async () => {
+  it('never touches Gemini with only a Groq key', async () => {
     const { fn, calls } = makeFetch(() => chat(GOOD))
-    const r = await askQuestion('내일 다낭 날씨 어때?', [], { ...DEFAULT_SETTINGS, groqKey: 'gsk' }, fn, NOW)
+    const r = await askQuestion('오늘 뉴스 알려 줘', [], { ...DEFAULT_SETTINGS, groqKey: 'gsk' }, fn, NOW)
     expect(r.provider).toBe('groq')
-    expect(r.searched).toBeFalsy()
     expect(calls.every((c) => c.url.includes('api.groq.com'))).toBe(true)
   })
 
@@ -530,5 +535,206 @@ describe('real-time search (Gemini Google Search)', () => {
     )
     expect(r.provider).toBe('groq')
     expect(calls[0].url).toContain('api.groq.com')
+  })
+})
+
+describe('weather without Gemini (1.0.4)', () => {
+  beforeEach(() => clearWeatherCache())
+  const GEO = {
+    results: [{ name: '다낭', latitude: 16.06778, longitude: 108.22083, timezone: 'Asia/Ho_Chi_Minh' }],
+  }
+  const FORECAST = {
+    current: {
+      time: '2026-12-13T09:15',
+      temperature_2m: 27.5,
+      relative_fhumidity_2m: 80,
+      relative_humidity_2m: 80,
+      apparent_temperature: 32.8,
+      is_day: 1,
+      precipitation: 0,
+      weather_code: 1,
+      wind_speed_10m: 3.8,
+    },
+    daily: {
+      time: ['2026-12-13', '2026-12-14', '2026-12-15'],
+      weather_code: [51, 80, 53],
+      temperature_2m_max: [29.6, 27.9, 28.0],
+      temperature_2m_min: [24.1, 23.8, 24.6],
+      precipitation_probability_max: [29, 71, 75],
+      precipitation_sum: [0.4, 5.2, 4.5],
+    },
+  }
+
+  /** Open-Meteo answers; every model provider is down with a 429. */
+  function weatherOnly() {
+    return makeFetch((url) => {
+      if (url.includes('geocoding-api.open-meteo.com')) return json(GEO)
+      if (url.includes('api.open-meteo.com/v1/forecast')) return json(FORECAST)
+      return json({ error: { message: 'rate limit reached' } }, 429)
+    })
+  }
+
+  it('answers 다낭 날씨 from Open-Meteo alone when both engines are out of quota', async () => {
+    const { fn, calls } = weatherOnly()
+    const r = await askQuestion(
+      '내일 다낭 날씨 어때?',
+      [],
+      { ...DEFAULT_SETTINGS, groqKey: 'gsk', geminiKey: 'AIza' },
+      fn,
+      NOW,
+    )
+    expect(r.provider).toBe('open-meteo')
+    expect(r.model).toBe('Open-Meteo')
+    expect(r.searched).toBeFalsy()
+    expect(r.headline).toContain('다낭')
+    expect(r.headline).toContain('28')
+    expect(narrationFor(r)).toContain('비 올 확률은 29%예요')
+    // No model was asked at all.
+    expect(calls.every((c) => c.url.includes('open-meteo.com'))).toBe(true)
+  })
+
+  it('answers a weather question on an install with no key at all', async () => {
+    const { fn } = weatherOnly()
+    const r = await askQuestion('단항 날씨', [], DEFAULT_SETTINGS, fn, NOW)
+    expect(r.provider).toBe('open-meteo')
+    // Whisper's "단항" is the wearer's "다낭".
+    expect(r.headline).toContain('다낭')
+  })
+
+  it('never says it cannot check the weather once Open-Meteo answered', async () => {
+    const { fn } = weatherOnly()
+    for (const q of ['다낭 날씨 어때', '오늘 비 와?', '내일 우산 필요해?', '부산 날씨']) {
+      const r = await askQuestion(q, [], { ...DEFAULT_SETTINGS, groqKey: 'gsk' }, fn, NOW)
+      expect(r.provider).toBe('open-meteo')
+      for (const text of [r.headline, ...r.lines, r.detail]) {
+        expect(text).not.toMatch(/확인할 수 없|알 수 없|못 찾/)
+      }
+    }
+  })
+
+  it('falls back to the model when Open-Meteo itself fails', async () => {
+    const { fn } = makeFetch((url) =>
+      url.includes('open-meteo.com')
+        ? json({ error: true }, 500)
+        : url.includes('api.groq.com')
+          ? chat(GOOD)
+          : json({ error: { message: 'nope' } }, 500),
+    )
+    const r = await askQuestion('다낭 날씨', [], { ...DEFAULT_SETTINGS, groqKey: 'gsk' }, fn, NOW)
+    expect(r.provider).toBe('groq')
+  })
+
+  it('leaves the weather to the model when the 실시간 switch is off', async () => {
+    const { fn, calls } = makeFetch(() => chat(GOOD))
+    const r = await askQuestion(
+      '다낭 날씨',
+      [],
+      { ...DEFAULT_SETTINGS, groqKey: 'gsk', web: false },
+      fn,
+      NOW,
+    )
+    expect(r.provider).toBe('groq')
+    expect(calls.every((c) => c.url.includes('api.groq.com'))).toBe(true)
+  })
+
+  it('labels the weather answer as the free route', () => {
+    expect(
+      answerMeta({ provider: 'open-meteo', model: 'Open-Meteo', headline: '', lines: [], detail: '' }),
+    ).toBe('무료 날씨 · Open-Meteo')
+    expect(
+      answerMeta({ provider: 'gemini', model: 'gemini-2.5-flash', searched: true, headline: '', lines: [], detail: '' }),
+    ).toBe('Gemini · gemini-2.5-flash · 웹 검색')
+    expect(
+      answerMeta({ provider: 'groq', model: 'openai/gpt-oss-120b', headline: '', lines: [], detail: '' }),
+    ).toBe('Groq · openai/gpt-oss-120b')
+  })
+})
+
+describe('out of Gemini quota (1.0.4)', () => {
+  beforeEach(() => {
+    resetGroqSearchProbe()
+    clearWeatherCache()
+  })
+  it('retries on the light model, which keeps its own free allowance', async () => {
+    const { fn, calls } = makeFetch((url) =>
+      url.includes('gemini-2.5-flash-lite')
+        ? json({ candidates: [{ content: { parts: [{ text: GOOD }] } }] })
+        : json({ error: { message: 'You exceeded your current quota' } }, 429),
+    )
+    const a = await askGemini('오늘 뉴스 알려 줘', [], 'AIza', 'gemini-2.5-flash', fn, NOW, {
+      search: true,
+    })
+    expect(a.model).toBe(GEMINI_CHAT_LITE)
+    expect(a.searched).toBe(true)
+    expect(calls.map((c) => c.url.includes('flash-lite'))).toEqual([false, true])
+  })
+
+  it('reports the quota when the light model is out too', async () => {
+    const { fn } = makeFetch(() => json({ error: { message: 'quota' } }, 429))
+    await expect(
+      askGemini('오늘 뉴스', [], 'AIza', 'gemini-2.5-flash', fn, NOW),
+    ).rejects.toMatchObject({ rateLimited: true })
+  })
+
+  it('does not retry the light model after a region block', async () => {
+    const { fn, calls } = makeFetch(() =>
+      json({ error: { message: 'User location is not supported for the API use.' } }, 400),
+    )
+    await expect(askGemini('오늘 뉴스', [], 'AIza', 'gemini-2.5-flash', fn, NOW)).rejects.toThrow(/베트남/)
+    expect(calls).toHaveLength(1)
+  })
+
+  it('asks Groq’s own web-search model before plain Groq', async () => {
+    const { fn, calls } = makeFetch((url) => {
+      if (url.includes('generativelanguage')) return json({ error: { message: 'quota' } }, 429)
+      return chat(GOOD)
+    })
+    const r = await askQuestion(
+      '오늘 환율 얼마야?',
+      [],
+      { ...DEFAULT_SETTINGS, groqKey: 'gsk', geminiKey: 'AIza' },
+      fn,
+      NOW,
+    )
+    expect(r.provider).toBe('groq')
+    expect(r.searched).toBe(true)
+    expect(r.model).toBe(GROQ_SEARCH_MODELS[0])
+    const sent = calls.map((c) => bodyOf(c.init)).find((b) => String(b.model).includes('compound'))
+    expect((sent?.messages as { content: string }[])[0].content).toContain('look things up on Google')
+  })
+
+  it('falls back to plain Groq when the account has no compound model', async () => {
+    const { fn, calls } = makeFetch((url, init) => {
+      if (url.includes('generativelanguage')) return json({ error: { message: 'quota' } }, 429)
+      if (String(bodyOf(init).model).includes('compound')) {
+        return json({ error: { message: 'model_not_found' } }, 404)
+      }
+      return chat(GOOD)
+    })
+    const r = await askQuestion(
+      '오늘 환율 얼마야?',
+      [],
+      { ...DEFAULT_SETTINGS, groqKey: 'gsk', geminiKey: 'AIza' },
+      fn,
+      NOW,
+    )
+    expect(r.provider).toBe('groq')
+    expect(r.searched).toBeFalsy()
+    expect(r.model).toBe(GROQ_CHAT_MODEL)
+    // Every compound name was tried once, then the plain model answered.
+    const tried = calls.map((c) => String(bodyOf(c.init).model)).filter((m) => m.includes('compound'))
+    expect(tried).toEqual([...GROQ_SEARCH_MODELS])
+  })
+
+  it('never picks a compound model for an ordinary answer', () => {
+    const ranked = rankChatModels(['groq/compound-mini', 'groq/compound', 'openai/gpt-oss-120b'])
+    expect(ranked).toEqual(['openai/gpt-oss-120b'])
+  })
+
+  it('answers a search question on Groq search alone', async () => {
+    const { fn } = makeFetch(() => chat(GOOD))
+    const a = await askGroqSearch('오늘 환율', [], 'gsk', fn, NOW)
+    expect(a.model).toBe(GROQ_SEARCH_MODELS[0])
+    expect(a.headline).toContain('선선')
   })
 })

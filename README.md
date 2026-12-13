@@ -112,5 +112,5 @@ MacroDroid 쪽은 `HTTP 요청` 으로 위 주소를 그대로 쓰면 됩니다 
 
 - **AI Lens Guide** — 사진은 해설을 만들기 위해 Groq 또는 Gemini 로만 전송됩니다.
 - **Even AI Voice** — 녹음한 질문은 Groq 또는 Deepgram 으로, 질문과 최근 대화는 Groq 또는
-  Gemini 로만 전송됩니다.
+  Gemini 로만 전송됩니다. 날씨 질문은 말한 도시 이름만 무료 Open-Meteo 로 갑니다(키·계정 없음).
 - 두 앱 모두 다른 곳으로 보내거나 저장하지 않고, API 키는 기기 로컬 저장소에만 있습니다.

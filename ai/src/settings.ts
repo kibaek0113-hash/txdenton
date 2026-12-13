@@ -28,9 +28,10 @@ export interface Settings {
   geminiModel: string
   micSource: MicSource
   /**
-   * Let the answer use Google Search (Gemini) for things that change day to day:
-   * weather, news, prices, opening hours. On by default; without a Gemini key it
-   * simply does nothing and Groq answers.
+   * Let the answer use live data for things that change day to day: weather,
+   * news, prices, opening hours. On by default. Weather is answered by the
+   * keyless Open-Meteo lookup; the rest by Gemini's Google Search, then by Groq's
+   * web-search model. Off means no live data at all.
    */
   web: boolean
   /** Send the question by itself when the wearer stops talking. */

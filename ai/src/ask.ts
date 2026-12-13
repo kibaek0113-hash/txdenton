@@ -6,7 +6,13 @@
 // retired Llama 4 or a Llama 3 model). A saved Gemini key is the fallback, and
 // it also carries the Google Search tool: a question about the weather, news or
 // a price is answered by looking it up, because no model can know tomorrow from
-// memory. Search only ever adds a route — with a Groq key alone nothing changes.
+// memory.
+//
+// 1.0.4 adds two routes that do not depend on that free tier staying open:
+// weather is answered by Open-Meteo with no key and no model at all (a Gemini
+// 429 or its Vietnam block used to turn "다낭 날씨" into "확인할 수 없어요"), and a
+// Gemini rate limit falls back to `gemini-2.5-flash-lite` (its own, larger free
+// quota) and then to Groq's own web-search models (`groq/compound`).
 //
 // The answer is asked for in three plain-text blocks rather than JSON: Groq's
 // server-side JSON validator can reject a perfectly good generation, and a
@@ -17,6 +23,7 @@
 import { contextMessages, type Turn } from './conversation'
 import type { Settings } from './settings'
 import { listGroqModels, rankSttModels } from './stt'
+import { lookupWeather, parseWeatherQuery, weatherAnswer, type WeatherNow } from './weather'
 
 export const GROQ_BASE = 'https://api.groq.com/openai/v1'
 export const GROQ_CHAT_URL = `${GROQ_BASE}/chat/completions`
@@ -29,6 +36,18 @@ export const GROQ_CHAT_ALT = 'qwen/qwen3-32b'
 export const GROQ_CHAT_FAST = 'openai/gpt-oss-20b'
 export const GEMINI_CHAT_MODEL = 'gemini-2.5-flash'
 export const GEMINI_CHAT_FALLBACK = 'gemini-flash-latest'
+/**
+ * The light Gemini model, used when the main one is out of free quota: it has its
+ * own (larger) daily allowance, so a 429 on `gemini-2.5-flash` does not have to
+ * end the question.
+ */
+export const GEMINI_CHAT_LITE = 'gemini-2.5-flash-lite'
+/**
+ * Groq's own web-search models. A question about today can be answered by these
+ * when Gemini's search is rate-limited or blocked; the first name an account
+ * accepts is kept for the rest of the session.
+ */
+export const GROQ_SEARCH_MODELS = ['groq/compound-mini', 'groq/compound', 'compound-beta-mini', 'compound-beta'] as const
 
 /**
  * Gemini's built-in Google Search grounding, sent as `tools` on generateContent.
@@ -64,6 +83,8 @@ export class AskError extends Error {
     readonly fatal = false,
     /** The account cannot use this model name; another may work. */
     readonly modelMissing = false,
+    /** The free quota is spent; another model or account still may answer. */
+    readonly rateLimited = false,
   ) {
     super(message)
   }
@@ -79,10 +100,20 @@ export interface Answer {
 }
 
 export interface AskResult extends Answer {
-  provider: 'groq' | 'gemini'
+  provider: 'groq' | 'gemini' | 'open-meteo'
   model: string
   /** Gemini answered with Google Search grounding (the 실시간 검색 switch was on). */
   searched?: boolean
+}
+
+/**
+ * The small line under an answer: which engine made it, and whether it looked
+ * anything up. Weather has its own line because it spends no model at all.
+ */
+export function answerMeta(a: AskResult): string {
+  if (a.provider === 'open-meteo') return '무료 날씨 · Open-Meteo'
+  const engine = a.provider === 'groq' ? 'Groq' : 'Gemini'
+  return `${engine} · ${a.model}${a.searched ? ' · 웹 검색' : ''}`
 }
 
 // ── The assistant's voice ───────────────────────────────────────────────────
@@ -168,6 +199,11 @@ const PREFERRED_CHAT_MODELS = [GROQ_CHAT_MODEL, GROQ_CHAT_ALT, GROQ_CHAT_FAST]
 /** Speech, guard and embedding models cannot answer a question. */
 const NON_CHAT_MODEL = /(whisper|tts|guard|safeguard|embed|moderation|playai|orpheus|distil|rerank)/i
 /**
+ * Groq's web-search agents answer a real-time question, but they are slower and
+ * cost more tokens than a plain chat model, so ordinary chat never picks them.
+ */
+const SEARCH_AGENT_MODEL = /compound/i
+/**
  * Groq retired Llama 4 in 2026 and this app never answers with Llama 3, so those
  * names are dropped even when an old account still lists them.
  */
@@ -175,7 +211,7 @@ const RETIRED_MODEL = /(llama[\s._-]?[34]|llama-?3|llama-?4)/i
 
 export function rankChatModels(ids: string[]): string[] {
   const usable = ids.filter(
-    (id) => !!id && !NON_CHAT_MODEL.test(id) && !RETIRED_MODEL.test(id),
+    (id) => !!id && !NON_CHAT_MODEL.test(id) && !RETIRED_MODEL.test(id) && !SEARCH_AGENT_MODEL.test(id),
   )
   const preferred = PREFERRED_CHAT_MODELS.filter((m) => usable.includes(m))
   const rest = usable.filter((m) => !PREFERRED_CHAT_MODELS.includes(m)).sort()
@@ -183,7 +219,7 @@ export function rankChatModels(ids: string[]): string[] {
 }
 
 export function isChatModel(id: string): boolean {
-  return !!id && !NON_CHAT_MODEL.test(id) && !RETIRED_MODEL.test(id)
+  return !!id && !NON_CHAT_MODEL.test(id) && !RETIRED_MODEL.test(id) && !SEARCH_AGENT_MODEL.test(id)
 }
 
 /** Asks Groq which models this key may use and picks the best chat model. */
@@ -210,9 +246,10 @@ export function buildMessages(
   question: string,
   turns: readonly Turn[] = [],
   now: Date = new Date(),
+  opts: PromptOptions = {},
 ): ChatMessage[] {
   return [
-    { role: 'system', content: buildSystemPrompt(now) },
+    { role: 'system', content: buildSystemPrompt(now, opts) },
     ...contextMessages(turns),
     { role: 'user', content: question.trim().slice(0, MAX_QUESTION_CHARS) },
   ]
@@ -224,10 +261,11 @@ export function buildGroqRequest(
   model: string,
   now: Date = new Date(),
   tokenParam: 'max_completion_tokens' | 'max_tokens' = 'max_completion_tokens',
+  opts: PromptOptions = {},
 ): Record<string, unknown> {
   return {
     model,
-    messages: buildMessages(question, turns, now),
+    messages: buildMessages(question, turns, now, opts),
     // Warm enough to sound like a person, steady enough to keep the facts.
     temperature: 0.6,
     top_p: 0.95,
@@ -449,11 +487,12 @@ async function postGroq(
   fetchFn: typeof fetch,
   now: Date,
   tokenParam: 'max_completion_tokens' | 'max_tokens',
+  search = false,
 ): Promise<Response> {
   return timedFetch(fetchFn, GROQ_CHAT_URL, {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(buildGroqRequest(question, turns, model, now, tokenParam)),
+    body: JSON.stringify(buildGroqRequest(question, turns, model, now, tokenParam, { search })),
   })
 }
 
@@ -464,12 +503,13 @@ async function groqOnce(
   model: string,
   fetchFn: typeof fetch,
   now: Date,
+  search = false,
 ): Promise<Answer> {
-  let res = await postGroq(question, turns, apiKey, model, fetchFn, now, 'max_completion_tokens')
+  let res = await postGroq(question, turns, apiKey, model, fetchFn, now, 'max_completion_tokens', search)
   if (!res.ok && res.status === 400) {
     const first = await readError(res)
     if (/max_completion_tokens|max_tokens|unsupported parameter/i.test(first)) {
-      res = await postGroq(question, turns, apiKey, model, fetchFn, now, 'max_tokens')
+      res = await postGroq(question, turns, apiKey, model, fetchFn, now, 'max_tokens', search)
     } else {
       throw describeGroqChatError(res.status, first)
     }
@@ -512,6 +552,49 @@ export async function askGroq(
   throw new AskError('쓸 수 있는 답변 모델을 찾지 못했어요. Groq 설정에서 모델을 확인해 주세요.', true, true)
 }
 
+/** True once this key's account has refused every web-search model. */
+let groqSearchOff = false
+
+/** For a test that runs both paths in one process. */
+export function resetGroqSearchProbe(): void {
+  groqSearchOff = false
+}
+
+/**
+ * A real-time question through Groq's own web-search agent, used when Gemini's
+ * search is rate-limited or blocked. The names differ by account, so the first
+ * one that answers is used; when every name is refused the probe is remembered
+ * and this route is skipped for the rest of the session.
+ */
+export async function askGroqSearch(
+  question: string,
+  turns: readonly Turn[],
+  apiKey: string,
+  fetchFn: typeof fetch = fetch,
+  now: Date = new Date(),
+): Promise<Answer & { model: string }> {
+  if (groqSearchOff) throw new AskError('이 계정은 Groq 검색 모델을 쓸 수 없어요.', false, true)
+  let last: unknown
+  for (const model of GROQ_SEARCH_MODELS) {
+    try {
+      const answer = await groqOnce(question, turns, apiKey, model, fetchFn, now, true)
+      if (!answer.headline && !answer.detail) {
+        last = new AskError('답변이 비어 있어요.', false, true)
+        continue
+      }
+      return { ...answer, model }
+    } catch (e) {
+      last = e
+      // Only an unknown model name moves on to the next name; a quota or a bad
+      // key stops the route so the plain chat model can answer instead.
+      if (e instanceof AskError && e.modelMissing) continue
+      throw e
+    }
+  }
+  groqSearchOff = true
+  throw last instanceof AskError ? last : new AskError('Groq 검색 모델을 쓰지 못했어요.', false, true)
+}
+
 // ── Gemini ──────────────────────────────────────────────────────────────────
 
 export function describeGeminiError(status: number, message: string): AskError {
@@ -527,7 +610,9 @@ export function describeGeminiError(status: number, message: string): AskError {
   if (status === 401 || status === 403 || /API key not valid|API_KEY_INVALID|API key expired/i.test(message)) {
     return new AskError('Gemini 키가 올바르지 않아요. 설정에서 키를 확인해 주세요.', true)
   }
-  if (status === 429) return new AskError('Gemini 무료 사용량 한도에 걸렸어요. 잠시 뒤에 다시 물어봐 주세요.', false)
+  if (status === 429) {
+    return new AskError('Gemini 무료 사용량 한도에 걸렸어요. 잠시 뒤에 다시 물어봐 주세요.', false, false, true)
+  }
   return new AskError(`Gemini 오류 ${status}: ${message || '알 수 없는 오류'}`, false)
 }
 
@@ -607,6 +692,13 @@ export async function askGemini(
       if (!answer.headline && !answer.detail) throw new AskError('답변이 비어 있어요. 다시 물어봐 주세요.', false)
       return { ...answer, model: GEMINI_CHAT_FALLBACK }
     }
+    // Out of quota on one model is not out of quota on the account: the light
+    // model keeps its own, larger free allowance and answers the same question.
+    if (e instanceof AskError && e.rateLimited && model !== GEMINI_CHAT_LITE) {
+      const answer = await geminiOnce(question, turns, apiKey, GEMINI_CHAT_LITE, fetchFn, now, search)
+      if (!answer.headline && !answer.detail) throw new AskError('답변이 비어 있어요. 다시 물어봐 주세요.', false)
+      return { ...answer, model: GEMINI_CHAT_LITE }
+    }
     throw e
   }
 }
@@ -617,14 +709,35 @@ export const NO_KEY_MESSAGE =
   '먼저 설정에서 Groq 키를 넣어 주세요. 무료이고 카드도 필요 없어요. 그 키로 알아듣고 답하는 걸 한 번에 해요.'
 
 /**
+ * Weather answered without a model: Open-Meteo's numbers, put into Korean here.
+ * `null` means the question is not a weather one (or the lookup failed), and the
+ * normal engines below get it instead.
+ */
+async function weatherFirst(q: string, fetchFn: typeof fetch): Promise<AskResult | null> {
+  const query = parseWeatherQuery(q)
+  if (!query) return null
+  try {
+    const w: WeatherNow = await lookupWeather(query, fetchFn)
+    return { ...weatherAnswer(w, query), provider: 'open-meteo', model: 'Open-Meteo' }
+  } catch {
+    return null
+  }
+}
+
+/**
  * Answers one question with whichever saved key can do it.
  *
- * `auto` starts on Groq for ordinary chat, because that is the free key the
- * wearer uses every day. A question about something that changes (weather,
- * news, prices, schedules) starts on Gemini with Google Search instead when a
- * Gemini key is saved, since no model can know tomorrow's weather from memory;
- * Groq is then the fallback. Picking an engine by hand uses only that one, so a
- * wrong key is reported instead of silently spending the other account.
+ * A weather question is answered by Open-Meteo first, with no key and no model,
+ * so it works when Gemini's free tier has hit 429 or is blocked in Vietnam.
+ *
+ * Otherwise `auto` starts on Groq for ordinary chat, because that is the free key
+ * the wearer uses every day. A question about something that changes (news,
+ * prices, schedules) starts on Gemini with Google Search instead when a Gemini
+ * key is saved, since no model can know today from memory. When Gemini is out of
+ * quota or blocked, Groq's own web-search agent answers it before plain Groq
+ * (which has no live data) is tried. Picking an engine by hand uses only that
+ * one, so a wrong key is reported instead of silently spending the other
+ * account.
  */
 export async function askQuestion(
   question: string,
@@ -637,6 +750,15 @@ export async function askQuestion(
   if (!q) throw new AskError('질문이 비어 있어요. 다시 말해 주세요.', true)
   const groqKey = settings.groqKey.trim()
   const geminiKey = settings.geminiKey.trim()
+  const liveOn = settings.web !== false
+
+  // The weather route costs nothing and cannot be rate-limited: it goes first,
+  // even before the key checks, so "다낭 날씨" is answered on any install.
+  if (liveOn) {
+    const weather = await weatherFirst(q, fetchFn)
+    if (weather) return weather
+  }
+
   if (!groqKey && !geminiKey) throw new AskError(NO_KEY_MESSAGE, true)
 
   if (settings.llm === 'gemini' && !geminiKey) {
@@ -646,41 +768,52 @@ export async function askQuestion(
     throw new AskError('Groq 엔진을 골랐는데 Groq 키가 없어요. 키를 넣거나 엔진을 “자동”으로 바꿔 주세요.', true)
   }
 
-  // The search tool lives on Gemini. With no Gemini key (or the switch off) the
-  // order is exactly what it always was, so a Groq-only phone behaves the same.
-  const searchOn = settings.web !== false && !!geminiKey
-  const geminiFirst = settings.llm !== 'groq' && searchOn && looksRealTime(q)
+  // The Google Search tool lives on Gemini. With no Gemini key the order is
+  // exactly what it always was, so a Groq-only phone behaves the same.
+  const realTime = looksRealTime(q)
+  const geminiSearch = liveOn && !!geminiKey
+  const groqSearch = liveOn && !!groqKey && realTime
+  const geminiFirst = settings.llm !== 'groq' && geminiSearch && realTime
 
-  type Attempt = { provider: 'groq' | 'gemini'; search: boolean }
+  type Attempt = { provider: 'groq' | 'gemini'; search: boolean; compound?: boolean }
   const attempts: Attempt[] = []
-  if (settings.llm === 'gemini') attempts.push({ provider: 'gemini', search: searchOn })
-  else if (settings.llm === 'groq') attempts.push({ provider: 'groq', search: false })
-  else {
+  if (settings.llm === 'gemini') attempts.push({ provider: 'gemini', search: geminiSearch })
+  else if (settings.llm === 'groq') {
+    if (groqSearch) attempts.push({ provider: 'groq', search: false, compound: true })
+    attempts.push({ provider: 'groq', search: false })
+  } else {
     if (geminiFirst) attempts.push({ provider: 'gemini', search: true })
+    if (groqSearch) attempts.push({ provider: 'groq', search: false, compound: true })
     if (groqKey) attempts.push({ provider: 'groq', search: false })
-    if (geminiKey && !geminiFirst) attempts.push({ provider: 'gemini', search: searchOn })
+    if (geminiKey && !geminiFirst) attempts.push({ provider: 'gemini', search: geminiSearch })
   }
 
-  const failures: { provider: 'groq' | 'gemini'; error: unknown }[] = []
+  const failures: { attempt: Attempt; error: unknown }[] = []
   for (const attempt of attempts) {
     try {
       if (attempt.provider === 'groq') {
-        const a = await askGroq(q, turns, groqKey, settings.groqChatModel, fetchFn, now)
-        return { ...a, provider: 'groq' }
+        const a = attempt.compound
+          ? await askGroqSearch(q, turns, groqKey, fetchFn, now)
+          : await askGroq(q, turns, groqKey, settings.groqChatModel, fetchFn, now)
+        return { ...a, provider: 'groq', searched: !!attempt.compound }
       }
       const a = await askGemini(q, turns, geminiKey, settings.geminiModel, fetchFn, now, {
         search: attempt.search,
       })
       return { ...a, provider: 'gemini', searched: a.searched }
     } catch (e) {
-      failures.push({ provider: attempt.provider, error: e })
+      failures.push({ attempt, error: e })
     }
   }
 
-  // Everything failed. Groq is the everyday engine, so its message is the one
-  // the wearer can usually act on; a search attempt's region block is not.
-  const chosen = failures.find((f) => f.provider === 'groq') ?? failures[0]
-  if (chosen?.provider === 'groq' && chosen.error instanceof AskError && chosen.error.modelMissing) {
+  // Everything failed. The plain chat engine is the one the wearer can usually
+  // act on; a search route's refusal (a missing compound model, a region block)
+  // says nothing about their key.
+  const chosen =
+    failures.find((f) => f.attempt.provider === 'groq' && !f.attempt.compound) ??
+    failures.find((f) => f.attempt.provider === 'gemini') ??
+    failures[0]
+  if (chosen?.attempt.provider === 'groq' && chosen.error instanceof AskError && chosen.error.modelMissing) {
     throw new AskError(
       'Groq에서 지금 쓸 수 있는 답변 모델을 찾지 못했어요. 설정의 “Groq 키 확인”을 한 번 눌러 주시거나 Gemini 키를 넣어 주세요.',
       false,

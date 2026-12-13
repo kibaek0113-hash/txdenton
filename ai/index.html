@@ -183,19 +183,19 @@
         <label>
           답하는 AI
           <select id="set-llm">
-            <option value="auto">자동 (Groq 먼저 · 실시간 질문은 Gemini 검색)</option>
+            <option value="auto">자동 (Groq 먼저 · 실시간 질문은 Gemini 검색, 날씨는 무료 Open-Meteo)</option>
             <option value="groq">Groq (무료 · 카드 불필요 · 베트남에서 잘 됨)</option>
             <option value="gemini">Gemini (무료 · 베트남에서 지역 차단될 수 있음)</option>
           </select>
         </label>
 
         <label class="check">
-          <input id="set-web" type="checkbox" checked /> 실시간 검색 (Gemini Google 검색)
+          <input id="set-web" type="checkbox" checked /> 실시간 검색 (날씨는 무료 Open-Meteo, 나머지는 Gemini 검색)
         </label>
         <p class="note">
-          날씨·뉴스·환율·영업시간처럼 지금 바뀌는 것은 Gemini가 구글에서 찾아 답해요. Gemini 키가 있을 때만
-          쓰이고, 일반 질문은 그대로 Groq이 답해요. Gemini 키가 없거나 검색을 쓸 수 없으면 알아서 Groq으로
-          답합니다.
+          날씨와 기온은 키도 한도도 없는 Open-Meteo에서 바로 찾아요. 뉴스·환율·영업시간처럼 나머지는
+          Gemini가 구글에서 찾고, Gemini 한도(429)나 지역 차단에 걸리면 Groq 검색이 이어받아요. 일반
+          질문은 그대로 Groq이 답합니다. 이 스위치를 끄면 실시간 자료를 전혀 쓰지 않아요.
         </p>
 
         <div id="gemini-fields">

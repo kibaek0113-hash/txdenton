@@ -2,7 +2,7 @@
   "package_id": "com.gyeongmindamu.evenaivoice",
   "edition": "202601",
   "name": "Even AI Voice",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [
@@ -16,14 +16,19 @@
     },
     {
       "name": "network",
-      "desc": "Sends the recorded question to Groq Whisper or Deepgram for speech recognition, then sends the question and the recent conversation to Groq or Gemini for a short Korean answer, and can hand the answer to the wearer's own MacroDroid webhook so the phone speaks it when the Even WebView cannot.",
+      "desc": "Sends the question to Groq Whisper or Deepgram for speech recognition, then to Groq or Gemini for a short Korean answer, looks weather up free on Open-Meteo (no key), and can hand the answer to the wearer's MacroDroid webhook so the phone speaks it.",
       "whitelist": [
         "https://api.groq.com",
         "https://api.deepgram.com",
         "https://generativelanguage.googleapis.com",
+        "https://api.open-meteo.com",
+        "https://geocoding-api.open-meteo.com",
         "https://trigger.macrodroid.com"
       ]
     }
   ],
-  "supported_languages": ["en", "ko"]
+  "supported_languages": [
+    "en",
+    "ko"
+  ]
 }

@@ -1,6 +1,7 @@
 import { getTextWidth } from '@evenrealities/pretext'
 import './styles.css'
 import {
+  answerMeta,
   askQuestion,
   checkGeminiKey,
   checkGroqKey,
@@ -79,8 +80,6 @@ let lastAnswer: AskResult | null = null
 let voiceTimer: ReturnType<typeof setInterval> | null = null
 let lastPcmAt = 0
 let micStartedAt = 0
-
-const PROVIDER: Record<AskResult['provider'], string> = { groq: 'Groq', gemini: 'Gemini' }
 
 const HINT = '안경 다리 한 번: 말하기 · 답변 넘기기, 두 번: 읽기 정지.'
 
@@ -473,8 +472,9 @@ async function ask(text: string, viaVoice: boolean): Promise<void> {
     }
     const answer = await askQuestion(question, turns, settings)
     lastAnswer = answer
-    // "웹 검색" is shown only when the answer really came from a live search.
-    const meta = `${PROVIDER[answer.provider]} · ${answer.model}${answer.searched ? ' · 웹 검색' : ''}`
+    // "웹 검색" is shown only when the answer really came from a live search;
+    // weather says so in its own line (무료 날씨 · Open-Meteo).
+    const meta = answerMeta(answer)
     conversation.addAssistant(narrationFor(answer), Date.now(), meta)
     ui.renderLog(conversation.all())
     pages = lensPages(buildAnswerDoc(answer), lensGeo)
