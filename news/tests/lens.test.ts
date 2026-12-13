@@ -150,7 +150,7 @@ describe('기사 본문', () => {
 
   it('관련 보도가 없으면 그 사실을 적는다(지어내지 않는다)', () => {
     const body = buildArticleText(makeItem(), undefined, geo)
-    expect(body).toContain('한 곳만 보도')
+    expect(body).toContain('관련 보도를 받지 못했습니다')
     expect(body).toContain('원문')
   })
 

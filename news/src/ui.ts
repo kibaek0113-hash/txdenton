@@ -214,7 +214,7 @@ export function renderList(next: NewsItem[], selected: number, link = ''): void 
 
     const meta = document.createElement('div')
     meta.className = 'meta'
-    meta.textContent = [item.source, formatWhen(item.publishedAt), summaryLines(item).length ? `핵심 ${summaryLines(item).length}줄` : '한 곳 보도']
+    meta.textContent = [item.source, formatWhen(item.publishedAt), summaryLines(item).length ? `핵심 ${summaryLines(item).length}줄` : '3줄 없음']
       .filter(Boolean)
       .join(' · ')
 
@@ -267,7 +267,7 @@ export function showArticle(
   $('#article-meta').textContent = opts.meta ?? [item.source, formatWhen(item.publishedAt)].filter(Boolean).join(' · ')
   const list = $('#article-lines')
   list.textContent = ''
-  const shown = lines.length ? lines : ['이 기사는 아직 한 곳만 보도했습니다. 원문을 열어 보세요.']
+  const shown = lines.length ? lines : ['관련 보도를 받지 못했습니다. 원문을 열어 보세요.']
   shown.forEach((line) => {
     const li = document.createElement('li')
     if (opts.ai) li.className = 'ai'

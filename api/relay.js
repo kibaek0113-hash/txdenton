@@ -54,6 +54,9 @@ const NEWS_DEFAULT_LIMIT = 10;
 const NEWS_MAX_LIMIT = 20;
 /** 한 기사에 붙는 요약 줄 수(안경 3줄). */
 const NEWS_SUMMARY_LINES = 3;
+/** 관련 헤드라인이 없는 기사에 붙일 때 검색어로 쓸 낱말 수. */
+const NEWS_SEARCH_TOKENS = 4;
+const NEWS_SEARCH_TIMEOUT_MS = 6000;
 /**
  * 카테고리 → 구글 뉴스 피드 경로. `hl=ko&gl=KR&ceid=KR:ko` 는 한국판.
  * 토픽 피드는 302 로 `/rss/topics/...` 로 넘어가는데, fetch 가 알아서 따라간다.
@@ -1357,10 +1360,83 @@ function parseGoogleNewsRss(xml, limit) {
       link,
       summary: related.map((row) => row.title).join('\n'),
       related,
+      summaryFrom: related.length ? 'feed' : null,
     });
     if (items.length >= limit) break;
   }
   return items;
+}
+
+/**
+ * 제목에서 검색어를 만든다. 따옴표·괄호 같은 기호를 지우고 앞쪽 낱말 네 개.
+ * 제목을 통째로 따옴표로 묶어 검색하면 그 기사 하나만 나오므로, 사건을 가리키는
+ * 낱말 몇 개로 넓게 찾는다.
+ */
+function newsSearchQuery(title) {
+  const cleaned = String(title || '')
+    .replace(/["'“”‘’\[\]()<>]/g, ' ')
+    .replace(/[·…,]/g, ' ')
+  return cleaned
+    .split(/\s+/)
+    .filter((token) => token.length >= 2)
+    .slice(0, NEWS_SEARCH_TOKENS)
+    .join(' ');
+}
+
+/**
+ * 한 기사의 "같은 사건 다른 매체" 기사를 구글 뉴스 검색으로 찾는다.
+ * 구글의 토픽 피드(특히 IT·테크)는 description 에 관련 목록을 주지 않는 일이
+ * 많아서, 그런 기사만 이 길로 3줄을 채운다.
+ */
+async function searchRelatedHeadlines(title) {
+  const query = newsSearchQuery(title);
+  if (!query) return [];
+  const url = `${newsBase()}/rss/search?hl=ko&gl=KR&ceid=KR:ko&q=${encodeURIComponent(query)}`;
+  const res = await fetch(url, {
+    headers: {
+      'User-Agent':
+        'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36',
+      Accept: 'application/rss+xml, application/xml;q=0.9, text/xml;q=0.8',
+      'Accept-Language': 'ko-KR,ko;q=0.9',
+    },
+    redirect: 'follow',
+    signal: AbortSignal.timeout(NEWS_SEARCH_TIMEOUT_MS),
+  });
+  if (!res.ok) return [];
+  const rows = parseGoogleNewsRss(await res.text(), 8);
+  const own = titleKey(title);
+  return rows
+    .filter((row) => titleKey(row.title) !== own)
+    .slice(0, NEWS_SUMMARY_LINES)
+    .map((row) => ({ title: row.title, source: row.source, link: row.link }));
+}
+
+/** 관련 목록이 없는 기사만 검색으로 3줄을 채운다(한 건이 실패해도 나머지는 나간다). */
+async function enrichRelated(items) {
+  await Promise.all(
+    items.map(async (item) => {
+      if (item.related.length >= NEWS_SUMMARY_LINES) return;
+      try {
+        const rows = await searchRelatedHeadlines(item.title);
+        if (!rows.length) return;
+        const seen = new Set(item.related.map((row) => titleKey(row.title)));
+        for (const row of rows) {
+          const key = titleKey(row.title);
+          if (!key || seen.has(key)) continue;
+          seen.add(key);
+          item.related.push(row);
+          if (item.related.length >= NEWS_SUMMARY_LINES) break;
+        }
+        if (item.related.length) {
+          item.summary = item.related.map((row) => row.title).join('\n');
+          item.summaryFrom = item.summaryFrom || 'search';
+        }
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn('[txdenton-relay] news search', err && err.message ? err.message : err);
+      }
+    }),
+  );
 }
 
 /**
@@ -1424,6 +1500,8 @@ async function handleNews(req, res, store, url) {
     if (!upstream.ok) throw new Error(`google news ${upstream.status}`);
     items = parseGoogleNewsRss(await upstream.text(), limit);
     if (!items.length) throw new Error('google news empty');
+    // 토픽 피드가 관련 목록을 주지 않은 기사는 검색으로 3줄을 채운다.
+    await enrichRelated(items);
   } catch (err) {
     items = [];
     // eslint-disable-next-line no-console

@@ -713,10 +713,10 @@ function escapeXml(text) {
 }
 
 /** 진짜 구글 뉴스처럼 "제목 - 출처", description 안에 <ol><li> 관련 헤드라인. */
-function newsFeedXml(prefix, count) {
+function newsFeedXml(prefix, count, relatedCount = 4) {
   const items = [];
   for (let i = 0; i < count; i++) {
-    const lis = [1, 2, 3, 4]
+    const lis = (relatedCount ? [1, 2, 3, 4].slice(0, relatedCount) : [])
       .map(
         (n) =>
           `<li><a href="https://news.google.com/rss/articles/R${i}${n}?oc=5" target="_blank">${prefix} 관련 헤드라인 ${i + 1}-${n}</a>&nbsp;&nbsp;<font color="#6f6f6f">매체${n}</font></li>`,
@@ -728,7 +728,12 @@ function newsFeedXml(prefix, count) {
         `<link>https://news.google.com/rss/articles/A${i}?oc=5</link>` +
         `<guid isPermaLink="false">A${i}</guid>` +
         `<pubDate>Sun, 13 Dec 2026 0${i % 10}:0${i % 6}:00 GMT</pubDate>` +
-        `<description>${escapeXml(`<ol>${lis}</ol>`)}</description></item>`,
+        `<description>${
+          // 관련 목록이 없을 때의 진짜 모양: 링크 하나만 온다(토픽 피드, 특히 IT·테크).
+          lis
+            ? escapeXml(`<ol>${lis}</ol>`)
+            : escapeXml(`<a href="https://news.google.com/rss/articles/A${i}?oc=5" target="_blank">${title}</a>&nbsp;&nbsp;<font color="#6f6f6f">${prefix}일보</font>`)
+        }</description></item>`,
     );
   }
   return `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>${prefix} - Google 뉴스</title><link>https://news.google.com/?hl=ko&amp;gl=KR&amp;ceid=KR:ko</link>${items.join('')}</channel></rss>`;
@@ -737,14 +742,38 @@ function newsFeedXml(prefix, count) {
 const NEWS_PATHS = {
   '/rss': '주요',
   '/rss/headlines/section/topic/BUSINESS': '경제',
+  // IT·테크 피드는 설명에 관련 목록을 주지 않는다(검색 보충 테스트용).
   '/rss/headlines/section/topic/TECHNOLOGY': '테크',
   '/rss/headlines/section/topic/NATION': '사회',
 };
 
+/** 검색 결과: 같은 사건을 다룬 다른 매체 헤드라인. */
+function newsSearchXml(query) {
+  const items = [1, 2, 3, 4, 5, 6].map((n) => {
+    const title = `검색된 다른 매체 ${n}`;
+    return (
+      `<item><title>${escapeXml(title)} - 다른매체${n}</title>` +
+      `<link>https://news.google.com/rss/articles/S${n}?oc=5</link>` +
+      `<pubDate>Sun, 13 Dec 2026 09:0${n}:00 GMT</pubDate>` +
+      `<description>${escapeXml(`<a href="https://news.google.com/rss/articles/S${n}?oc=5">${title}</a>`)}</description></item>`
+    );
+  });
+  return `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>${escapeXml(query)} - Google 뉴스</title>${items.join('')}</channel></rss>`;
+}
+
 function startMockNews() {
   const hits = [];
+  const searches = [];
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://news.local');
+    if (url.pathname === '/rss/search') {
+      const query = url.searchParams.get('q') || '';
+      hits.push('/rss/search');
+      searches.push(query);
+      res.writeHead(200, { 'Content-Type': 'application/rss+xml; charset=utf-8' });
+      res.end(newsSearchXml(query));
+      return;
+    }
     const prefix = NEWS_PATHS[url.pathname];
     hits.push(url.pathname);
     if (!prefix) {
@@ -753,11 +782,12 @@ function startMockNews() {
       return;
     }
     res.writeHead(200, { 'Content-Type': 'application/rss+xml; charset=utf-8' });
-    res.end(newsFeedXml(prefix, 24));
+    // 테크만 관련 목록 없이(검색 보충이 필요한 경우) 준다.
+    res.end(newsFeedXml(prefix, 24, prefix === '테크' ? 0 : 4));
   });
   return new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () =>
-      resolve({ server, hits, url: `http://127.0.0.1:${server.address().port}` }),
+      resolve({ server, hits, searches, url: `http://127.0.0.1:${server.address().port}` }),
     );
   });
 }
@@ -970,6 +1000,30 @@ async function testNewsLocal(base, news) {
     const many = await call(base, '?action=news&cat=tech&limit=99&nocache=1');
     assert.equal(many.json.items.length, 20);
     return `3 / ${many.json.items.length}`;
+  });
+
+  await check('관련 목록이 없는 기사는 구글 검색으로 3줄을 채운다(IT·테크)', async () => {
+    const before = news.searches.length;
+    const r = await call(base, '?action=news&cat=tech&limit=3&nocache=1');
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.items.length, 3);
+    for (const item of r.json.items) {
+      assert.equal(item.related.length, 3, item.title);
+      assert.equal(item.summary.split('\n').length, 3);
+      assert.equal(item.summaryFrom, 'search');
+      assert.ok(item.related.every((row) => row.title.startsWith('검색된 다른 매체')), item.summary);
+    }
+    assert.ok(news.searches.length >= before + 3, `검색 ${news.searches.length - before}회`);
+    // 검색어는 제목 앞쪽 낱말(기호를 지운 것)이다.
+    assert.ok(news.searches[news.searches.length - 1].includes('테크'), news.searches.slice(-1)[0]);
+    return `${r.json.items.length}건 · 검색 ${news.searches.length - before}회`;
+  });
+
+  await check('피드가 준 3줄은 그대로 쓰고, 검색을 더 부르지 않는다', async () => {
+    const before = news.searches.length;
+    const r = await call(base, '?action=news&cat=economy&limit=2&nocache=1');
+    assert.equal(r.json.items[0].summaryFrom, 'feed');
+    assert.equal(news.searches.length, before);
   });
 
   await check('token 없이 부를 수 있다(공개 헤드라인)', async () => {

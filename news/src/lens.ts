@@ -187,7 +187,9 @@ export function buildArticleText(
     for (const fact of facts) body.push(...bullet(fact, geo))
     if (body.length) blocks.push(body.join('\n'))
   } else {
-    blocks.push('· 이 기사는 아직 한 곳만 보도했습니다.\n  자세한 내용은 폰에서 원문을 열어 보세요.')
+    // 한 매체만 보도했거나(관련 목록 없음), 중계가 검색까지 하지 못한 경우.
+    // 둘 다 사실인 말로 적고, 원문을 폰에서 열게 한다.
+    blocks.push('· 관련 보도를 받지 못했습니다.\n  자세한 내용은 폰에서 원문을 열어 보세요.')
   }
 
   const meta = [sanitizeLensText(item.source), formatWhen(item.publishedAt, now)].filter(Boolean).join(' · ')
