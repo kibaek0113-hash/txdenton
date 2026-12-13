@@ -94,6 +94,19 @@ describe('parseSettings', () => {
     expect(parseSettings(JSON.stringify({ silenceMs: 1000 })).silenceMs).toBe(1000)
     expect(parseSettings(JSON.stringify({ silenceMs: 1500 })).silenceMs).toBe(1500)
   })
+
+  it('adds the 1.0.6 lens auto-clear with 30 seconds for a saved 1.0.5 device', () => {
+    // 1.0.5 never stored the value, so an old settings blob gets the default.
+    expect(DEFAULT_SETTINGS.autoClearSec).toBe(30)
+    expect(parseSettings(JSON.stringify({ groqKey: 'gsk_1' })).autoClearSec).toBe(30)
+    // A chosen value survives, and off stays off.
+    expect(parseSettings(JSON.stringify({ autoClearSec: 15 })).autoClearSec).toBe(15)
+    expect(parseSettings(JSON.stringify({ autoClearSec: 60 })).autoClearSec).toBe(60)
+    expect(parseSettings(JSON.stringify({ autoClearSec: 0 })).autoClearSec).toBe(0)
+    // Anything outside the picker is pulled to the nearest choice.
+    expect(parseSettings(JSON.stringify({ autoClearSec: 44 })).autoClearSec).toBe(30)
+    expect(parseSettings(JSON.stringify({ autoClearSec: 'soon' })).autoClearSec).toBe(0)
+  })
 })
 
 describe('key helpers', () => {

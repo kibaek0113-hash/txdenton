@@ -74,6 +74,7 @@ function mount(overrides: Partial<Settings> = {}) {
     onStop: vi.fn(),
     onTtsTest: vi.fn(),
     onClear: vi.fn(),
+    onClearLens: vi.fn(),
   }
   mountUi(settings, true, handlers)
   return { settings, handlers }
@@ -223,6 +224,27 @@ describe('phone screen', () => {
     expect(handlers.onPrefs).toHaveBeenCalledWith({ web: false })
   })
 
+  it('saves the lens auto-clear choice and empties the lens on demand', () => {
+    const { handlers } = mount()
+    const select = document.querySelector('#set-auto-clear') as HTMLSelectElement
+    // 30 seconds is the default the wearer starts with.
+    expect(select.value).toBe('30')
+    expect(document.querySelector('#auto-clear-note')?.textContent).toContain('30초')
+
+    select.value = '60'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(handlers.onPrefs).toHaveBeenCalledWith({ autoClearSec: 60 })
+    expect(document.querySelector('#auto-clear-note')?.textContent).toContain('1분')
+
+    select.value = '0'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(handlers.onPrefs).toHaveBeenCalledWith({ autoClearSec: 0 })
+    expect(document.querySelector('#auto-clear-note')?.textContent).toContain('비우지 않음')
+
+    document.querySelector<HTMLButtonElement>('#clear-lens-btn')?.click()
+    expect(handlers.onClearLens).toHaveBeenCalledTimes(1)
+  })
+
   it('saves every key, engine and model from the settings form', () => {
     const { handlers } = mount()
     ;(document.querySelector('#set-web') as HTMLInputElement).checked = false
@@ -249,6 +271,7 @@ describe('phone screen', () => {
     expect(saved.deepgramKey).toBe('dg')
     expect(saved.geminiKey).toBe('AIza')
     expect(saved.geminiModel).toBe('gemini-flash-latest')
+    expect(saved.autoClearSec).toBe(30)
     expect(document.querySelector('#save-note')?.textContent).toBe('저장했어요.')
   })
 

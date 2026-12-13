@@ -9,6 +9,7 @@ import {
   type AskResult,
 } from './ask'
 import { Conversation, MAX_CONTEXT_TURNS } from './conversation'
+import { AutoClearTimer, autoClearLabel } from './autoclear'
 import { bodyGeometry, connectGlasses } from './glasses'
 import { EMPTY_LENS, buildAnswerDoc, lensPages, lensStatus, pageTag, pageText } from './lens'
 import { Recorder, trimTrailingSilence } from './recorder'
@@ -81,7 +82,11 @@ let voiceTimer: ReturnType<typeof setInterval> | null = null
 let lastPcmAt = 0
 let micStartedAt = 0
 
-const HINT = '안경 다리 한 번: 말하기 · 답변 넘기기, 두 번: 읽기 정지.'
+const HINT =
+  '안경 다리 한 번 톡: 말하기 · 두 번 톡: 답 접기/다시 보기(읽는 중엔 정지) · 답이 길면 위아래로 넘기기.'
+
+/** The lens while an answer is put away: it can be brought back with two taps. */
+const HIDDEN_LENS = '두 번 톡: 방금 답 다시 보기\n한 번 톡: 새 질문'
 
 // ── Lens ────────────────────────────────────────────────────────────────────
 async function paintLens(statusText: string, body: string): Promise<void> {
@@ -99,9 +104,12 @@ async function paintLens(statusText: string, body: string): Promise<void> {
 async function showPage(): Promise<void> {
   const more = pages.length > 1 && pageIndex < pages.length - 1
   await paintLens(
-    lensStatus(['답변', pageTag(pageIndex, pages.length), more ? '탭: 다음' : '탭: 또 묻기']),
+    lensStatus(['답변', pageTag(pageIndex, pages.length), more ? '탭·스크롤: 다음' : '탭: 또 묻기']),
     pageText(pages, pageIndex),
   )
+  // Every page the wearer is looking at (and every swipe or tap that brought
+  // them there) restarts the countdown to an empty lens.
+  if (phase === 'answer') armAutoClear()
 }
 
 async function showIdleLens(): Promise<void> {
@@ -118,6 +126,72 @@ async function nextPage(): Promise<void> {
   }
   // Past the last page the same tap starts the next question.
   await startListening()
+}
+
+/** One swipe: the previous (or next) page, and a fresh countdown. */
+async function turnPage(delta: number): Promise<void> {
+  const next = pageIndex + delta
+  if (next >= 0 && next < pages.length) pageIndex = next
+  // A swipe at the first or last page changes nothing but still means the
+  // wearer is reading, so the lens stays up for another full countdown.
+  await showPage()
+}
+
+// ── Auto-clear and putting the answer away ──────────────────────────────────
+// The lens empties itself after the wearer's chosen time; `lastAnswer`, the
+// phone's answer card and the conversation are never touched by it, and two
+// taps bring the same answer back (1.0.6).
+const autoClear = new AutoClearTimer(() => {
+  void clearLensAfterTimer()
+})
+
+function armAutoClear(): void {
+  autoClear.start(settings.autoClearSec)
+}
+
+async function clearLensAfterTimer(): Promise<void> {
+  if (phase !== 'answer') return
+  await putAnswerAway(true)
+}
+
+/** True while the answer is being read — here, or by MacroDroid (see below). */
+function voiceSpeaking(): boolean {
+  return webhookSpeaking || isSpeaking()
+}
+
+/**
+ * Empties the lens while keeping the answer on the phone. `told` adds the note
+ * for a countdown (a double tap needs no explanation: the wearer just did it).
+ */
+async function putAnswerAway(told: boolean): Promise<void> {
+  autoClear.cancel()
+  await paintLens('Even AI', HIDDEN_LENS)
+  setPhase('idle')
+  ui.setStatus('idle', readyStatus())
+  if (told) {
+    ui.setAskNote(
+      `안경 화면을 비웠어요(${autoClearLabel(settings.autoClearSec)}). 답변은 폰에 그대로 있고, 안경 다리를 두 번 톡 하면 다시 떠요.`,
+    )
+  }
+}
+
+/** Puts `lastAnswer` back on the lens, first page, with a fresh countdown. */
+async function reopenAnswer(): Promise<void> {
+  if (!lastAnswer) return
+  pages = lensPages(buildAnswerDoc(lastAnswer), lensGeo)
+  pageIndex = 0
+  const meta = answerMeta(lastAnswer)
+  setPhase('answer')
+  ui.showAnswer(lastAnswer, meta)
+  ui.setStatus('ok', meta)
+  ui.setAskNote(answerHint(pages.length))
+  await showPage()
+}
+
+function answerHint(count: number): string {
+  return count > 1
+    ? '한 번 톡: 다음 장 · 안경 다리를 위아래로: 넘겨 보기 · 두 번 톡: 답 접기'
+    : '한 번 톡: 또 묻기 · 두 번 톡: 답 접기(다시 두 번: 다시 보기)'
 }
 
 // ── Voice out ───────────────────────────────────────────────────────────────
@@ -268,6 +342,8 @@ function speechRoute(): ReturnType<typeof sttRoute> {
 
 function setPhase(p: ui.Phase): void {
   phase = p
+  // No countdown runs while the lens is not showing an answer.
+  if (p !== 'answer') autoClear.cancel()
   ui.setPhase(p)
 }
 
@@ -480,11 +556,7 @@ async function ask(text: string, viaVoice: boolean): Promise<void> {
     pages = lensPages(buildAnswerDoc(answer), lensGeo)
     pageIndex = 0
     ui.showAnswer(answer, meta)
-    ui.setAskNote(
-      pages.length > 1
-        ? '안경 다리 한 번: 다음 장 · 마지막 장에서 한 번 더: 또 묻기 · 두 번: 읽기 정지'
-        : '안경 다리 한 번: 또 묻기 · 두 번: 읽기 정지',
-    )
+    ui.setAskNote(answerHint(pages.length))
     ui.setStatus('ok', meta)
     setPhase('answer')
     await showPage()
@@ -524,13 +596,21 @@ glasses.onInput((input) => {
     else if (phase === 'answer') void nextPage()
     else void startListening()
   } else if (input === 'doubleTap') {
-    // Double tap is 정지 (1.0.3, at the wearer's request): the answer is in the
-    // earphones and the phone is out of reach, so one gesture cuts it — here, or
-    // by posting __STOP__ to MacroDroid in the Even app. It used to read the
-    // answer again; that is now the phone's 다시 듣기 button. A single tap still
-    // turns the page: the two gestures arrive as their own events
-    // (DOUBLE_CLICK_EVENT vs CLICK_EVENT).
-    stopVoice()
+    // A double tap is 정지 while the answer is in the earphone (1.0.3): the phone
+    // is out of reach, so one gesture cuts it — here, or by posting __STOP__ to
+    // MacroDroid in the Even app. With nothing being read it toggles the lens
+    // instead (1.0.6): put the answer away, or bring the same answer back. A
+    // single tap still turns the page — the two gestures arrive as their own
+    // events (DOUBLE_CLICK_EVENT vs CLICK_EVENT).
+    if (voiceSpeaking()) {
+      stopVoice()
+      return
+    }
+    if (phase === 'answer') void putAnswerAway(false)
+    else if (lastAnswer && (phase === 'idle' || phase === 'error')) void reopenAnswer()
+  } else if (input === 'scrollUp' || input === 'scrollDown') {
+    // A swipe on the temple (or the R1 ring) turns the lens page both ways.
+    if (phase === 'answer') void turnPage(input === 'scrollDown' ? 1 : -1)
   } else if (input === 'foregroundExit') {
     void cancelListening()
     // MacroDroid speaks through the phone itself, so a locked screen does not
@@ -557,6 +637,8 @@ ui.mountUi(settings, glasses.isReal, {
     settings = { ...settings, ...patch }
     persist(settings)
     if (patch.ttsOn === false) stopVoice()
+    // A new countdown value applies to the answer already on the lens.
+    if (patch.autoClearSec !== undefined && phase === 'answer') armAutoClear()
     if (!busy && phase === 'idle') ui.setStatus('idle', readyStatus())
   },
   onSave: (next) => {
@@ -618,6 +700,7 @@ ui.mountUi(settings, glasses.isReal, {
   onClear: () => {
     stopVoice()
     void cancelListening()
+    autoClear.cancel()
     conversation.clear()
     ui.renderLog([])
     ui.clearAnswer()
@@ -627,6 +710,15 @@ ui.mountUi(settings, glasses.isReal, {
     ui.setAskNote(HINT)
     ui.setStatus('idle', readyStatus())
     void showIdleLens()
+  },
+  // 🧹 지금 안경 비우기: the same emptying as the countdown, on demand.
+  onClearLens: () => {
+    if (phase === 'listening' || phase === 'thinking') return
+    if (lastAnswer) void putAnswerAway(phase === 'answer')
+    else {
+      autoClear.cancel()
+      void showIdleLens()
+    }
   },
 })
 

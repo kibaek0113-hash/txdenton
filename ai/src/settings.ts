@@ -1,4 +1,5 @@
 import { GEMINI_CHAT_MODEL, GROQ_CHAT_MODEL } from './ask'
+import { DEFAULT_AUTO_CLEAR_SEC, clampAutoClearSec } from './autoclear'
 import { DEEPGRAM_STT_MODEL, GROQ_STT_MODEL } from './stt'
 import { DEFAULT_TTS_RATE, MAX_TTS_RATE, MIN_TTS_RATE } from './tts'
 import { normalizeWebhookUrl } from './webhook'
@@ -38,6 +39,11 @@ export interface Settings {
   autoStop: boolean
   /** A pause this long (ms) ends the question. */
   silenceMs: number
+  /**
+   * Seconds the answer stays on the lens before the lens is emptied (0 = off).
+   * Only the lens: the phone's answer card and the conversation stay.
+   */
+  autoClearSec: number
   /** Read the answer aloud through the phone's Korean voice (earphones). */
   ttsOn: boolean
   /** Speaking rate for the answer. */
@@ -70,6 +76,9 @@ export const DEFAULT_SETTINGS: Settings = {
   // 1.0.2 shortened this from 1.2 s: the extra pause was Bluetooth hiss that
   // Whisper turned into repeated phrases.
   silenceMs: 800,
+  // An old answer left in the eye while walking is glare, so the lens empties
+  // itself after half a minute; the answer stays on the phone (1.0.6).
+  autoClearSec: DEFAULT_AUTO_CLEAR_SEC,
   // The wearer asked for the answer to arrive in their earphones by default.
   ttsOn: true,
   ttsRate: DEFAULT_TTS_RATE,
@@ -123,6 +132,8 @@ export function parseSettings(raw: string | null | undefined): Settings {
     // 1.0.1 saved the old 1.2 s pause for everyone, so a stored 1200 is moved to
     // the new default instead of keeping the hiss this version removed.
     if (s.silenceMs === LEGACY_SILENCE_MS) s.silenceMs = DEFAULT_SETTINGS.silenceMs
+    // A build before 1.0.6 has no value saved; the default (30 s) applies then.
+    s.autoClearSec = clampAutoClearSec(obj.autoClearSec ?? DEFAULT_AUTO_CLEAR_SEC)
     s.ttsOn = s.ttsOn !== false
     if (typeof s.ttsRate !== 'number' || !Number.isFinite(s.ttsRate)) s.ttsRate = DEFAULT_TTS_RATE
     s.ttsRate = Math.min(MAX_TTS_RATE, Math.max(MIN_TTS_RATE, s.ttsRate))

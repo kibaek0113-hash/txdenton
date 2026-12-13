@@ -4,7 +4,7 @@
 
 import { OsEventTypeList } from '@evenrealities/even_hub_sdk'
 import { describe, expect, it } from 'vitest'
-import { classifyInput } from '../src/glasses'
+import { classifyInput, createScrollGate } from '../src/glasses'
 
 describe('glasses input events', () => {
   it('reads a single temple or ring tap as one tap', () => {
@@ -21,6 +21,27 @@ describe('glasses input events', () => {
   it('keeps the screen leave and return on their own events', () => {
     expect(classifyInput(OsEventTypeList.FOREGROUND_EXIT_EVENT, true)).toBe('foregroundExit')
     expect(classifyInput(OsEventTypeList.FOREGROUND_ENTER_EVENT, true)).toBe('foregroundEnter')
+  })
+
+  it('reads a swipe on the temple or ring as a page turn, both ways', () => {
+    // The SDK's own numbers: 1 is up, 2 is down (1.0.6).
+    expect(OsEventTypeList.SCROLL_TOP_EVENT).toBe(1)
+    expect(OsEventTypeList.SCROLL_BOTTOM_EVENT).toBe(2)
+    expect(classifyInput(OsEventTypeList.SCROLL_TOP_EVENT, true)).toBe('scrollUp')
+    expect(classifyInput(OsEventTypeList.SCROLL_BOTTOM_EVENT, true)).toBe('scrollDown')
+    // An empty envelope carries nothing, whatever type it names.
+    expect(classifyInput(OsEventTypeList.SCROLL_TOP_EVENT, false)).toBeNull()
+    expect(classifyInput(OsEventTypeList.SCROLL_BOTTOM_EVENT, false)).toBeNull()
+  })
+
+  it('lets one swipe through per quarter second, so a burst is one page', () => {
+    const gate = createScrollGate(250)
+    expect(gate(1000)).toBe(true)
+    // The firmware repeating the same swipe, or one swipe delivered twice,
+    // must not skip a page.
+    expect(gate(1030)).toBe(false)
+    expect(gate(1249)).toBe(false)
+    expect(gate(1250)).toBe(true)
   })
 
   it('ignores an event that carries nothing, and any type it does not know', () => {

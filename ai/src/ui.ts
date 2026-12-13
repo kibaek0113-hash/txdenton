@@ -2,6 +2,7 @@
 // switches, the conversation so far, the keys and the lens preview.
 
 import { getTextWidth } from '@evenrealities/pretext'
+import { autoClearLabel, clampAutoClearSec } from './autoclear'
 import type { Turn } from './conversation'
 import { bodyGeometry } from './glasses'
 import { pageTag } from './lens'
@@ -33,6 +34,8 @@ export interface UiHandlers {
   onStop: () => void
   onTtsTest: () => void
   onClear: () => void
+  /** 🧹 지금 안경 비우기: empty the lens now, keeping the answer on the phone. */
+  onClearLens: () => void
 }
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T
@@ -80,6 +83,13 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
     if (!on) handlers.onStop()
     showTtsAvailability(current)
   })
+  $<HTMLSelectElement>('#set-auto-clear').addEventListener('change', (e) => {
+    const autoClearSec = clampAutoClearSec((e.target as HTMLSelectElement).value)
+    current = { ...current, autoClearSec }
+    setAutoClearNote(autoClearSec)
+    handlers.onPrefs({ autoClearSec })
+  })
+  $('#clear-lens-btn').addEventListener('click', () => handlers.onClearLens())
   $<HTMLInputElement>('#set-tts-rate').addEventListener('change', (e) => {
     const rate = clampTtsRate(Number((e.target as HTMLInputElement).value))
     current = { ...current, ttsRate: rate }
@@ -158,6 +168,7 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
       // shows: the wearer's own choice is what is kept until it can be used.
       ttsOn: ttsBox.disabled ? current.ttsOn : ttsBox.checked,
       ttsRate: clampTtsRate(Number($<HTMLInputElement>('#set-tts-rate').value)),
+      autoClearSec: clampAutoClearSec($<HTMLSelectElement>('#set-auto-clear').value),
       // An address that cannot be a trigger is not saved as if it were.
       ttsWebhookUrl: normalizeWebhookUrl($<HTMLInputElement>('#set-tts-webhook').value),
     }
@@ -200,6 +211,8 @@ function fillForm(s: Settings): void {
   $<HTMLInputElement>('#set-tts').checked = s.ttsOn
   $<HTMLInputElement>('#set-tts-rate').value = String(s.ttsRate)
   $<HTMLInputElement>('#set-tts-webhook').value = s.ttsWebhookUrl
+  $<HTMLSelectElement>('#set-auto-clear').value = String(clampAutoClearSec(s.autoClearSec))
+  setAutoClearNote(s.autoClearSec)
 }
 
 /** Reflects settings that another part of the app changed (load, save, model swap). */
@@ -263,7 +276,7 @@ export function setPhase(phase: Phase): void {
     sub.textContent = '잠시만요'
   } else if (phase === 'answer') {
     label.textContent = '또 물어보기'
-    sub.textContent = '안경 다리를 톡 누르면 다음 장'
+    sub.textContent = '톡: 다음 장 · 위아래로: 넘기기 · 두 번: 접기'
   } else if (phase === 'error') {
     label.textContent = '다시 말해 보기'
     sub.textContent = '문제는 위에 적어 뒀어요'
@@ -373,6 +386,14 @@ export function showTtsTest(result: TtsTestResult): void {
   const el = $('#tts-note')
   el.textContent = result.message
   el.dataset.kind = result.ok ? 'ok' : 'error'
+}
+
+/** The one-line reminder next to the auto-clear picker. */
+export function setAutoClearNote(sec: number): void {
+  const el = $('#auto-clear-note')
+  const seconds = clampAutoClearSec(sec)
+  el.textContent = seconds > 0 ? `${autoClearLabel(seconds)} 뒤 비움` : '자동으로 비우지 않음'
+  el.dataset.kind = ''
 }
 
 /** The conversation so far, oldest first. */

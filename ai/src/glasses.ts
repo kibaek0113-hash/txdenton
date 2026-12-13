@@ -28,11 +28,18 @@ export const STATUS_NAME = 'status'
 export const BODY_ID = 2
 export const BODY_NAME = 'body'
 
-export type GlassesInput = 'tap' | 'doubleTap' | 'foregroundExit' | 'foregroundEnter'
+export type GlassesInput =
+  | 'tap'
+  | 'doubleTap'
+  | 'scrollUp'
+  | 'scrollDown'
+  | 'foregroundExit'
+  | 'foregroundEnter'
 // 'tap'            one tap on the temple or the R1 ring: ask, or turn the page
-// 'doubleTap'      two quick taps: 정지, which stops the answer in the earphones
-//                  (in the Even app the app posts __STOP__ to the MacroDroid
-//                  webhook instead of cancelling an engine it does not have)
+// 'doubleTap'      two quick taps: 정지 while an answer is being read; otherwise
+//                  put the answer away on the lens, or bring it back (1.0.6)
+// 'scrollUp' / 'scrollDown'  a swipe on the temple or the R1 ring (1.0.6): the
+//                  previous / next lens page
 // 'foregroundExit' / 'foregroundEnter'  the app leaving / returning to screen
 
 /** Result of opening a microphone, including which route actually works. */
@@ -151,6 +158,10 @@ function pageLayout(status: string, body: string) {
 
 function classify(eventType: OsEventTypeList | undefined, present: boolean): GlassesInput | null {
   if (!present) return null
+  // A swipe arrives as its own event type, from the text container or as a
+  // system event (R1 ring) — both are read here (1.0.6).
+  if (eventType === OsEventTypeList.SCROLL_TOP_EVENT) return 'scrollUp'
+  if (eventType === OsEventTypeList.SCROLL_BOTTOM_EVENT) return 'scrollDown'
   // On hardware a plain tap can arrive with eventType undefined (CLICK_EVENT = 0).
   if (eventType === undefined || eventType === OsEventTypeList.CLICK_EVENT) return 'tap'
   if (eventType === OsEventTypeList.DOUBLE_CLICK_EVENT) return 'doubleTap'
@@ -165,6 +176,24 @@ function classify(eventType: OsEventTypeList | undefined, present: boolean): Gla
  */
 export const classifyInput = classify
 
+/**
+ * One page per swipe. The firmware can repeat a scroll event in a burst at the
+ * start or end of a page, and one long swipe can arrive as two events; without
+ * this a single swipe could jump two pages. 250 ms is shorter than any two
+ * deliberate swipes.
+ */
+export const SCROLL_COOLDOWN_MS = 250
+
+/** A gate that lets one scroll through per `ms`, and drops the rest of a burst. */
+export function createScrollGate(ms = SCROLL_COOLDOWN_MS): (now?: number) => boolean {
+  let last = Number.NEGATIVE_INFINITY
+  return (now = Date.now()) => {
+    if (now - last < ms) return false
+    last = now
+    return true
+  }
+}
+
 export class RealGlasses implements Glasses {
   readonly isReal = true
   private serial = makeQueue()
@@ -176,6 +205,8 @@ export class RealGlasses implements Glasses {
   private audioAt = 0
   private fallbackTimer: ReturnType<typeof setTimeout> | null = null
   private lastError = ''
+  /** One page per swipe, however the firmware bursts the event. */
+  private allowScroll = createScrollGate()
 
   constructor(private bridge: EvenAppBridge) {
     bridge.onEvenHubEvent((event) => {
@@ -191,7 +222,9 @@ export class RealGlasses implements Glasses {
         classify(event.textEvent?.eventType, !!event.textEvent) ??
         classify(event.sysEvent?.eventType, !!event.sysEvent) ??
         classify(event.listEvent?.eventType, !!event.listEvent)
-      if (input) for (const cb of this.inputCbs) cb(input)
+      if (!input) return
+      if ((input === 'scrollUp' || input === 'scrollDown') && !this.allowScroll()) return
+      for (const cb of this.inputCbs) cb(input)
     })
   }
 
@@ -358,6 +391,13 @@ class PreviewGlasses implements Glasses {
     const lens = document.getElementById('lens-preview')
     lens?.addEventListener('click', () => this.inputCbs.forEach((cb) => cb('tap')))
     lens?.addEventListener('dblclick', () => this.inputCbs.forEach((cb) => cb('doubleTap')))
+    // A mouse/trackpad wheel stands in for the temple (or R1 ring) swipe.
+    const allowScroll = createScrollGate()
+    lens?.addEventListener('wheel', (e) => {
+      if (!e.deltaY || !allowScroll()) return
+      const input: GlassesInput = e.deltaY > 0 ? 'scrollDown' : 'scrollUp'
+      this.inputCbs.forEach((cb) => cb(input))
+    })
     return true
   }
 
