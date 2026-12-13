@@ -132,6 +132,9 @@ describe('what the lens and the earphones get', () => {
     expect(lens.status).toContain('3개')
     expect(lens.body.split('\n')[0].startsWith('1. ')).toBe(true)
     expect(lens.body).toContain('2. ')
+    // The gist of the first story travels with the list.
+    expect(lens.body).toContain('· 반도체 수출이 늘었다')
+    expect(lens.body).toContain('톡: 읽어 주기')
     // Every line fits the lens width, or is cut with an ellipsis.
     for (const line of lens.body.split('\n')) expect(GEO.measure(line)).toBeLessThanOrEqual(520 + 12)
   })

@@ -968,6 +968,9 @@ async function pollPhotoOnce(): Promise<void> {
       return
     }
     if (!status.armed && Date.now() >= photoDeadline) {
+      // The question was answered with "no photo": the next one starts clean
+      // instead of silently explaining a later picture for an old question.
+      photoQuestion = ''
       await stopPhotoWait('시간 안에 사진이 오지 않았어요. 다시 물어보면 2분 더 기다려요.')
       return
     }

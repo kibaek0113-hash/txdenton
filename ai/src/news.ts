@@ -219,9 +219,16 @@ export function newsListLens(digest: NewsDigest, geo: Geo, now: Date = new Date(
     const tail = wrapped.length > 1 ? '…' : ''
     lines.push(`${number}${first}${tail}`)
   })
+  // The top story's own lines, so the lens carries a summary as well as the list
+  // (the request that made this tab: head-lines and the gist of the first one).
+  const top = itemLines(digest.items[0], 2)
+  const blocks = [lines.join('\n')]
+  if (top.length) {
+    blocks.push(top.map((l) => wrap(`· ${sanitizeLensText(l)}`, geo.maxWidth, geo.measure).join('\n')).join('\n'))
+  }
   const stamp = formatWhen(digest.updatedAt ? new Date(digest.updatedAt).toISOString() : null, now)
-  if (stamp) lines.push(`${stamp} 기준 · 두 번 톡: 읽어 주기`)
-  return { status, body: clampLensText(lines.join('\n')) }
+  blocks.push(stamp ? `${stamp} 기준 · 톡: 읽어 주기` : '톡: 읽어 주기 · 쓸기: 스크롤')
+  return { status, body: clampLensText(blocks.join('\n\n')) }
 }
 
 /** One article on the lens: title, its three lines, the source and the hint. */
