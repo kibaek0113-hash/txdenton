@@ -190,7 +190,8 @@ describe('the app end to end', () => {
     expect(bridge.status).toContain('답변')
     expect(document.querySelectorAll('#log .turn')).toHaveLength(2)
 
-    // With a single lens page a temple tap starts the next question.
+    // The answer is one scrollable body (1.0.8), so a temple tap starts the next
+    // question.
     bridge.inputCbs.forEach((cb) => cb('tap'))
     await until(() => phase() === 'listening', 'listening again after a tap')
     // Stop that recording without speech: the app says it heard nothing.

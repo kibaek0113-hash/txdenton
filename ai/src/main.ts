@@ -11,7 +11,7 @@ import {
 import { Conversation, MAX_CONTEXT_TURNS, parseTurns, serializeTurns } from './conversation'
 import { AutoClearTimer, autoClearLabel } from './autoclear'
 import { bodyGeometry, connectGlasses } from './glasses'
-import { EMPTY_LENS, buildAnswerDoc, lensPages, lensStatus, pageTag, pageText } from './lens'
+import { EMPTY_LENS, buildAnswerDoc, buildFullLensText, lensStatus } from './lens'
 import { Recorder, trimTrailingSilence } from './recorder'
 import {
   SETTINGS_KEY,
@@ -136,7 +136,7 @@ export function parseLastAnswer(raw: string | null | undefined): AskResult | nul
 /**
  * Puts the saved conversation and last answer back on the phone. The lens stays
  * empty (it is a glance, not a screen to come back to), and a double tap on the
- * glasses brings the same answer up from its first page.
+ * glasses brings the same answer up again (1.0.8: one scrollable body).
  */
 async function restoreSession(): Promise<void> {
   const [historyRaw, answerRaw] = await Promise.all([readSaved(HISTORY_KEY), readSaved(LAST_ANSWER_KEY)])
@@ -163,8 +163,7 @@ let settings = await loadSettings()
 const geo = bodyGeometry()
 const lensGeo = { maxWidth: geo.maxWidth, maxLines: geo.maxLines, measure: getTextWidth }
 
-let pages: string[] = [EMPTY_LENS]
-let pageIndex = 0
+let answerLensText = ''
 let lensStatusText = ''
 let lensBody = ''
 let phase: ui.Phase = 'idle'
@@ -177,7 +176,7 @@ let lastPcmAt = 0
 let micStartedAt = 0
 
 const HINT =
-  '안경 다리 한 번 톡: 말하기 · 두 번 톡: 답 접기/다시 보기(읽는 중엔 정지) · 답이 길면 위아래로 넘기기.'
+  '안경 다리 한 번 톡: 말하기 · 답이 뜬 뒤 한 번 톡: 또 묻기 · 안경테를 위아래로 쓸면 스크롤 · 두 번 톡: 답 접기(읽는 중엔 정지).'
 
 /** The lens while an answer is put away: it can be brought back with two taps. */
 const HIDDEN_LENS = '두 번 톡: 방금 답 다시 보기\n한 번 톡: 새 질문'
@@ -195,40 +194,18 @@ async function paintLens(statusText: string, body: string): Promise<void> {
   ui.previewLens(statusText, body)
 }
 
-async function showPage(): Promise<void> {
-  const more = pages.length > 1 && pageIndex < pages.length - 1
-  await paintLens(
-    lensStatus(['답변', pageTag(pageIndex, pages.length), more ? '탭·스크롤: 다음' : '탭: 또 묻기']),
-    pageText(pages, pageIndex),
-  )
-  // Every page the wearer is looking at (and every swipe or tap that brought
-  // them there) restarts the countdown to an empty lens.
+async function showAnswerLens(): Promise<void> {
+  // One overflowing body: Even G2 scrolls it itself on a temple swipe (1.0.8),
+  // so there is no page indicator and no page to turn.
+  await paintLens(lensStatus(['답변', '톡: 또 묻기', '쓸기: 스크롤']), answerLensText)
+  // Looking at the answer (and every swipe that scrolls it) restarts the
+  // countdown to an empty lens.
   if (phase === 'answer') armAutoClear()
 }
 
 async function showIdleLens(): Promise<void> {
-  pageIndex = 0
-  pages = [EMPTY_LENS]
+  answerLensText = ''
   await paintLens('Even AI', EMPTY_LENS)
-}
-
-async function nextPage(): Promise<void> {
-  if (pageIndex < pages.length - 1) {
-    pageIndex++
-    await showPage()
-    return
-  }
-  // Past the last page the same tap starts the next question.
-  await startListening()
-}
-
-/** One swipe: the previous (or next) page, and a fresh countdown. */
-async function turnPage(delta: number): Promise<void> {
-  const next = pageIndex + delta
-  if (next >= 0 && next < pages.length) pageIndex = next
-  // A swipe at the first or last page changes nothing but still means the
-  // wearer is reading, so the lens stays up for another full countdown.
-  await showPage()
 }
 
 // ── Auto-clear and putting the answer away ──────────────────────────────────
@@ -271,23 +248,20 @@ async function putAnswerAway(told: boolean): Promise<void> {
   }
 }
 
-/** Puts `lastAnswer` back on the lens, first page, with a fresh countdown. */
+/** Puts `lastAnswer` back on the lens, with a fresh countdown. */
 async function reopenAnswer(): Promise<void> {
   if (!lastAnswer) return
-  pages = lensPages(buildAnswerDoc(lastAnswer), lensGeo)
-  pageIndex = 0
+  answerLensText = buildFullLensText(buildAnswerDoc(lastAnswer), lensGeo)
   const meta = answerMeta(lastAnswer)
   setPhase('answer')
   ui.showAnswer(lastAnswer, meta)
   ui.setStatus('ok', meta)
-  ui.setAskNote(answerHint(pages.length))
-  await showPage()
+  ui.setAskNote(answerHint())
+  await showAnswerLens()
 }
 
-function answerHint(count: number): string {
-  return count > 1
-    ? '한 번 톡: 다음 장 · 안경 다리를 위아래로: 넘겨 보기 · 두 번 톡: 답 접기'
-    : '한 번 톡: 또 묻기 · 두 번 톡: 답 접기(다시 두 번: 다시 보기)'
+function answerHint(): string {
+  return '안경 다리 한 번 톡: 또 묻기 · 안경테를 위아래로 쓸기: 답 스크롤 · 두 번 톡: 답 접기(다시 두 번: 다시 보기)'
 }
 
 // ── Voice out ───────────────────────────────────────────────────────────────
@@ -652,13 +626,12 @@ async function ask(text: string, viaVoice: boolean): Promise<void> {
     saveHistory()
     saveLastAnswer()
     ui.renderLog(conversation.all())
-    pages = lensPages(buildAnswerDoc(answer), lensGeo)
-    pageIndex = 0
+    answerLensText = buildFullLensText(buildAnswerDoc(answer), lensGeo)
     ui.showAnswer(answer, meta)
-    ui.setAskNote(answerHint(pages.length))
+    ui.setAskNote(answerHint())
     ui.setStatus('ok', meta)
     setPhase('answer')
-    await showPage()
+    await showAnswerLens()
     if (settings.ttsOn) speakAnswer(answer)
     else ui.setTtsBusy(false)
   } catch (e) {
@@ -692,7 +665,8 @@ glasses.onInput((input) => {
   if (input === 'tap') {
     if (phase === 'listening') void finishListening()
     else if (phase === 'thinking') return
-    else if (phase === 'answer') void nextPage()
+    // On an answer one tap starts the next question (1.0.8): the answer is a
+    // single scrollable body now, so there is no page left to turn.
     else void startListening()
   } else if (input === 'doubleTap') {
     // A double tap is 정지 while the answer is in the earphone (1.0.3): the phone
@@ -708,8 +682,11 @@ glasses.onInput((input) => {
     if (phase === 'answer') void putAnswerAway(false)
     else if (lastAnswer && (phase === 'idle' || phase === 'error')) void reopenAnswer()
   } else if (input === 'scrollUp' || input === 'scrollDown') {
-    // A swipe on the temple (or the R1 ring) turns the lens page both ways.
-    if (phase === 'answer') void turnPage(input === 'scrollDown' ? 1 : -1)
+    // A temple swipe (or the R1 ring) scrolls the overflowing body inside the
+    // glasses firmware (1.0.8); the state is already on screen. The event only
+    // says the wearer is reading — and that they are at the top or the bottom —
+    // so the countdown to an empty lens starts over.
+    if (phase === 'answer') armAutoClear()
   } else if (input === 'foregroundExit') {
     void cancelListening()
     // MacroDroid speaks through the phone itself, so a locked screen does not

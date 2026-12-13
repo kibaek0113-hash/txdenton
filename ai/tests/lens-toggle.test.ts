@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
 // 1.0.6: a double tap toggles the answer on the lens (and is still 정지 while the
-// answer is in the earphone), the lens empties itself after the wearer's time,
-// and a swipe turns the page both ways. The phone's answer card, the log and
-// `lastAnswer` must survive all of it — only the lens is emptied.
+// answer is in the earphone), and the lens empties itself after the wearer's time.
+// 1.0.8: the answer goes to the lens as one overflowing body, so Even G2 scrolls
+// it natively on a temple swipe; the app only restarts the countdown then.
+// The phone's answer card, the log and `lastAnswer` must survive all of it — only
+// the lens is emptied.
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -13,6 +15,8 @@ const bridge = vi.hoisted(() => ({
   status: '',
   body: '',
   pages: 0,
+  /** How many times the body was written: a swipe must not repaint it. */
+  bodyWrites: 0,
   audioCbs: [] as ((pcm: Uint8Array) => void)[],
   inputCbs: [] as ((i: GlassesInput) => void)[],
 }))
@@ -39,6 +43,7 @@ vi.mock('../src/glasses', async () => {
       bridge.status = status
       bridge.body = body
       bridge.pages++
+      bridge.bodyWrites++
       return true
     },
     async setStatus(text: string) {
@@ -46,6 +51,7 @@ vi.mock('../src/glasses', async () => {
     },
     async setBody(text: string) {
       bridge.body = text
+      bridge.bodyWrites++
     },
     async startMic() {
       return { ok: true, via: 'bridge' }
@@ -149,6 +155,7 @@ describe('the lens answer toggle and auto-clear', () => {
     bridge.status = ''
     bridge.body = ''
     bridge.pages = 0
+    bridge.bodyWrites = 0
     bridge.audioCbs = []
     bridge.inputCbs = []
     answer.lines = ['낮에는 27도예요', '저녁엔 22도예요', '얇은 긴팔이 좋아요']
@@ -246,29 +253,39 @@ describe('the lens answer toggle and auto-clear', () => {
     expect(lensBody()).toContain('두 번 톡')
   })
 
-  it('turns pages both ways on a swipe and restarts the countdown', async () => {
+  it('sends the whole answer as one body and leaves scrolling to the glasses', async () => {
     answer.lines = Array.from({ length: 12 }, (_, i) => `줄 ${i + 1}이에요`)
     await boot({ ttsOn: false })
     await settle()
     askTyped('목록 알려줘')
     await settle()
     expect(phase()).toBe('answer')
-    const first = lensBody()
-    expect(bridge.status).toContain('1/2')
 
+    // One piece, not one-screen pages: title, every line and the spoken part,
+    // taller than the nine lines the lens shows at once — so the firmware has
+    // something to scroll (1.0.8).
+    const body = lensBody()
+    expect(body.split('\n').length).toBeGreaterThan(9)
+    expect(body).toContain('다낭은 지금 선선해요')
+    expect(body).toContain('· 줄 1이에요')
+    expect(body).toContain('· 줄 12이에요')
+    expect(body).toContain('얇은 긴팔')
+    expect(body.length).toBeLessThanOrEqual(950)
+    expect(bridge.status).toContain('답변')
+    expect(bridge.status).toContain('쓸기: 스크롤')
+    expect(bridge.status).not.toContain('1/')
+
+    // A swipe is the glasses scrolling that body, not a page turn: nothing is
+    // repainted, and the countdown to an empty lens starts over.
+    const writes = bridge.bodyWrites
     tap('scrollDown')
     await settle()
-    const second = lensBody()
-    expect(second).not.toBe(first)
-    expect(bridge.status).toContain('2/2')
-
-    // Scrolling back shows the first page again.
     tap('scrollUp')
     await settle()
-    expect(lensBody()).toBe(first)
-    expect(bridge.status).toContain('1/2')
+    expect(bridge.bodyWrites).toBe(writes)
+    expect(lensBody()).toBe(body)
+    expect(phase()).toBe('answer')
 
-    // A swipe is reading: the countdown starts over.
     await vi.advanceTimersByTimeAsync(20_000)
     tap('scrollDown')
     await settle()

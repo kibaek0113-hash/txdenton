@@ -35,11 +35,12 @@ export type GlassesInput =
   | 'scrollDown'
   | 'foregroundExit'
   | 'foregroundEnter'
-// 'tap'            one tap on the temple or the R1 ring: ask, or turn the page
+// 'tap'            one tap on the temple or the R1 ring: ask, or ask again
 // 'doubleTap'      two quick taps: 정지 while an answer is being read; otherwise
 //                  put the answer away on the lens, or bring it back (1.0.6)
-// 'scrollUp' / 'scrollDown'  a swipe on the temple or the R1 ring (1.0.6): the
-//                  previous / next lens page
+// 'scrollUp' / 'scrollDown'  a swipe on the temple or the R1 ring: the glasses
+//                  firmware scrolls the answer itself (1.0.8); the event marks
+//                  the top / bottom edge so the answer stays up while read
 // 'foregroundExit' / 'foregroundEnter'  the app leaving / returning to screen
 
 /** Result of opening a microphone, including which route actually works. */

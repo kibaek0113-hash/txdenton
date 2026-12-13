@@ -4,9 +4,12 @@ import { bodyGeometry } from '../src/glasses'
 import {
   EMPTY_LENS,
   HANG,
+  LENS_TEXT_MAX,
   MAX_TITLE_LINES,
   bulletLines,
   buildAnswerDoc,
+  buildFullLensText,
+  clampLensText,
   lensPages,
   lensStatus,
   pageTag,
@@ -163,6 +166,75 @@ describe('page handling', () => {
   it('joins the status parts and drops empty ones', () => {
     expect(lensStatus(['듣는 중', undefined, '탭하면 질문'])).toBe('듣는 중 · 탭하면 질문')
     expect(lensStatus(['답변 · 2/3'])).toBe('답변 · 2/3')
+  })
+})
+
+describe('buildFullLensText (1.0.8)', () => {
+  it('sends the headline, every line and the spoken part as one body', () => {
+    const doc = buildAnswerDoc({
+      headline: '다낭 선크림',
+      lines: ['빅C에 한국 브랜드가 많아요', '약국에서 SPF 50을 살 수 있어요'],
+      detail: '빅C 마트와 약국 어디서나 살 수 있어요. 편의점은 조금 비싸요.',
+    })
+    const text = buildFullLensText(doc, real())
+    expect(text.split('\n')[0]).toBe('다낭 선크림')
+    expect(text).toContain('· 빅C에 한국 브랜드가 많아요')
+    expect(text).toContain('· 약국에서 SPF 50을 살 수 있어요')
+    expect(text).toContain('편의점은 조금 비싸요')
+    // The short lines come before the spoken part.
+    expect(text.indexOf('· 약국에서')).toBeLessThan(text.indexOf('편의점은 조금'))
+  })
+
+  it('keeps a long answer whole long enough to overflow the lens', () => {
+    const doc = buildAnswerDoc({
+      headline: '오늘 할 일',
+      lines: Array.from({ length: 14 }, (_, i) => `${i + 1}번째 할 일이에요`),
+      detail: '',
+    })
+    const text = buildFullLensText(doc, real())
+    const lines = text.split('\n')
+    // More lines than the nine the container shows at once: the firmware has
+    // something to scroll instead of a page that already fits.
+    expect(lines.length).toBeGreaterThan(9)
+    expect(text).toContain('· 14번째 할 일이에요')
+  })
+
+  it('does not cut a long line at three lens lines like a page does', () => {
+    const long = '가'.repeat(200) + ' 끝'
+    expect(bulletLines(long, real()).length).toBeLessThanOrEqual(3)
+    const text = buildFullLensText({ title: '', lines: [long] }, real())
+    expect(text).toContain('끝')
+    expect(text.split('\n').length).toBeGreaterThan(3)
+  })
+
+  it('stays under 950 characters, keeping whole lines and marking the cut', () => {
+    const doc = buildAnswerDoc({
+      headline: '아주 긴 답',
+      lines: Array.from({ length: 40 }, (_, i) => `아주 긴 줄 ${i + 1}번이에요`),
+      detail: '설명도 아주 길어요. '.repeat(40),
+    })
+    const text = buildFullLensText(doc, real())
+    expect(text.length).toBeLessThanOrEqual(LENS_TEXT_MAX)
+    expect(LENS_TEXT_MAX).toBeLessThanOrEqual(950)
+    expect(text.endsWith('…')).toBe(true)
+    for (const line of text.split('\n')) expect(getTextWidth(line)).toBeLessThanOrEqual(560)
+  })
+
+  it('repeats no detail when the answer has no short lines', () => {
+    const doc = buildAnswerDoc({
+      headline: '답',
+      lines: [],
+      detail: '첫 문장이에요. 둘째 문장이에요.',
+    })
+    const text = buildFullLensText(doc, real())
+    expect(text.match(/첫 문장이에요/g)).toHaveLength(1)
+  })
+
+  it('is empty for an empty document, and clamps without a line break', () => {
+    expect(buildFullLensText({ title: '', lines: [] }, real())).toBe('')
+    const one = clampLensText('가'.repeat(1200), 100)
+    expect(one.length).toBe(100)
+    expect(one.endsWith('…')).toBe(true)
   })
 })
 

@@ -276,7 +276,7 @@ export function setPhase(phase: Phase): void {
     sub.textContent = '잠시만요'
   } else if (phase === 'answer') {
     label.textContent = '또 물어보기'
-    sub.textContent = '톡: 다음 장 · 위아래로: 넘기기 · 두 번: 접기'
+    sub.textContent = '톡: 또 묻기 · 쓸기: 위아래 스크롤 · 두 번: 접기'
   } else if (phase === 'error') {
     label.textContent = '다시 말해 보기'
     sub.textContent = '문제는 위에 적어 뒀어요'
