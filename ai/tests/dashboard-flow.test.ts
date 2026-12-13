@@ -14,6 +14,11 @@ import { clearWeatherCache } from '../src/weather'
 const bridge = vi.hoisted(() => ({
   status: '',
   body: '',
+  left: '',
+  right: '',
+  layout: '',
+  texts: {} as Record<number, string>,
+  bodyWrites: 0,
   pages: 0,
   mic: '',
   audioCbs: [] as ((pcm: Uint8Array) => void)[],
@@ -38,17 +43,25 @@ vi.mock('../src/glasses', async () => {
         /* ignore */
       }
     },
-    async createPage(status: string, body: string) {
-      bridge.status = status
-      bridge.body = body
+    async setPage(layout: string, texts: Record<number, string>) {
+      bridge.layout = layout
+      bridge.texts = texts
+      bridge.status = texts[1] ?? ''
+      bridge.body = texts[2] ?? ''
+      bridge.left = texts[3] ?? ''
+      bridge.right = texts[4] ?? ''
       bridge.pages++
+      bridge.bodyWrites++
       return true
     },
-    async setStatus(text: string) {
-      bridge.status = text
-    },
-    async setBody(text: string) {
-      bridge.body = text
+    async setText(id: number, _name: string, text: string) {
+      bridge.texts = { ...bridge.texts, [id]: text }
+      if (id === 1) bridge.status = text
+      else if (id === 2) {
+        bridge.body = text
+        bridge.bodyWrites++
+      } else if (id === 3) bridge.left = text
+      else if (id === 4) bridge.right = text
     },
     async startMic(source: string) {
       bridge.mic = source
@@ -212,6 +225,10 @@ const STOCK_LIST = ['삼성전자(005930.KS)@56000', 'HLB(028300.KQ)', '엔비�
 beforeEach(() => {
   bridge.status = ''
   bridge.body = ''
+  bridge.left = ''
+  bridge.right = ''
+  bridge.layout = ''
+  bridge.texts = {}
   bridge.pages = 0
   bridge.mic = ''
   bridge.audioCbs = []
@@ -229,18 +246,28 @@ afterEach(() => {
 })
 
 describe('the idle dashboard on the lens', () => {
-  it('shows the clock and the sky, the stocks with my return, and both rates', async () => {
-    await boot({ dashStocks: STOCK_LIST })
-    await waitFor(() => bridge.body.includes('맑음 28도'), 'the dashboard with its weather')
+  /** The dashboard is up when the right column has the wearer's stocks. */
+  const dashboardUp = () => bridge.layout === 'cols2' && bridge.right.includes('삼성전자')
 
-    const lines = bridge.body.split('\n')
-    expect(lines[0]).toMatch(/^\d{2}:\d{2} · 다낭 맑음 28도$/)
-    expect(lines).toContain('삼성전자 55,200원 (-1.2%) | 내 -1.4%')
-    expect(lines).toContain('HLB 26,950원 (-4.3%)')
-    expect(lines).toContain('엔비디아 $135.20 (-1.8%) | 내 -0.2%')
-    expect(lines).toContain('코스피 2,480.54 (-0.7%)')
-    expect(lines).toContain('달러 1,324.5원 · 100동 5.09원')
-    expect(bridge.status).toContain('시세')
+  it('splits the lens in two: clock, date, sky and rates left, stocks right', async () => {
+    await boot({ dashStocks: STOCK_LIST })
+    await waitFor(dashboardUp, 'the two-column dashboard')
+    await waitFor(() => bridge.left.includes('맑음 28°'), 'the weather in the left column')
+
+    const left = bridge.left.split('\n')
+    expect(left[0]).toMatch(/^\d{2}:\d{2}$/)
+    expect(left[1]).toMatch(/^12\.\d{1,2} \([일월화수목금토]\)$/)
+    expect(left[2]).toMatch(/^다낭 맑음 28°$/)
+    expect(left[3]).toBe('$ 1,325원')
+    expect(left[4]).toBe('100동 5.09원')
+
+    const right = bridge.right.split('\n')
+    expect(right[0]).toBe('삼성전자 55,200 ▼1.2% 내 -1.4%')
+    expect(right[1]).toBe('HLB 26,950 ▼4.3%')
+    expect(right[2]).toBe('엔비디아 $135.20 ▼1.8% 내 -0.2%')
+    expect(right[3]).toBe('코스피 2,480.54 ▼0.7%')
+
+    expect(bridge.status).toBe('시세 · 두 번 톡: 접기')
     expect(phase()).toBe('idle')
 
     // The phone says the same, with the average price spelled out.
@@ -251,25 +278,105 @@ describe('the idle dashboard on the lens', () => {
     expect(rows[0].textContent).toContain('내 -1.4%')
     expect(rows[0].textContent).toContain('평단 56,000원')
 
+    // The phone's preview draws the same two boxes in the same places.
+    const preview = document.getElementById('lens-preview')!
+    expect(preview.dataset.layout).toBe('cols2')
+    const boxes = [...preview.querySelectorAll<HTMLElement>('.lens-box')]
+    expect(boxes.map((b) => b.style.width)).toEqual(['172px', '396px', '576px'])
+    expect(boxes[0].textContent).toContain('다낭')
+    expect(boxes[1].textContent).toContain('▼1.2%')
+
     // Only the symbols were asked for: the purchase prices stayed on the device.
     expect(net.quoteUrls.length).toBeGreaterThan(0)
     const asked = new URL(net.quoteUrls[0])
     expect(asked.searchParams.get('symbols')).toBe('005930.KS,028300.KQ,NVDA,^KS11')
     expect(net.quoteUrls[0]).not.toContain('56000')
     expect(net.quoteUrls[0]).not.toContain('135.5')
-    expect(document.querySelector<HTMLTextAreaElement>('#set-stocks')?.value).toBe(STOCK_LIST)
   })
 
-  it('keeps the lens blank when the wearer turns it off, and brings it back with the switch', async () => {
-    await boot({ dashOn: false, dashStocks: STOCK_LIST })
-    await waitFor(() => bridge.body.includes('안경 다리를 톡 누르고'), 'the blank lens')
+  it('folds to a clear lens on a double tap, and unfolds on the next one', async () => {
+    await boot({ dashStocks: STOCK_LIST })
+    await waitFor(dashboardUp, 'the two-column dashboard')
+
+    tap('doubleTap')
+    await waitFor(() => bridge.layout === 'blank', 'the folded lens')
+    expect(bridge.texts[2]).toBe('')
+    expect(bridge.body).toBe('')
+    expect(phase()).toBe('idle')
+
+    // Folded is folded: no price tick, no clock, nothing.
+    expect(bridge.texts[2]).toBe('')
+
+    tap('doubleTap')
+    await waitFor(dashboardUp, 'the dashboard back again')
+  })
+
+  it('folds from the phone too: 🧹 지금 안경 비우기 clears the dashboard', async () => {
+    await boot({ dashStocks: STOCK_LIST })
+    await waitFor(dashboardUp, 'the two-column dashboard')
+    document.querySelector<HTMLButtonElement>('#clear-lens-btn')!.click()
+    await waitFor(() => bridge.layout === 'blank', 'the lens cleared from the phone')
+    expect(bridge.body).toBe('')
+
+    // And the lens comes back the same way it went away.
+    tap('doubleTap')
+    await waitFor(dashboardUp, 'the dashboard back')
+  })
+
+  it('still asks when the wearer taps while folded, and folds back when done', async () => {
+    vi.useFakeTimers()
+    await boot({ dashStocks: STOCK_LIST })
+    await tickUntil(dashboardUp, 'the two-column dashboard')
+    tap('doubleTap')
+    await tickUntil(() => bridge.layout === 'blank', 'the folded lens')
+
+    const input = document.querySelector('#ask-input') as HTMLInputElement
+    input.value = '다낭 날씨 어때?'
+    document.querySelector('#ask-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await settle()
+    expect(bridge.layout).toBe('page')
+    expect(bridge.body).toContain('낮에는 27도예요')
+
+    // The answer put away returns to the folded lens, not to the dashboard.
+    tap('doubleTap')
+    await settle()
+    expect(bridge.layout).toBe('blank')
+    expect(bridge.body).toBe('')
+  })
+
+  it('keeps the lens blank when the wearer turns the dashboard off, and brings it back', async () => {
+    await boot({ dashMode: 'off', dashStocks: STOCK_LIST })
+    await waitFor(() => bridge.body.includes('안경 다리를 톡 누르고'), 'the invitation')
+    expect(bridge.layout).toBe('page')
     expect(net.quoteUrls).toHaveLength(0)
 
-    document.querySelector<HTMLInputElement>('#set-dash')!.checked = true
-    document.querySelector<HTMLInputElement>('#set-dash')!.dispatchEvent(new Event('change', { bubbles: true }))
-    await waitFor(() => bridge.body.includes('삼성전자'), 'the dashboard after the switch')
+    const mode = document.querySelector<HTMLSelectElement>('#set-dash-mode')!
+    mode.value = 'cols2'
+    mode.dispatchEvent(new Event('change', { bubbles: true }))
+    await waitFor(dashboardUp, 'the dashboard after the switch')
     const saved = JSON.parse(localStorage.getItem('even-ai-voice.settings.v1') ?? '{}')
-    expect(saved.dashOn).toBe(true)
+    expect(saved.dashMode).toBe('cols2')
+  })
+
+  it('draws the slim strip at the top or the bottom, three lines and nothing else', async () => {
+    await boot({ dashMode: 'slimTop', dashStocks: STOCK_LIST })
+    await waitFor(
+      () => bridge.layout === 'slimTop' && bridge.body.includes('삼성전자') && bridge.body.includes('맑음 28°'),
+      'the slim strip with its weather',
+    )
+    let lines = bridge.body.split('\n')
+    expect(lines).toHaveLength(3)
+    expect(lines[0]).toMatch(/^\d{2}:\d{2} · 다낭 맑음 28° · \$1,325 · 100동 5\.09$/)
+    expect(lines[1]).toContain('삼성전자')
+    expect(lines[1]).toContain(' · ')
+    expect(bridge.status).toBe('')
+
+    const mode = document.querySelector<HTMLSelectElement>('#set-dash-mode')!
+    mode.value = 'slimBottom'
+    mode.dispatchEvent(new Event('change', { bubbles: true }))
+    await waitFor(() => bridge.layout === 'slimBottom', 'the strip moved to the bottom')
+    lines = bridge.body.split('\n')
+    expect(lines).toHaveLength(3)
   })
 
   it('refreshes the quotes when the wearer comes back to the screen', async () => {
@@ -294,12 +401,13 @@ describe('an important notification taking the lens', () => {
   it('pops up for the chosen seconds and then gives the lens back', async () => {
     vi.useFakeTimers()
     await boot({ dashStocks: STOCK_LIST, notifyOn: true, notifySec: 5, notifyToken: 'testtoken1234567890' })
-    await tickUntil(() => bridge.body.includes('삼성전자'), 'the dashboard')
+    await tickUntil(() => bridge.right.includes('삼성전자'), 'the dashboard')
     expect(net.pollUrls.length).toBeGreaterThan(0)
 
     net.inbox.push(NOTIFY)
     await vi.advanceTimersByTimeAsync(NOTIFY_POLL_MS)
     await settle()
+    expect(bridge.layout).toBe('page')
     expect(bridge.body).toContain('[알림 · 카카오톡] 엄마')
     expect(bridge.body).toContain('보고 싶다')
     expect(bridge.body).not.toContain('삼성전자')
@@ -308,7 +416,8 @@ describe('an important notification taking the lens', () => {
     // Five seconds later the dashboard is back, by itself.
     await vi.advanceTimersByTimeAsync(5000)
     await settle()
-    expect(bridge.body).toContain('삼성전자 55,200원')
+    expect(bridge.layout).toBe('cols2')
+    expect(bridge.right).toContain('삼성전자 55,200')
     expect(bridge.status).toContain('시세')
 
     // And the phone keeps the notification.
@@ -320,7 +429,7 @@ describe('an important notification taking the lens', () => {
   it('waits for the answer to be put away instead of cutting it off', async () => {
     vi.useFakeTimers()
     await boot({ dashStocks: STOCK_LIST, notifyOn: true, notifySec: 5, notifyToken: 'testtoken1234567890' })
-    await tickUntil(() => bridge.body.includes('삼성전자'), 'the dashboard')
+    await tickUntil(() => bridge.right.includes('삼성전자'), 'the dashboard')
     const input = document.querySelector('#ask-input') as HTMLInputElement
     input.value = '다낭 날씨 어때?'
     document.querySelector('#ask-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
@@ -342,7 +451,7 @@ describe('an important notification taking the lens', () => {
 
     await vi.advanceTimersByTimeAsync(5000)
     await settle()
-    expect(bridge.body).toContain('삼성전자 55,200원')
+    expect(bridge.right).toContain('삼성전자 55,200')
   })
 
   it('does not ask the relay when the wearer has not turned notifications on', async () => {

@@ -13,6 +13,11 @@ import { narrationFor } from '../src/ask'
 const bridge = vi.hoisted(() => ({
   status: '',
   body: '',
+  left: '',
+  right: '',
+  layout: '',
+  texts: {} as Record<number, string>,
+  bodyWrites: 0,
   pages: 0,
   inputCbs: [] as ((i: GlassesInput) => void)[],
 }))
@@ -45,17 +50,25 @@ vi.mock('../src/glasses', async () => {
         /* ignore */
       }
     },
-    async createPage(status: string, body: string) {
-      bridge.status = status
-      bridge.body = body
-      bridge.pages += 1
+    async setPage(layout: string, texts: Record<number, string>) {
+      bridge.layout = layout
+      bridge.texts = texts
+      bridge.status = texts[1] ?? ''
+      bridge.body = texts[2] ?? ''
+      bridge.left = texts[3] ?? ''
+      bridge.right = texts[4] ?? ''
+      bridge.pages++
+      bridge.bodyWrites++
       return true
     },
-    async setStatus(text: string) {
-      bridge.status = text
-    },
-    async setBody(text: string) {
-      bridge.body = text
+    async setText(id: number, _name: string, text: string) {
+      bridge.texts = { ...bridge.texts, [id]: text }
+      if (id === 1) bridge.status = text
+      else if (id === 2) {
+        bridge.body = text
+        bridge.bodyWrites++
+      } else if (id === 3) bridge.left = text
+      else if (id === 4) bridge.right = text
     },
     async startMic() {
       return { ok: true, via: 'bridge' }
@@ -148,7 +161,7 @@ beforeAll(async () => {
   )
   document.body.innerHTML = bodyHtml
   await import('../src/main')
-  await until(() => bridge.pages === 1, 'the glasses page')
+  await until(() => bridge.pages >= 1, "the glasses page")
 })
 
 describe('MacroDroid reading and the double-tap stop', () => {

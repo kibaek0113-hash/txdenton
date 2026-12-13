@@ -710,6 +710,38 @@ async function testQuoteLocal(base, upstream) {
     return r.json.quotes.map((q) => `${q.label} ${q.price}`).join(', ');
   });
 
+  await check('1.1.1: 이름·코드만 보내도 종목을 찾는다 (삼성전자 · nvda · 코스피)', async () => {
+    const names = encodeURIComponent('삼성전자,nvda,코스피');
+    const r = await call(base, `?action=quote&symbols=${names}&nocache=1`);
+    assert.equal(r.status, 200, r.text);
+    assert.deepEqual(
+      r.json.quotes.map((q) => q.symbol),
+      ['005930.KS', 'NVDA', '^KS11'],
+    );
+    assert.deepEqual(
+      r.json.quotes.map((q) => q.label),
+      ['삼성전자', '엔비디아', '코스피'],
+    );
+    assert.equal(r.json.quotes[0].price, 55200);
+    return r.json.quotes.map((q) => `${q.label} ${q.price}`).join(', ');
+  });
+
+  await check('1.1.1: 6자리 코드는 KOSPI → 없으면 KOSDAQ(.KQ)로 다시 찾는다', async () => {
+    const r = await call(base, '?action=quote&symbols=028300&nocache=1');
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.quotes[0].symbol, '028300.KS', '앱의 줄과 맞도록 요청한 심볼 그대로');
+    assert.equal(r.json.quotes[0].ok, true, JSON.stringify(r.json.quotes[0]));
+    assert.equal(r.json.quotes[0].label, 'HLB');
+    assert.equal(r.json.quotes[0].price, 26950);
+    return '028300 → 028300.KS 실패 → 028300.KQ 가격';
+  });
+
+  await check('1.1.1: 모르는 한글 이름은 400 bad_symbol (조용히 엉뚱한 종목을 그리지 않는다)', async () => {
+    const r = await call(base, `?action=quote&symbols=${encodeURIComponent('없는종목')}`);
+    assert.equal(r.status, 400);
+    assert.equal(r.json.error, 'bad_symbol');
+  });
+
   await check('60초 캐시: 두 번째 호출은 upstream 을 부르지 않는다', async () => {
     const before = chartHits();
     const r = await call(base, '?action=quote&symbols=aapl,000660.ks');

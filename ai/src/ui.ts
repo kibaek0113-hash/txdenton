@@ -5,15 +5,28 @@ import { getTextWidth } from '@evenrealities/pretext'
 import { autoClearLabel, clampAutoClearSec } from './autoclear'
 import type { Turn } from './conversation'
 import type { QuoteSnapshot } from './dashboard'
-import { bodyGeometry } from './glasses'
+import {
+  LENS_W,
+  bodyGeometry,
+  lensContainers,
+  type LensLayout,
+} from './glasses'
 import { pageTag } from './lens'
 import { firstLine, notifySummary, notifyUrl, type NotifyItem } from './notify'
 import {
+  DASHBOARD_MODES,
+  DASHBOARD_MODE_LABELS,
+  KNOWN_LABELS,
+  MAX_STOCKS,
   formatPercent,
   formatPrice,
   fxLine,
+  isDashboardMode,
   parseStocks,
   profitPercent,
+  resolveSymbol,
+  serializeStocks,
+  type DashboardMode,
   type StockEntry,
 } from './stocks'
 import { clampTtsRate, hasKoreanVoice, speechAvailable, NO_TTS_TEXT, type TtsTestResult } from './tts'
@@ -75,12 +88,14 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
     $('#preview-note').hidden = false
     $<HTMLDetailsElement>('#lens-box').open = true
   }
+  // The picker's options come from the same table the lens uses, before the form
+  // is filled (a value with no option would silently become the first one).
+  fillModeOptions()
   fillForm(settings)
   syncSettings(settings)
   // The two new cards have something to say before the first refresh.
   showDashQuotes(parseStocks(settings.dashStocks), null)
   showNotifyList([])
-
   $('#mic-btn').addEventListener('click', () => handlers.onMic())
 
   const form = $<HTMLFormElement>('#ask-form')
@@ -137,24 +152,17 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
     handlers.onPrefs({ web })
   })
 
-  // 📈 대쉬보드: the switch, the stock list and the city save as they are edited
+  // 📈 대쉬보드: the shape, the stock rows and the city save as they are edited
   // (the list is typed on a phone, so there is no save button to forget).
-  $<HTMLInputElement>('#set-dash').addEventListener('change', (e) => {
-    const dashOn = (e.target as HTMLInputElement).checked
-    current = { ...current, dashOn }
-    setDashNote(dashOn ? '대기 화면에 시세를 띄워요.' : '대기 화면을 비워 둬요.')
-    handlers.onPrefs({ dashOn })
+  const modeSelect = $<HTMLSelectElement>('#set-dash-mode')
+  modeSelect.addEventListener('change', (e) => {
+    const value = (e.target as HTMLSelectElement).value
+    const dashMode: DashboardMode = isDashboardMode(value) ? value : 'cols2'
+    current = { ...current, dashMode }
+    setDashNote(dashMode === 'off' ? '대기 화면을 비워 둬요.' : '대기 화면에 시세를 띄워요.')
+    handlers.onPrefs({ dashMode })
   })
-  $<HTMLTextAreaElement>('#set-stocks').addEventListener('change', (e) => {
-    const dashStocks = (e.target as HTMLTextAreaElement).value
-    current = { ...current, dashStocks }
-    const entries = parseStocks(dashStocks)
-    setDashNote(
-      entries.length ? `${entries.length}종목 · 저장했어요` : '종목을 한 줄에 하나씩 넣어 주세요',
-      entries.length ? 'ok' : 'error',
-    )
-    handlers.onPrefs({ dashStocks })
-  })
+  $('#stock-add-btn').addEventListener('click', () => addStockRow())
   $<HTMLInputElement>('#set-dash-city').addEventListener('change', (e) => {
     const dashCity = (e.target as HTMLInputElement).value.trim()
     current = { ...current, dashCity }
@@ -246,6 +254,20 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
   setHeard(null)
 }
 
+/** The dashboard shapes, in the order the wearer reads them. */
+function fillModeOptions(): void {
+  const select = document.getElementById('set-dash-mode') as HTMLSelectElement | null
+  if (!select) return
+  select.replaceChildren(
+    ...DASHBOARD_MODES.map((mode) => {
+      const option = document.createElement('option')
+      option.value = mode
+      option.textContent = DASHBOARD_MODE_LABELS[mode]
+      return option
+    }),
+  )
+}
+
 function silenceLabel(ms: number): string {
   const s = (ms / 1000).toFixed(1).replace('.0', '')
   return `말이 끝난 뒤 ${s}초 쉬면 보내기`
@@ -271,14 +293,14 @@ function fillForm(s: Settings): void {
   $<HTMLInputElement>('#set-tts-webhook').value = s.ttsWebhookUrl
   $<HTMLSelectElement>('#set-auto-clear').value = String(clampAutoClearSec(s.autoClearSec))
   setAutoClearNote(s.autoClearSec)
-  $<HTMLInputElement>('#set-dash').checked = s.dashOn
-  $<HTMLTextAreaElement>('#set-stocks').value = s.dashStocks
+  $<HTMLSelectElement>('#set-dash-mode').value = s.dashMode
+  renderStockRows(parseStocks(s.dashStocks))
   $<HTMLInputElement>('#set-dash-city').value = s.dashCity
   $<HTMLInputElement>('#set-notify').checked = s.notifyOn
   $<HTMLSelectElement>('#set-notify-sec').value = String(s.notifySec)
   $<HTMLInputElement>('#set-relay').value = s.relayUrl
   syncNotifySecret(s)
-  setDashNote(s.dashOn ? '' : '대기 화면을 비워 둬요.')
+  setDashNote(s.dashMode === 'off' ? '대기 화면을 비워 둬요.' : '')
 }
 
 /** Reflects settings that another part of the app changed (load, save, model swap). */
@@ -523,12 +545,56 @@ function flash(sel: string, text: string): void {
   }, 3000)
 }
 
-/** Draws the current lens page in the preview box (browser/mirror view). */
-export function previewLens(status: string, body: string): void {
-  const s = document.querySelector('#lens-preview .lens-status')
-  const b = document.querySelector('#lens-preview .lens-body')
-  if (s) s.textContent = status
-  if (b) b.textContent = body
+/** Draws the current page in the preview box (browser/mirror view). */
+export function previewLens(layout: LensLayout, texts: Record<number, string>): void {
+  const canvas = lensCanvas()
+  if (!canvas) return
+  const lens = canvas.parentElement as HTMLElement
+  lens.dataset.layout = layout
+  canvas.replaceChildren(
+    ...lensContainers(layout).map((box) => {
+      const el = document.createElement('div')
+      el.className = 'lens-box'
+      el.dataset.id = String(box.id)
+      if (box.borderWidth) {
+        el.classList.add('bordered')
+        el.style.borderWidth = `${box.borderWidth}px`
+        el.style.borderRadius = `${box.borderRadius ?? 0}px`
+      }
+      if (box.textColor !== undefined && box.textColor <= 2) el.classList.add('dim')
+      el.style.left = `${box.x}px`
+      el.style.top = `${box.y}px`
+      el.style.width = `${box.width}px`
+      el.style.height = `${box.height}px`
+      el.style.padding = `${box.padding}px`
+      el.textContent = texts[box.id] ?? ''
+      return el
+    }),
+  )
+}
+
+/**
+ * The 576×288 lens drawn at its own size inside the phone's preview box and
+ * scaled down to fit it, so a box's position and width in the preview are the
+ * position and width the wearer sees.
+ */
+function lensCanvas(): HTMLElement | null {
+  const lens = document.getElementById('lens-preview')
+  if (!lens) return null
+  let canvas = lens.querySelector<HTMLElement>('.lens-canvas')
+  if (!canvas) {
+    canvas = document.createElement('div')
+    canvas.className = 'lens-canvas'
+    lens.append(canvas)
+    const fit = () => {
+      const scale = lens.clientWidth ? lens.clientWidth / LENS_W : 1
+      canvas!.style.transform = `scale(${scale})`
+    }
+    fit()
+    if (typeof ResizeObserver === 'function') new ResizeObserver(fit).observe(lens)
+    else window.addEventListener('resize', fit)
+  }
+  return canvas
 }
 
 /** Lens geometry the page builder needs (same numbers the glasses use). */
@@ -555,6 +621,147 @@ export function setDashNote(text: string, kind?: 'ok' | 'error'): void {
   const el = $('#dash-note')
   el.textContent = text
   el.dataset.kind = kind ?? ''
+}
+
+// ── 📈 종목 줄 편집기 (1.1.1) ──────────────────────────────────────────────
+// One row per stock: a name or code, an optional 평단, and a delete button. The
+// name is resolved as it is typed (`삼성전자` · `005930` · `NVDA`), so nobody has
+// to know about `.KS`/`.KQ` or parentheses. What is saved is still the same
+// `이름(심볼)@평단` text 1.1.0 stored, so an existing list opens unchanged.
+
+/** The name a row shows: the lens's own Korean name when there is one. */
+function rowName(entry: StockEntry): string {
+  return KNOWN_LABELS[entry.symbol] || entry.label
+}
+
+function stockRowEl(entry: StockEntry): HTMLElement {
+  const row = document.createElement('div')
+  row.className = 'stock-row'
+  if (entry.symbol) row.dataset.symbol = entry.symbol
+
+  const name = document.createElement('input')
+  name.className = 'stock-name'
+  name.type = 'text'
+  name.autocomplete = 'off'
+  name.spellcheck = false
+  name.placeholder = '삼성전자 · NVDA · 005930'
+  name.setAttribute('aria-label', '종목 이름 또는 코드')
+  name.value = rowName(entry)
+
+  const sym = document.createElement('span')
+  sym.className = 'stock-sym'
+
+  const avg = document.createElement('input')
+  avg.className = 'stock-avg'
+  avg.type = 'number'
+  avg.inputMode = 'decimal'
+  avg.min = '0'
+  avg.step = 'any'
+  avg.placeholder = '평단 (선택)'
+  avg.setAttribute('aria-label', '평단가 (선택)')
+  avg.value = entry.avgPrice > 0 ? String(entry.avgPrice) : ''
+
+  const del = document.createElement('button')
+  del.type = 'button'
+  del.className = 'stock-del'
+  del.textContent = '✕'
+  del.setAttribute('aria-label', `${rowName(entry) || '종목'} 삭제`)
+
+  row.append(name, sym, avg, del)
+
+  const showSymbol = () => {
+    const typed = name.value.trim()
+    const symbol = resolveSymbol(typed)
+    sym.dataset.kind = !symbol && typed ? 'error' : ''
+    sym.textContent = !typed ? '' : symbol ? (symbol === typed.toUpperCase() ? '' : symbol) : '찾지 못함'
+  }
+  showSymbol()
+  name.addEventListener('input', showSymbol)
+  name.addEventListener('change', () => saveStockRows())
+  avg.addEventListener('change', () => saveStockRows())
+  del.addEventListener('click', () => {
+    row.remove()
+    saveStockRows()
+  })
+  return row
+}
+
+/** The editor's contents, as saved entries plus the rows that could not resolve. */
+export function stockEntriesFromRows(rows: readonly { name: string; avg: string }[]): {
+  entries: StockEntry[]
+  unresolved: number
+} {
+  const entries: StockEntry[] = []
+  const seen = new Set<string>()
+  let unresolved = 0
+  for (const row of rows) {
+    const typed = row.name.trim()
+    if (!typed) continue
+    const symbol = resolveSymbol(typed)
+    if (!symbol) {
+      unresolved += 1
+      continue
+    }
+    if (seen.has(symbol)) continue
+    seen.add(symbol)
+    const price = Number(String(row.avg).replace(/[,\s원$]/g, ''))
+    const avgPrice = Number.isFinite(price) && price > 0 ? price : 0
+    entries.push({ symbol, label: KNOWN_LABELS[symbol] || typed.toUpperCase(), avgPrice })
+    if (entries.length >= MAX_STOCKS) break
+  }
+  return { entries, unresolved }
+}
+
+function readStockRowInputs(): { name: string; avg: string }[] {
+  return [...document.querySelectorAll<HTMLElement>('#stock-rows .stock-row')].map((row) => ({
+    name: row.querySelector<HTMLInputElement>('.stock-name')?.value ?? '',
+    avg: row.querySelector<HTMLInputElement>('.stock-avg')?.value ?? '',
+  }))
+}
+
+/** Saves what the rows say; a name it cannot resolve stops the save and says so. */
+function saveStockRows(): void {
+  const { entries, unresolved } = stockEntriesFromRows(readStockRowInputs())
+  updateStockAdd()
+  if (unresolved) {
+    setDashNote('종목을 찾지 못했어요. 코드(005930)나 티커(NVDA)로 넣어 주세요.', 'error')
+    return
+  }
+  const dashStocks = serializeStocks(entries)
+  current = { ...current, dashStocks }
+  setDashNote(
+    entries.length ? `${entries.length}종목 · 저장했어요` : '종목을 넣으면 대쉬보드에 떠요.',
+    entries.length ? 'ok' : undefined,
+  )
+  handlers.onPrefs({ dashStocks })
+  if (current.dashMode === 'off' && entries.length) {
+    setDashNote(`${entries.length}종목 · 저장했어요. 대쉬보드를 켜면 안경에 떠요.`, 'ok')
+  }
+}
+
+/** Fills the editor from saved settings (load, save, 새 대화). */
+export function renderStockRows(entries: readonly StockEntry[]): void {
+  const box = $('#stock-rows')
+  if (!box) return
+  box.replaceChildren(...entries.map((entry) => stockRowEl(entry)))
+  updateStockAdd()
+}
+
+function addStockRow(): void {
+  const box = $('#stock-rows')
+  if (!box || box.children.length >= MAX_STOCKS) return
+  const row = stockRowEl({ symbol: '', label: '', avgPrice: 0 })
+  box.append(row)
+  updateStockAdd()
+  row.querySelector<HTMLInputElement>('.stock-name')?.focus()
+}
+
+function updateStockAdd(): void {
+  const box = $('#stock-rows')
+  const btn = document.getElementById('stock-add-btn') as HTMLButtonElement | null
+  if (!box || !btn) return
+  btn.disabled = box.children.length >= MAX_STOCKS
+  btn.textContent = '＋ 종목 추가'
 }
 
 /** The line beside the notification card's title. */

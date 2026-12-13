@@ -5,7 +5,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AudioInputSource, OsEventTypeList, type EvenAppBridge } from '@evenrealities/even_hub_sdk'
-import { RealGlasses } from '../src/glasses'
+import { RealGlasses, type LensLayout } from '../src/glasses'
 
 function makeBridge(answers: Partial<Record<string, boolean>> = {}) {
   const calls: { on: boolean; source?: string }[] = []
@@ -20,7 +20,7 @@ function makeBridge(answers: Partial<Record<string, boolean>> = {}) {
     getLocalStorage: vi.fn(async () => ''),
     setLocalStorage: vi.fn(async () => {}),
     createStartUpPageContainer: vi.fn(async () => 0),
-    rebuildPageContainer: vi.fn(async () => 0),
+    rebuildPageContainer: vi.fn(async () => true),
     textContainerUpgrade: vi.fn(async () => {}),
     shutDownPageContainer: vi.fn(async () => {}),
   }
@@ -154,5 +154,118 @@ describe('temple and ring swipes', () => {
     handler({ textEvent: { eventType: OsEventTypeList.CLICK_EVENT } })
     handler({ sysEvent: { eventType: OsEventTypeList.DOUBLE_CLICK_EVENT } })
     expect(seen).toEqual(['tap', 'doubleTap'])
+  })
+})
+
+// 1.1.1: the lens is not one body any more. The idle dashboard needs three boxes
+// and a slim strip needs its own whole page, so the app creates once and rebuilds
+// when the shape changes — with the fields the SDK actually reads.
+describe('the page shapes (1.1.1)', () => {
+  type Model = {
+    containerTotalNum: number
+    textObject: Record<string, unknown>[]
+  }
+
+  async function paint(glasses: RealGlasses, layout: LensLayout, texts: Record<number, string>) {
+    return glasses.setPage(layout, texts)
+  }
+
+  it('creates the page once, then rebuilds it only when the shape changes', async () => {
+    const { bridge } = makeBridge()
+    const glasses = new RealGlasses(bridge as unknown as EvenAppBridge)
+    const create = bridge.createStartUpPageContainer as unknown as { mock: { calls: [Model][] } }
+    const rebuild = bridge.rebuildPageContainer as unknown as { mock: { calls: [Model][] } }
+
+    expect(await paint(glasses, 'page', { 1: '답변', 2: '낮에는 27도예요' })).toBe(true)
+    expect(create.mock.calls).toHaveLength(1)
+    expect(rebuild.mock.calls).toHaveLength(0)
+    const first = create.mock.calls[0][0]
+    expect(first.containerTotalNum).toBe(2)
+    expect(first.textObject[1]).toMatchObject({
+      containerID: 2,
+      containerName: 'body',
+      xPosition: 0,
+      yPosition: 34,
+      width: 576,
+      height: 254,
+      isEventCapture: 1,
+      content: '낮에는 27도예요',
+    })
+
+    // The same shape is not rebuilt at all: main.ts writes the one box instead,
+    // which is the call that keeps a price tick cheap (see the last test here).
+    await glasses.setText(2, 'body', '다른 답')
+    expect(rebuild.mock.calls).toHaveLength(0)
+
+    // A new shape rebuilds with all three boxes at once.
+    expect(
+      await paint(glasses, 'cols2', { 3: '11:40', 4: '삼성전자 175,900 ▼5.9%', 1: '시세 · 두 번 톡: 접기' }),
+    ).toBe(true)
+    expect(rebuild.mock.calls).toHaveLength(1)
+    const cols = rebuild.mock.calls[0][0]
+    expect(cols.containerTotalNum).toBe(3)
+    expect(cols.textObject.map((b) => [b.containerID, b.xPosition, b.yPosition, b.width, b.height])).toEqual([
+      [3, 0, 0, 172, 224],
+      [4, 180, 0, 396, 248],
+      [1, 0, 252, 576, 36],
+    ])
+    // One hairline border on the clock card, and exactly one box takes the tap.
+    expect(cols.textObject[0]).toMatchObject({ borderWidth: 1, borderRadius: 6, paddingLength: 6 })
+    expect(cols.textObject.map((b) => b.isEventCapture)).toEqual([0, 1, 0])
+    expect(cols.textObject[1].content).toBe('삼성전자 175,900 ▼5.9%')
+  })
+
+  it('gives the slim strip a page of its own, top or bottom, with no status bar', async () => {
+    const { bridge } = makeBridge()
+    let glasses = new RealGlasses(bridge as unknown as EvenAppBridge)
+    const rebuild = bridge.rebuildPageContainer as unknown as { mock: { calls: [Model][] } }
+    await paint(glasses, 'page', { 1: 'Even AI', 2: '' })
+
+    await paint(glasses, 'slimTop', { 2: '11:40 · 다낭 맑음 30°' })
+    expect(rebuild.mock.calls.at(-1)![0].containerTotalNum).toBe(1)
+    expect(rebuild.mock.calls.at(-1)![0].textObject[0]).toMatchObject({
+      xPosition: 0,
+      yPosition: 0,
+      width: 576,
+      height: 96,
+      isEventCapture: 1,
+      content: '11:40 · 다낭 맑음 30°',
+    })
+
+    glasses = new RealGlasses(bridge as unknown as EvenAppBridge)
+    await paint(glasses, 'slimBottom', { 2: '11:40 · 다낭 맑음 30°' })
+    const bottom = (bridge.createStartUpPageContainer as unknown as { mock: { calls: [Model][] } }).mock.calls.at(-1)![0]
+    expect(bottom.textObject[0]).toMatchObject({ yPosition: 192, height: 96 })
+  })
+
+  it('folds to one empty box that still takes the tap', async () => {
+    const { bridge } = makeBridge()
+    const glasses = new RealGlasses(bridge as unknown as EvenAppBridge)
+    const rebuild = bridge.rebuildPageContainer as unknown as { mock: { calls: [Model][] } }
+    await paint(glasses, 'cols2', { 3: '11:40', 4: '삼성전자', 1: '시세' })
+    await paint(glasses, 'blank', { 2: '' })
+    const folded = rebuild.mock.calls.at(-1)![0]
+    expect(folded.containerTotalNum).toBe(1)
+    expect(folded.textObject[0]).toMatchObject({
+      xPosition: 0,
+      yPosition: 0,
+      width: 576,
+      height: 288,
+      content: '',
+      isEventCapture: 1,
+    })
+  })
+
+  it('writes one box at a time once the shape is up', async () => {
+    const { bridge } = makeBridge()
+    const glasses = new RealGlasses(bridge as unknown as EvenAppBridge)
+    const upgrade = bridge.textContainerUpgrade as unknown as { mock: { calls: [{ containerID: number; containerName: string; content: string }][] } }
+    await paint(glasses, 'cols2', { 3: '11:40', 4: '삼성전자 175,900', 1: '시세' })
+    await glasses.setText(4, 'right', '삼성전자 175,900 ▼5.9%')
+    expect(upgrade.mock.calls.at(-1)![0]).toEqual({
+      containerID: 4,
+      containerName: 'right',
+      content: '삼성전자 175,900 ▼5.9%',
+    })
   })
 })

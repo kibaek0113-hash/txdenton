@@ -95,8 +95,8 @@ describe('parseSettings', () => {
     expect(parseSettings(JSON.stringify({ silenceMs: 1500 })).silenceMs).toBe(1500)
   })
 
-  it('starts 1.1.0 with the dashboard on, the brief’s four stocks and Da Nang', () => {
-    expect(DEFAULT_SETTINGS.dashOn).toBe(true)
+  it('starts 1.1.1 with the two-column dashboard, the brief’s four stocks and Da Nang', () => {
+    expect(DEFAULT_SETTINGS.dashMode).toBe('cols2')
     expect(DEFAULT_SETTINGS.dashStocks.split('\n')).toEqual([
       '삼성전자(005930.KS)',
       'HLB(028300.KQ)',
@@ -112,10 +112,10 @@ describe('parseSettings', () => {
     expect(DEFAULT_SETTINGS.notifyToken).toBe('')
   })
 
-  it('keeps the dashboard switch, the stock list and the secret the wearer chose', () => {
+  it('keeps the dashboard shape, the stock list and the secret the wearer chose', () => {
     const s = parseSettings(
       JSON.stringify({
-        dashOn: false,
+        dashMode: 'slimBottom',
         dashStocks: '삼성전자(005930.KS)@56000\nNVDA@135.5',
         dashCity: '하노이',
         notifyOn: true,
@@ -123,17 +123,28 @@ describe('parseSettings', () => {
         notifySec: 8,
       }),
     )
-    expect(s.dashOn).toBe(false)
+    expect(s.dashMode).toBe('slimBottom')
     expect(s.dashStocks).toBe('삼성전자(005930.KS)@56000\nNVDA@135.5')
     expect(s.dashCity).toBe('하노이')
     expect(s.notifyOn).toBe(true)
     expect(s.notifyToken).toBe('abcdefghijklmnopqrstuvwx')
     expect(s.notifySec).toBe(8)
-    // A 1.0.x blob has none of these: the dashboard is on, notifications off.
+    // A 1.0.x blob has none of these: the two-column dashboard, notifications off.
     const old = parseSettings(JSON.stringify({ groqKey: 'gsk_1' }))
-    expect(old.dashOn).toBe(true)
+    expect(old.dashMode).toBe('cols2')
     expect(old.dashStocks).toBe(DEFAULT_SETTINGS.dashStocks)
     expect(old.notifyOn).toBe(false)
+  })
+
+  it('moves 1.1.0’s dashboard switch to the new shape setting, and only once', () => {
+    // 1.1.0 saved dashOn: false for a wearer who turned the dashboard off.
+    expect(parseSettings(JSON.stringify({ dashOn: false })).dashMode).toBe('off')
+    expect(parseSettings(JSON.stringify({ dashOn: true })).dashMode).toBe('cols2')
+    expect(parseSettings(JSON.stringify({})).dashMode).toBe('cols2')
+    // A shape saved by 1.1.1 wins over the old flag.
+    expect(parseSettings(JSON.stringify({ dashOn: false, dashMode: 'slimTop' })).dashMode).toBe('slimTop')
+    // A nonsense value is not trusted.
+    expect(parseSettings(JSON.stringify({ dashMode: 'wide' })).dashMode).toBe('cols2')
   })
 
   it('accepts only a callable relay address, and a sane notification duration', () => {

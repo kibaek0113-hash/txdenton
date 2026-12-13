@@ -352,12 +352,48 @@ describe('phone screen', () => {
     expect(box.open).toBe(true)
   })
 
-  it('mirrors the lens page and knows the lens geometry', () => {
+  it('mirrors the lens page in its real 576×288 boxes, and knows the geometry', () => {
     mount()
-    previewLens('답변 · 2/3', '· 낮에는 27도예요')
-    expect(document.querySelector('#lens-preview .lens-status')?.textContent).toBe('답변 · 2/3')
-    expect(document.querySelector('#lens-preview .lens-body')?.textContent).toContain('27도')
+    previewLens('page', { 1: '답변 · 2/3', 2: '· 낮에는 27도예요' })
+    const boxes = [...document.querySelectorAll('#lens-preview .lens-canvas .lens-box')]
+    expect(boxes).toHaveLength(2)
+    expect(boxes[0].textContent).toBe('답변 · 2/3')
+    expect(boxes[1].textContent).toContain('27도')
     expect(lensGeometry().maxLines).toBe(9)
+  })
+
+  it('shows the two-column dashboard at the side-by-side positions the glass uses', () => {
+    mount()
+    previewLens('cols2', { 3: '11:40', 4: '삼성전자 175,900 ▼5.9%', 1: '시세 · 두 번 톡: 접기' })
+    const lens = document.getElementById('lens-preview')!
+    expect(lens.dataset.layout).toBe('cols2')
+    const boxes = [...lens.querySelectorAll<HTMLElement>('.lens-box')]
+    expect(boxes.map((b) => [b.style.left, b.style.top, b.style.width, b.style.height])).toEqual([
+      ['0px', '0px', '172px', '224px'],
+      ['180px', '0px', '396px', '248px'],
+      ['0px', '252px', '576px', '36px'],
+    ])
+    expect(boxes[1].textContent).toContain('▼5.9%')
+    expect(boxes[0].classList.contains('bordered')).toBe(true)
+  })
+
+  it('shows a slim strip at the top or the bottom, leaving the rest of the lens empty', () => {
+    mount()
+    previewLens('slimTop', { 2: '11:40 · 다낭 맑음 30° · $1,325 · 100동 5.09' })
+    let box = document.querySelector<HTMLElement>('#lens-preview .lens-box')!
+    expect([box.style.top, box.style.height]).toEqual(['0px', '96px'])
+
+    previewLens('slimBottom', { 2: '11:40 · 다낭 맑음 30° · $1,325 · 100동 5.09' })
+    box = document.querySelector<HTMLElement>('#lens-preview .lens-box')!
+    expect([box.style.top, box.style.height]).toEqual(['192px', '96px'])
+  })
+
+  it('draws nothing at all on a folded lens', () => {
+    mount()
+    previewLens('blank', { 2: '' })
+    const box = document.querySelector<HTMLElement>('#lens-preview .lens-box')!
+    expect(box.textContent).toBe('')
+    expect(box.classList.contains('bordered')).toBe(false)
   })
 })
 
@@ -470,21 +506,114 @@ const NOTIFY: NotifyItem = {
 }
 
 describe('the dashboard and notification cards', () => {
-  it('saves the stock list as it is edited, and says how many stocks it read', () => {
-    const { handlers } = mount()
-    const box = document.querySelector<HTMLTextAreaElement>('#set-stocks')!
-    box.value = '삼성전자(005930.KS)@56000\nNVDA@135.5'
-    box.dispatchEvent(new Event('change', { bubbles: true }))
-    expect(handlers.onPrefs).toHaveBeenCalledWith({ dashStocks: '삼성전자(005930.KS)@56000\nNVDA@135.5' })
-    expect(document.querySelector('#dash-note')?.textContent).toContain('2종목')
+  it('shows one clean row per saved stock, with its name, 평단 and a delete button', () => {
+    mount()
+    const rows = [...document.querySelectorAll<HTMLElement>('#stock-rows .stock-row')]
+    expect(rows).toHaveLength(4)
+    expect(rows[0].querySelector<HTMLInputElement>('.stock-name')?.value).toBe('삼성전자')
+    expect(rows[0].querySelector<HTMLInputElement>('.stock-avg')?.value).toBe('')
+    expect(rows[0].querySelector('.stock-sym')?.textContent).toBe('005930.KS')
+    expect(rows[3].querySelector('.stock-sym')?.textContent).toBe('^KS11')
+    expect(rows[0].querySelector('.stock-del')?.textContent).toBe('✕')
   })
 
-  it('turns the dashboard off and on, and the city it names', () => {
+  it('saves a typed name and 평단 as the same text 1.1.0 stored', () => {
     const { handlers } = mount()
-    const dash = document.querySelector<HTMLInputElement>('#set-dash')!
-    dash.checked = false
-    dash.dispatchEvent(new Event('change', { bubbles: true }))
-    expect(handlers.onPrefs).toHaveBeenCalledWith({ dashOn: false })
+    const rows = document.querySelectorAll<HTMLElement>('#stock-rows .stock-row')
+    const name = rows[0].querySelector<HTMLInputElement>('.stock-name')!
+    const avg = rows[0].querySelector<HTMLInputElement>('.stock-avg')!
+    name.value = '삼성전자'
+    name.dispatchEvent(new Event('input', { bubbles: true }))
+    avg.value = '56000'
+    avg.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(handlers.onPrefs).toHaveBeenCalledWith({
+      dashStocks: '삼성전자(005930.KS)@56000\nHLB(028300.KQ)\n엔비디아(NVDA)\n코스피(^KS11)',
+    })
+    expect(document.querySelector('#dash-note')?.textContent).toContain('4종목')
+  })
+
+  it('resolves a bare code or a US ticker as it is typed', () => {
+    const { handlers } = mount()
+    const rows = document.querySelectorAll<HTMLElement>('#stock-rows .stock-row')
+    const name = rows[0].querySelector<HTMLInputElement>('.stock-name')!
+    name.value = '028300'
+    name.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(rows[0].querySelector('.stock-sym')?.textContent).toBe('028300.KS')
+    name.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(handlers.onPrefs).toHaveBeenLastCalledWith({
+      dashStocks: '028300(028300.KS)\nHLB(028300.KQ)\n엔비디아(NVDA)\n코스피(^KS11)',
+    })
+
+    const nvda = rows[2].querySelector<HTMLInputElement>('.stock-name')!
+    nvda.value = 'TSLA'
+    nvda.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(rows[2].querySelector<HTMLInputElement>('.stock-name')?.value).toBe('TSLA')
+    nvda.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(handlers.onPrefs).toHaveBeenLastCalledWith({
+      dashStocks: '028300(028300.KS)\nHLB(028300.KQ)\n테슬라(TSLA)\n코스피(^KS11)',
+    })
+  })
+
+  it('stops the save and says so when a name cannot be found', () => {
+    const { handlers } = mount()
+    const rows = document.querySelectorAll<HTMLElement>('#stock-rows .stock-row')
+    const name = rows[0].querySelector<HTMLInputElement>('.stock-name')!
+    name.value = '없는종목'
+    name.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(rows[0].querySelector('.stock-sym')?.textContent).toBe('찾지 못함')
+    name.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(document.querySelector('#dash-note')?.textContent).toContain('찾지 못했어요')
+    expect(handlers.onPrefs).not.toHaveBeenCalledWith(expect.objectContaining({ dashStocks: expect.any(String) }))
+  })
+
+  it('adds a row with ＋ 종목 추가, and deletes one with ✕', () => {
+    const { handlers } = mount()
+    const add = document.querySelector<HTMLButtonElement>('#stock-add-btn')!
+    expect(add.textContent).toContain('종목 추가')
+    add.click()
+    expect(document.querySelectorAll('#stock-rows .stock-row')).toHaveLength(5)
+    expect(document.activeElement).toBe(
+      document.querySelectorAll('#stock-rows .stock-row')[4].querySelector('.stock-name'),
+    )
+
+    const del = document.querySelectorAll<HTMLButtonElement>('#stock-rows .stock-del')[1]
+    del.click()
+    expect(document.querySelectorAll('#stock-rows .stock-row')).toHaveLength(4)
+    expect(handlers.onPrefs).toHaveBeenCalledWith({
+      dashStocks: '삼성전자(005930.KS)\n엔비디아(NVDA)\n코스피(^KS11)',
+    })
+  })
+
+  it('has no room to add a seventh stock', () => {
+    mount({ dashStocks: ['삼성전자', 'HLB', '엔비디아', '코스피', '테슬라', '애플'].join('\n') })
+    const add = document.querySelector<HTMLButtonElement>('#stock-add-btn')!
+    expect(add.disabled).toBe(true)
+    add.click()
+    expect(document.querySelectorAll('#stock-rows .stock-row')).toHaveLength(6)
+  })
+
+  it('opens the picker on the shape the wearer saved, not the first option', () => {
+    mount({ dashMode: 'slimBottom' })
+    expect(document.querySelector<HTMLSelectElement>('#set-dash-mode')?.value).toBe('slimBottom')
+  })
+
+  it('leaves the editor empty when every stock was deleted', () => {
+    mount({ dashStocks: '' })
+    expect(document.querySelectorAll('#stock-rows .stock-row')).toHaveLength(0)
+  })
+
+  it('chooses the dashboard shape, and the city it names', () => {
+    const { handlers } = mount()
+    const mode = document.querySelector<HTMLSelectElement>('#set-dash-mode')!
+    expect([...mode.options].map((o) => o.value)).toEqual(['cols2', 'slimTop', 'slimBottom', 'off'])
+    expect(mode.value).toBe('cols2')
+    mode.value = 'slimBottom'
+    mode.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(handlers.onPrefs).toHaveBeenCalledWith({ dashMode: 'slimBottom' })
+
+    mode.value = 'off'
+    mode.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(handlers.onPrefs).toHaveBeenCalledWith({ dashMode: 'off' })
     expect(document.querySelector('#dash-note')?.textContent).toContain('비워')
 
     const city = document.querySelector<HTMLInputElement>('#set-dash-city')!

@@ -27,6 +27,166 @@ export const STATUS_ID = 1
 export const STATUS_NAME = 'status'
 export const BODY_ID = 2
 export const BODY_NAME = 'body'
+/** The two-column idle dashboard's boxes (1.1.1). */
+export const LEFT_ID = 3
+export const LEFT_NAME = 'left'
+export const RIGHT_ID = 4
+export const RIGHT_NAME = 'right'
+
+/**
+ * One box on the lens. The geometry is fixed per layout (see LENS_LAYOUTS) and
+ * the text is filled in afterwards, so the phone's preview and the glasses can
+ * be drawn from the same numbers.
+ */
+export interface LensContainer {
+  id: number
+  name: string
+  x: number
+  y: number
+  width: number
+  height: number
+  /** Space between the border and the text, on every side. */
+  padding: number
+  borderWidth: number
+  /** Brightness of the border, 0–4 like textColor. */
+  borderColor?: number
+  borderRadius?: number
+  /** Exactly one box per page captures taps (temple tap / R1 ring). */
+  capture: boolean
+  /** Text brightness 0–4; omitted means the device default (4). */
+  textColor?: number
+}
+
+/**
+ * The page shapes the app uses (1.1.1):
+ *  - `page` — a one-line status bar and one full body: answers, notifications,
+ *    the invitation, the microphone states. 1.0's layout, unchanged.
+ *  - `cols2` / `slimTop` / `slimBottom` — the idle dashboard's three shapes.
+ *  - `blank` — a folded dashboard: one empty box, a clear lens.
+ */
+export type LensLayout = 'page' | 'cols2' | 'slimTop' | 'slimBottom' | 'blank'
+
+export const LENS_LAYOUTS: Record<LensLayout, readonly LensContainer[]> = {
+  page: [
+    {
+      id: STATUS_ID,
+      name: STATUS_NAME,
+      x: 0,
+      y: 0,
+      width: LENS_W,
+      height: STATUS_H,
+      padding: PAD,
+      borderWidth: 0,
+      capture: false,
+      textColor: 2,
+    },
+    {
+      id: BODY_ID,
+      name: BODY_NAME,
+      x: 0,
+      y: STATUS_H,
+      width: LENS_W,
+      height: LENS_H - STATUS_H,
+      padding: PAD,
+      borderWidth: 0,
+      capture: true,
+    },
+  ],
+  cols2: [
+    {
+      id: LEFT_ID,
+      name: LEFT_NAME,
+      x: 0,
+      y: 0,
+      width: 172,
+      height: 224,
+      padding: 6,
+      borderWidth: 1,
+      // A dim hairline: enough to read as a card, quiet enough to walk with.
+      borderColor: 2,
+      borderRadius: 6,
+      capture: false,
+    },
+    {
+      id: RIGHT_ID,
+      name: RIGHT_NAME,
+      x: 180,
+      y: 0,
+      width: 396,
+      height: 248,
+      padding: 6,
+      borderWidth: 0,
+      capture: true,
+    },
+    {
+      id: STATUS_ID,
+      name: STATUS_NAME,
+      x: 0,
+      y: 252,
+      width: LENS_W,
+      height: LENS_H - 252,
+      padding: PAD,
+      borderWidth: 0,
+      capture: false,
+      textColor: 2,
+    },
+  ],
+  slimTop: [
+    {
+      id: BODY_ID,
+      name: BODY_NAME,
+      x: 0,
+      y: 0,
+      width: LENS_W,
+      height: 96,
+      padding: 6,
+      borderWidth: 0,
+      capture: true,
+    },
+  ],
+  slimBottom: [
+    {
+      id: BODY_ID,
+      name: BODY_NAME,
+      x: 0,
+      y: LENS_H - 96,
+      width: LENS_W,
+      height: 96,
+      padding: 6,
+      borderWidth: 0,
+      capture: true,
+    },
+  ],
+  blank: [
+    {
+      id: BODY_ID,
+      name: BODY_NAME,
+      x: 0,
+      y: 0,
+      width: LENS_W,
+      height: LENS_H,
+      padding: 0,
+      borderWidth: 0,
+      capture: true,
+    },
+  ],
+}
+
+/** The boxes of one layout, in the order they are created on the glasses. */
+export function lensContainers(layout: LensLayout): readonly LensContainer[] {
+  return LENS_LAYOUTS[layout]
+}
+
+/** The text area inside one box: what a line may be wide, and how many fit. */
+export function boxGeometry(box: LensContainer) {
+  const frame = 2 * box.padding + 2 * box.borderWidth
+  return {
+    maxWidth: Math.max(20, box.width - frame),
+    maxLines: Math.max(1, Math.floor((box.height - frame) / LINE_H)),
+    width: box.width,
+    height: box.height,
+  }
+}
 
 export type GlassesInput =
   | 'tap'
@@ -56,9 +216,10 @@ export interface Glasses {
   readonly isReal: boolean
   getItem(key: string): Promise<string>
   setItem(key: string, value: string): Promise<void>
-  createPage(status: string, body: string): Promise<boolean>
-  setStatus(text: string): Promise<void>
-  setBody(text: string): Promise<void>
+  /** Creates the page, or rebuilds it into `layout`, with this text filled in. */
+  setPage(layout: LensLayout, texts: Record<number, string>): Promise<boolean>
+  /** Rewrites one box of the page that is already up. */
+  setText(id: number, name: string, text: string): Promise<void>
   startMic(source: MicSource): Promise<MicStart>
   stopMic(): Promise<void>
   onAudio(cb: (pcm: Uint8Array) => void): void
@@ -122,38 +283,28 @@ function makeQueue() {
   }
 }
 
-function pageLayout(status: string, body: string) {
-  const g = bodyGeometry()
+function pageModel(layout: LensLayout, texts: Record<number, string>) {
+  const boxes = lensContainers(layout)
   return {
-    containerTotalNum: 2,
-    textObject: [
-      new TextContainerProperty({
-        xPosition: 0,
-        yPosition: 0,
-        width: LENS_W,
-        height: STATUS_H,
-        borderWidth: 0,
-        paddingLength: PAD,
-        containerID: STATUS_ID,
-        containerName: STATUS_NAME,
-        content: status,
-        textColor: 2,
-        isEventCapture: 0,
-      }),
-      new TextContainerProperty({
-        xPosition: 0,
-        yPosition: g.y,
-        width: LENS_W,
-        height: g.height,
-        borderWidth: 0,
-        paddingLength: PAD,
-        containerID: BODY_ID,
-        containerName: BODY_NAME,
-        content: body,
-        // Taps land here so the wearer can ask or turn the page with the temple.
-        isEventCapture: 1,
-      }),
-    ],
+    containerTotalNum: boxes.length,
+    textObject: boxes.map(
+      (box) =>
+        new TextContainerProperty({
+          xPosition: box.x,
+          yPosition: box.y,
+          width: box.width,
+          height: box.height,
+          borderWidth: box.borderWidth,
+          ...(box.borderWidth && box.borderColor !== undefined ? { borderColor: box.borderColor } : {}),
+          ...(box.borderWidth && box.borderRadius !== undefined ? { borderRadius: box.borderRadius } : {}),
+          paddingLength: box.padding,
+          containerID: box.id,
+          containerName: box.name,
+          content: texts[box.id] ?? '',
+          ...(box.textColor !== undefined ? { textColor: box.textColor } : {}),
+          isEventCapture: box.capture ? 1 : 0,
+        }),
+    ),
   }
 }
 
@@ -184,6 +335,7 @@ export const classifyInput = classify
  * deliberate swipes.
  */
 export const SCROLL_COOLDOWN_MS = 250
+
 
 /** A gate that lets one scroll through per `ms`, and drops the rest of a burst. */
 export function createScrollGate(ms = SCROLL_COOLDOWN_MS): (now?: number) => boolean {
@@ -241,27 +393,30 @@ export class RealGlasses implements Glasses {
     await this.bridge.setLocalStorage(key, value)
   }
 
-  async createPage(status: string, body: string) {
-    const layout = pageLayout(status, body)
+  async setPage(layout: LensLayout, texts: Record<number, string>) {
+    const model = pageModel(layout, texts)
     if (this.created) {
-      return this.serial('rebuild', () => this.bridge.rebuildPageContainer(new RebuildPageContainer(layout)))
+      try {
+        const ok = await this.serial('rebuild', () => this.bridge.rebuildPageContainer(new RebuildPageContainer(model)))
+        return !!ok
+      } catch (err) {
+        console.warn('[glasses] rebuild failed', err)
+        return false
+      }
     }
-    const res = await this.serial('create', () =>
-      this.bridge.createStartUpPageContainer(new CreateStartUpPageContainer(layout)),
-    )
-    this.created = res === 0
-    return this.created
+    try {
+      const res = await this.serial('create', () =>
+        this.bridge.createStartUpPageContainer(new CreateStartUpPageContainer(model)),
+      )
+      this.created = res === 0
+      return this.created
+    } catch (err) {
+      console.warn('[glasses] create failed', err)
+      return false
+    }
   }
 
-  async setStatus(text: string) {
-    await this.upgrade(STATUS_ID, STATUS_NAME, text)
-  }
-
-  async setBody(text: string) {
-    await this.upgrade(BODY_ID, BODY_NAME, text)
-  }
-
-  private async upgrade(id: number, name: string, content: string) {
+  async setText(id: number, name: string, content: string) {
     try {
       await this.serial('text', () =>
         this.bridge.textContainerUpgrade(new TextContainerUpgrade({ containerID: id, containerName: name, content })),
@@ -366,8 +521,8 @@ class PreviewGlasses implements Glasses {
   private audioCbs: ((pcm: Uint8Array) => void)[] = []
   private inputCbs: ((i: GlassesInput) => void)[] = []
   private stopAudio: (() => void) | null = null
-  private status = ''
-  private body = ''
+  private texts: Record<number, string> = {}
+  private wired = false
 
   async getItem(key: string) {
     try {
@@ -385,38 +540,27 @@ class PreviewGlasses implements Glasses {
     }
   }
 
-  async createPage(status: string, body: string) {
-    this.status = status
-    this.body = body
-    this.draw()
+  async setPage(layout: LensLayout, texts: Record<number, string>) {
+    void layout
+    this.texts = { ...texts }
     const lens = document.getElementById('lens-preview')
-    lens?.addEventListener('click', () => this.inputCbs.forEach((cb) => cb('tap')))
-    lens?.addEventListener('dblclick', () => this.inputCbs.forEach((cb) => cb('doubleTap')))
-    // A mouse/trackpad wheel stands in for the temple (or R1 ring) swipe.
-    const allowScroll = createScrollGate()
-    lens?.addEventListener('wheel', (e) => {
-      if (!e.deltaY || !allowScroll()) return
-      const input: GlassesInput = e.deltaY > 0 ? 'scrollDown' : 'scrollUp'
-      this.inputCbs.forEach((cb) => cb(input))
-    })
+    if (lens && !this.wired) {
+      this.wired = true
+      lens.addEventListener('click', () => this.inputCbs.forEach((cb) => cb('tap')))
+      lens.addEventListener('dblclick', () => this.inputCbs.forEach((cb) => cb('doubleTap')))
+      // A mouse/trackpad wheel stands in for the temple (or R1 ring) swipe.
+      const allowScroll = createScrollGate()
+      lens.addEventListener('wheel', (e) => {
+        if (!e.deltaY || !allowScroll()) return
+        const input: GlassesInput = e.deltaY > 0 ? 'scrollDown' : 'scrollUp'
+        this.inputCbs.forEach((cb) => cb(input))
+      })
+    }
     return true
   }
 
-  async setStatus(text: string) {
-    this.status = text
-    this.draw()
-  }
-
-  async setBody(text: string) {
-    this.body = text
-    this.draw()
-  }
-
-  private draw() {
-    const s = document.querySelector('#lens-preview .lens-status')
-    const b = document.querySelector('#lens-preview .lens-body')
-    if (s) s.textContent = this.status
-    if (b) b.textContent = this.body
+  async setText(id: number, text: string) {
+    this.texts = { ...this.texts, [id]: text }
   }
 
   async startMic(): Promise<MicStart> {

@@ -14,6 +14,10 @@ import type { Glasses, GlassesInput } from '../src/glasses'
 const bridge = vi.hoisted(() => ({
   status: '',
   body: '',
+  left: '',
+  right: '',
+  layout: '',
+  texts: {} as Record<number, string>,
   pages: 0,
   /** How many times the body was written: a swipe must not repaint it. */
   bodyWrites: 0,
@@ -39,19 +43,25 @@ vi.mock('../src/glasses', async () => {
         /* ignore */
       }
     },
-    async createPage(status: string, body: string) {
-      bridge.status = status
-      bridge.body = body
+    async setPage(layout: string, texts: Record<number, string>) {
+      bridge.layout = layout
+      bridge.texts = texts
+      bridge.status = texts[1] ?? ''
+      bridge.body = texts[2] ?? ''
+      bridge.left = texts[3] ?? ''
+      bridge.right = texts[4] ?? ''
       bridge.pages++
       bridge.bodyWrites++
       return true
     },
-    async setStatus(text: string) {
-      bridge.status = text
-    },
-    async setBody(text: string) {
-      bridge.body = text
-      bridge.bodyWrites++
+    async setText(id: number, _name: string, text: string) {
+      bridge.texts = { ...bridge.texts, [id]: text }
+      if (id === 1) bridge.status = text
+      else if (id === 2) {
+        bridge.body = text
+        bridge.bodyWrites++
+      } else if (id === 3) bridge.left = text
+      else if (id === 4) bridge.right = text
     },
     async startMic() {
       return { ok: true, via: 'bridge' }
@@ -154,6 +164,10 @@ describe('the lens answer toggle and auto-clear', () => {
     vi.resetModules()
     bridge.status = ''
     bridge.body = ''
+    bridge.left = ''
+    bridge.right = ''
+    bridge.layout = ''
+    bridge.texts = {}
     bridge.pages = 0
     bridge.bodyWrites = 0
     bridge.audioCbs = []

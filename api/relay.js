@@ -30,7 +30,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const SERVICE = 'txdenton-relay';
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 
 const MAX_PHOTO_BYTES = 4 * 1024 * 1024; // 4MB (Vercel 요청 본문 한도 4.5MB)
 const PHOTO_TTL_SECONDS = 180;
@@ -49,14 +49,95 @@ const SYMBOL_PATTERN = /^[A-Z0-9.^=-]{1,15}$/;
 const SYMBOL_LABELS = {
   '005930.KS': '삼성전자',
   '000660.KS': 'SK하이닉스',
+  '005380.KS': '현대차',
   '028300.KQ': 'HLB',
   'NVDA': '엔비디아',
   'AAPL': '애플',
   'TSLA': '테슬라',
   'MSFT': '마이크로소프트',
+  'GOOGL': '구글',
   '^KS11': '코스피',
   '^KQ11': '코스닥',
 };
+
+/**
+ * 1.1.1: what the wearer typed → the symbol Yahoo knows, so `삼성전자` or a bare
+ * `005930` is enough (the app sends resolved symbols; this keeps an older or
+ * hand-made request working too). Keys are matched after removing spaces and
+ * upper-casing, so `nvidia` and `NVDA` land together.
+ */
+const SYMBOL_ALIASES = {
+  삼성전자: '005930.KS',
+  삼성: '005930.KS',
+  SK하이닉스: '000660.KS',
+  하이닉스: '000660.KS',
+  현대차: '005380.KS',
+  현대자동차: '005380.KS',
+  기아: '000270.KS',
+  기아차: '000270.KS',
+  카카오: '035720.KS',
+  네이버: '035420.KS',
+  NAVER: '035420.KS',
+  LG에너지솔루션: '373220.KS',
+  삼성바이오로직스: '207940.KS',
+  삼성바이오: '207940.KS',
+  셀트리온: '068270.KS',
+  포스코: '005490.KS',
+  POSCO홀딩스: '005490.KS',
+  삼성SDI: '006400.KS',
+  LG화학: '051910.KS',
+  현대모비스: '012330.KS',
+  HLB: '028300.KQ',
+  에이치엘비: '028300.KQ',
+  에코프로: '086520.KQ',
+  에코프로비엠: '247540.KQ',
+  알테오젠: '196170.KQ',
+  코스피: '^KS11',
+  KOSPI: '^KS11',
+  코스닥: '^KQ11',
+  KOSDAQ: '^KQ11',
+  나스닥: '^IXIC',
+  NASDAQ: '^IXIC',
+  'S&P500': '^GSPC',
+  'S&P': '^GSPC',
+  다우: '^DJI',
+  다우존스: '^DJI',
+  엔비디아: 'NVDA',
+  NVIDIA: 'NVDA',
+  테슬라: 'TSLA',
+  TESLA: 'TSLA',
+  애플: 'AAPL',
+  APPLE: 'AAPL',
+  마이크로소프트: 'MSFT',
+  MICROSOFT: 'MSFT',
+  구글: 'GOOGL',
+  알파벳: 'GOOGL',
+  GOOGLE: 'GOOGL',
+  아마존: 'AMZN',
+  AMAZON: 'AMZN',
+  메타: 'META',
+  페이스북: 'META',
+  인텔: 'INTC',
+  INTEL: 'INTC',
+  브로드컴: 'AVGO',
+  팔란티어: 'PLTR',
+  넷플릭스: 'NFLX',
+};
+
+/** `삼성전자` → `005930.KS`, `005930` → `005930.KS`, `nvda` → `NVDA`. */
+function resolveSymbol(raw) {
+  const text = String(raw === null || raw === undefined ? '' : raw)
+    .trim()
+    .replace(/\s+/g, '');
+  if (!text) return '';
+  const key = text.toUpperCase();
+  const alias = SYMBOL_ALIASES[key];
+  if (alias) return alias;
+  // A bare six-digit KRX code: KOSPI first, KOSDAQ when Yahoo has no such KOSPI
+  // stock (see fetchYahooQuote).
+  if (/^\d{6}$/.test(key)) return `${key}.KS`;
+  return key;
+}
 
 /* 💬 중요 알림 (1.1.0) — MacroDroid → 여기 → 안경 */
 const NOTIFY_TTL_SECONDS = 120;
@@ -832,7 +913,7 @@ function parseSymbols(raw) {
     ? requested
         .split(/[\s,]+/)
         .filter(Boolean)
-        .map((s) => s.toUpperCase())
+        .map((s) => resolveSymbol(s))
     : DEFAULT_SYMBOLS.slice();
   const symbols = [];
   const seen = new Set();
@@ -851,9 +932,25 @@ function parseSymbols(raw) {
   return { symbols };
 }
 
-/** One quote from Yahoo's chart endpoint, in the shape the app draws. */
+/**
+ * One quote from Yahoo's chart endpoint, in the shape the app draws.
+ *
+ * A bare six-digit code arrives here as `005930.KS`; a KOSDAQ code such as
+ * `028300.KS` has no KOSPI stock behind it, so that one is retried as `.KQ`
+ * (1.1.1). The answer keeps the symbol that was asked for, so the app's list
+ * still matches its own row.
+ */
 async function fetchYahooQuote(symbol) {
-  const url = `${yahooBase()}/v8/finance/chart/${encodeURIComponent(symbol)}?range=1d&interval=1d`;
+  try {
+    return await fetchYahooQuoteAt(symbol, symbol);
+  } catch (err) {
+    if (!/^\d{6}\.KS$/.test(symbol)) throw err;
+    return fetchYahooQuoteAt(symbol.replace(/\.KS$/, '.KQ'), symbol);
+  }
+}
+
+async function fetchYahooQuoteAt(yahooSymbol, symbol) {
+  const url = `${yahooBase()}/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?range=1d&interval=1d`;
   const res = await fetch(url, {
     headers: {
       // Yahoo answers 401 to a request with no browser-like agent.
@@ -878,7 +975,11 @@ async function fetchYahooQuote(symbol) {
   }
   return {
     symbol,
-    label: SYMBOL_LABELS[symbol] || String(meta.shortName || meta.symbol || symbol).trim() || symbol,
+    label:
+      SYMBOL_LABELS[symbol] ||
+      SYMBOL_LABELS[yahooSymbol] ||
+      String(meta.shortName || meta.symbol || symbol).trim() ||
+      symbol,
     name: String(meta.longName || meta.shortName || '').trim() || null,
     currency: String(meta.currency || '').toUpperCase() || null,
     price: round(price, 2),

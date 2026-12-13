@@ -1,7 +1,14 @@
 import { GEMINI_CHAT_MODEL, GROQ_CHAT_MODEL } from './ask'
 import { DEFAULT_AUTO_CLEAR_SEC, clampAutoClearSec } from './autoclear'
 import { DEFAULT_NOTIFY_SEC, clampNotifySec } from './notify'
-import { DEFAULT_DASH_CITY, DEFAULT_RELAY_URL, DEFAULT_STOCK_LINES } from './stocks'
+import {
+  DEFAULT_DASH_CITY,
+  DEFAULT_DASH_MODE,
+  DEFAULT_RELAY_URL,
+  DEFAULT_STOCK_LINES,
+  isDashboardMode,
+  type DashboardMode,
+} from './stocks'
 import { DEEPGRAM_STT_MODEL, GROQ_STT_MODEL } from './stt'
 import { DEFAULT_TTS_RATE, MAX_TTS_RATE, MIN_TTS_RATE } from './tts'
 import { normalizeWebhookUrl } from './webhook'
@@ -56,7 +63,7 @@ export interface Settings {
    */
   ttsWebhookUrl: string
   /** 📈 Idle lens: clock, weather, the wearer's stocks and the exchange rates. */
-  dashOn: boolean
+  dashMode: DashboardMode
   /** The wearer's stock list, one per line: `삼성전자(005930.KS)@56000`. */
   dashStocks: string
   /** The place the dashboard's first line shows the weather for. */
@@ -102,7 +109,8 @@ export const DEFAULT_SETTINGS: Settings = {
   ttsWebhookUrl: '',
   // The idle lens is where the wearer waits: a glance at their stocks, the two
   // rates they spend in, the clock and the sky beats a blank screen (1.1.0).
-  dashOn: true,
+  // 1.1.1 lets them choose the shape, two columns first.
+  dashMode: DEFAULT_DASH_MODE,
   dashStocks: DEFAULT_STOCK_LINES,
   dashCity: DEFAULT_DASH_CITY,
   // Notifications reach the lens only when the wearer set the trigger up.
@@ -181,8 +189,11 @@ export function parseSettings(raw: string | null | undefined): Settings {
     if (typeof s.ttsRate !== 'number' || !Number.isFinite(s.ttsRate)) s.ttsRate = DEFAULT_TTS_RATE
     s.ttsRate = Math.min(MAX_TTS_RATE, Math.max(MIN_TTS_RATE, s.ttsRate))
     s.ttsWebhookUrl = normalizeWebhookUrl(obj.ttsWebhookUrl)
-    // 1.0.x never stored these; a fresh install starts with the dashboard on.
-    s.dashOn = s.dashOn !== false
+    // 1.0.x never stored this; a fresh install starts with the two-column
+    // dashboard. 1.1.0's on/off switch is read once, so a wearer who turned the
+    // dashboard off stays off.
+    const legacyDashOn = (obj as { dashOn?: unknown }).dashOn
+    s.dashMode = isDashboardMode(obj.dashMode) ? obj.dashMode : legacyDashOn === false ? 'off' : DEFAULT_DASH_MODE
     s.dashStocks = typeof obj.dashStocks === 'string' ? obj.dashStocks : DEFAULT_STOCK_LINES
     s.dashCity = text(obj.dashCity) || DEFAULT_DASH_CITY
     s.notifyOn = obj.notifyOn === true

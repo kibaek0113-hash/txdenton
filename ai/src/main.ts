@@ -11,7 +11,17 @@ import {
 import { Conversation, MAX_CONTEXT_TURNS, parseTurns, serializeTurns } from './conversation'
 import { AutoClearTimer, autoClearLabel } from './autoclear'
 import { DASHBOARD_REFRESH_MS, QuoteBoard, loadDashboardWeather } from './dashboard'
-import { bodyGeometry, connectGlasses } from './glasses'
+import {
+  BODY_ID,
+  LEFT_ID,
+  RIGHT_ID,
+  STATUS_ID,
+  boxGeometry,
+  bodyGeometry,
+  connectGlasses,
+  lensContainers,
+  type LensLayout,
+} from './glasses'
 import { EMPTY_LENS, buildAnswerDoc, buildFullLensText, lensStatus } from './lens'
 import {
   NOTIFY_POLL_MS,
@@ -31,7 +41,16 @@ import {
   sttRoute,
   type Settings,
 } from './settings'
-import { DEFAULT_DASH_CITY, buildDashboardStatus, buildDashboardText, parseStocks } from './stocks'
+import {
+  DEFAULT_DASH_CITY,
+  buildClockColumn,
+  buildDashboardStatus,
+  buildSlimDashboard,
+  buildStockColumn,
+  parseStocks,
+  type ColumnGeometry,
+  type DashboardInput,
+} from './stocks'
 import type { WeatherNow } from './weather'
 import {
   NO_SPEECH_MESSAGE,
@@ -182,8 +201,11 @@ const geo = bodyGeometry()
 const lensGeo = { maxWidth: geo.maxWidth, maxLines: geo.maxLines, measure: getTextWidth }
 
 let answerLensText = ''
-let lensStatusText = ''
-let lensBody = ''
+/** The shape on the glasses (1.1.1), and every box's text, to skip rewrites. */
+let lensLayout: LensLayout | null = null
+let lensTexts: Record<number, string> = {}
+/** A double tap in the idle dashboard folds it to a clear lens (1.1.1). */
+let dashFolded = false
 let phase: ui.Phase = 'idle'
 let recorder: Recorder | null = null
 let webSpeech: WebSpeechHandle | null = null
@@ -219,30 +241,63 @@ const HINT =
 const HIDDEN_LENS = '두 번 톡: 방금 답 다시 보기\n한 번 톡: 새 질문'
 
 // ── Lens ────────────────────────────────────────────────────────────────────
-async function paintLens(statusText: string, body: string): Promise<void> {
-  if (statusText !== lensStatusText) {
-    lensStatusText = statusText
-    await glasses.setStatus(statusText)
+/** The text area of one box of `layout`, in lens pixels. */
+function boxGeo(layout: LensLayout, id: number): ColumnGeometry {
+  const boxes = lensContainers(layout)
+  const box = boxes.find((c) => c.id === id) ?? boxes[0]
+  const g = boxGeometry(box)
+  return { maxWidth: g.maxWidth, maxLines: g.maxLines, measure: getTextWidth }
+}
+
+/**
+ * Puts `layout` on the glasses with these texts, and mirrors it on the phone.
+ * A change of shape needs `rebuildPageContainer` (1.1.1); the same shape only
+ * rewrites the boxes whose text changed, so a price tick is one small write.
+ */
+async function paintPage(layout: LensLayout, texts: Record<number, string>): Promise<boolean> {
+  const wanted: Record<number, string> = {}
+  for (const box of lensContainers(layout)) wanted[box.id] = texts[box.id] ?? ''
+  if (layout !== lensLayout) {
+    const ok = await glasses.setPage(layout, wanted)
+    if (ok) {
+      lensLayout = layout
+      lensTexts = wanted
+    }
+    ui.previewLens(ok ? layout : (lensLayout ?? 'page'), lensTexts)
+    return ok
   }
-  if (body !== lensBody) {
-    lensBody = body
-    await glasses.setBody(body)
+  for (const box of lensContainers(layout)) {
+    const text = wanted[box.id]
+    if (text === lensTexts[box.id]) continue
+    await glasses.setText(box.id, box.name, text)
+    lensTexts = { ...lensTexts, [box.id]: text }
   }
-  ui.previewLens(statusText, body)
+  ui.previewLens(layout, lensTexts)
+  return true
 }
 
 async function showAnswerLens(): Promise<void> {
   // One overflowing body: Even G2 scrolls it itself on a temple swipe (1.0.8),
   // so there is no page indicator and no page to turn.
-  await paintLens(lensStatus(['답변', '톡: 또 묻기', '쓸기: 스크롤']), answerLensText)
+  await paintPage('page', {
+    [STATUS_ID]: lensStatus(['답변', '톡: 또 묻기', '쓸기: 스크롤']),
+    [BODY_ID]: answerLensText,
+  })
   // Looking at the answer (and every swipe that scrolls it) restarts the
   // countdown to an empty lens.
   if (phase === 'answer') armAutoClear()
 }
 
+/** The ordinary idle screen: the invitation, no dashboard. */
 async function showIdleLens(): Promise<void> {
   answerLensText = ''
-  await paintLens('Even AI', EMPTY_LENS)
+  await paintPage('page', { [STATUS_ID]: 'Even AI', [BODY_ID]: EMPTY_LENS })
+}
+
+/** The lens with the last answer put away and no dashboard to show it. */
+async function showHiddenLens(): Promise<void> {
+  answerLensText = ''
+  await paintPage('page', { [STATUS_ID]: 'Even AI', [BODY_ID]: HIDDEN_LENS })
 }
 
 // ── 📈 Idle dashboard ────────────────────────────────────────────────────────
@@ -253,29 +308,56 @@ function idleNow(): boolean {
   return phase === 'idle'
 }
 
+/** True when the wearer wants prices on the lens at all. */
+function dashboardLive(): boolean {
+  return settings.dashMode !== 'off'
+}
+
+/**
+ * What the idle lens shows (1.1.1): the chosen shape built from the last good
+ * quotes and the sky, a fully folded lens, or the plain invitation when the
+ * dashboard is off.
+ */
 async function showDashboardLens(): Promise<void> {
   if (!idleNow()) return
-  const entries = parseStocks(settings.dashStocks)
+  if (!dashboardLive()) {
+    await (lastAnswer ? showHiddenLens() : showIdleLens())
+    return
+  }
+  if (dashFolded) {
+    await paintPage('blank', { [BODY_ID]: '' })
+    return
+  }
   const snapshot = board.current
-  await paintLens(
-    buildDashboardStatus({ hasLastAnswer: !!lastAnswer }),
-    buildDashboardText(entries, snapshot?.quotes ?? [], snapshot?.fx ?? null, lensGeo, {
-      hasLastAnswer: !!lastAnswer,
-      weather: weatherNow,
-      city: settings.dashCity || DEFAULT_DASH_CITY,
-    }),
-  )
+  const input: DashboardInput = {
+    entries: parseStocks(settings.dashStocks),
+    quotes: snapshot?.quotes ?? [],
+    fx: snapshot?.fx ?? null,
+    now: new Date(),
+    weather: weatherNow,
+    city: settings.dashCity || DEFAULT_DASH_CITY,
+  }
+  if (settings.dashMode === 'cols2') {
+    await paintPage('cols2', {
+      [LEFT_ID]: buildClockColumn(input, boxGeo('cols2', LEFT_ID)),
+      [RIGHT_ID]: buildStockColumn(input, boxGeo('cols2', RIGHT_ID)),
+      [STATUS_ID]: buildDashboardStatus(),
+    })
+    return
+  }
+  const layout: LensLayout = settings.dashMode === 'slimBottom' ? 'slimBottom' : 'slimTop'
+  await paintPage(layout, { [BODY_ID]: buildSlimDashboard(input, boxGeo(layout, BODY_ID)) })
 }
 
 async function refreshQuotes(force = false): Promise<void> {
-  if (!settings.dashOn) return
+  if (!dashboardLive()) return
   const snapshot = await board.refresh(force)
   if (!snapshot) ui.setDashNote(board.error || '시세를 받지 못했어요. 잠시 뒤 다시 시도할게요.', 'error')
   if (idleNow() && !popupTimer) await showDashboardLens()
 }
 
 async function refreshWeather(force = false): Promise<void> {
-  if (!settings.dashOn) return
+  if (!dashboardLive()) return
   if (!force && Date.now() - weatherAt < WEATHER_REFRESH_MS) return
   const next = await loadDashboardWeather(settings.dashCity || DEFAULT_DASH_CITY)
   // A failed lookup is retried at the next dashboard refresh, not in ten
@@ -287,7 +369,7 @@ async function refreshWeather(force = false): Promise<void> {
 }
 
 async function refreshDashboard(force = false): Promise<void> {
-  if (!settings.dashOn) return
+  if (!dashboardLive()) return
   await Promise.all([refreshQuotes(force), refreshWeather(force)])
 }
 
@@ -305,13 +387,11 @@ async function restoreIdleLens(): Promise<void> {
     await showNotification(item)
     return
   }
-  if (!settings.dashOn) {
-    await showIdleLens()
-    return
-  }
   await showDashboardLens()
-  void refreshQuotes()
-  void refreshWeather()
+  if (dashboardLive() && !dashFolded) {
+    void refreshQuotes()
+    void refreshWeather()
+  }
 }
 
 // ── 💬 Important notifications ───────────────────────────────────────────────
@@ -330,7 +410,7 @@ async function showNotification(item: NotifyItem): Promise<void> {
   }
   clearPopup()
   const popup = buildNotifyPopup(item, lensGeo)
-  await paintLens(popup.status, popup.body)
+  await paintPage('page', { [STATUS_ID]: popup.status, [BODY_ID]: popup.body })
   ui.setNotifyNote(`안경에 알림을 띄웠어요: ${item.app}`, 'ok')
   popupTimer = setTimeout(() => {
     popupTimer = null
@@ -408,8 +488,8 @@ async function putAnswerAway(told: boolean): Promise<void> {
   }
   // The idle lens comes back — the dashboard when it is on (with the hint for
   // bringing this answer back), or the invitation when it is not.
-  if (settings.dashOn) await restoreIdleLens()
-  else await paintLens('Even AI', HIDDEN_LENS)
+  if (dashboardLive()) await restoreIdleLens()
+  else await showHiddenLens()
 }
 
 /** Puts `lastAnswer` back on the lens, with a fresh countdown. */
@@ -549,7 +629,10 @@ async function fail(message: string): Promise<void> {
   setPhase('error')
   ui.setStatus('error', message)
   ui.setAskNote(message, 'error')
-  await paintLens(lensStatus(['문제가 생겼어요']), '휴대폰 화면을 확인해 주세요.')
+  await paintPage('page', {
+    [STATUS_ID]: lensStatus(['문제가 생겼어요']),
+    [BODY_ID]: '휴대폰 화면을 확인해 주세요.',
+  })
 }
 
 function requireAnswerKey(): void {
@@ -557,7 +640,10 @@ function requireAnswerKey(): void {
   ui.setStatus('error', 'Groq 키가 필요해요')
   ui.setAskNote(msg, 'error')
   ui.openSettings()
-  void paintLens(lensStatus(['설정이 필요해요']), '휴대폰에서 Groq 키를 넣어 주세요.')
+  void paintPage('page', {
+    [STATUS_ID]: lensStatus(['설정이 필요해요']),
+    [BODY_ID]: '휴대폰에서 Groq 키를 넣어 주세요.',
+  })
 }
 
 function readyStatus(): string {
@@ -622,7 +708,10 @@ async function startListening(): Promise<void> {
   ui.setAskNote(HINT)
   setPhase('listening')
   ui.setStatus('busy', '듣고 있어요')
-  await paintLens(lensStatus(['듣는 중', '탭하면 바로 질문']), '말씀하세요…')
+  await paintPage('page', {
+    [STATUS_ID]: lensStatus(['듣는 중', '탭하면 바로 질문']),
+    [BODY_ID]: '말씀하세요…',
+  })
 
   if (route === 'browser') {
     startBrowserListening()
@@ -732,7 +821,10 @@ async function noSpeech(): Promise<void> {
 
 async function transcribeAndAsk(pcm: Int16Array): Promise<void> {
   try {
-    await paintLens(lensStatus(['알아듣는 중']), '방금 하신 말을 글로 바꾸고 있어요…')
+    await paintPage('page', {
+      [STATUS_ID]: lensStatus(['알아듣는 중']),
+      [BODY_ID]: '방금 하신 말을 글로 바꾸고 있어요…',
+    })
     const route = speechRoute()
     // Drop the hiss still held after the last word; Whisper reads it as speech.
     const wav = toWav(trimTrailingSilence(pcm))
@@ -776,7 +868,7 @@ async function ask(text: string, viaVoice: boolean): Promise<void> {
   conversation.addUser(question)
   saveHistory()
   ui.renderLog(conversation.all())
-  await paintLens(lensStatus(['생각 중…']), '잠깐만요…')
+  await paintPage('page', { [STATUS_ID]: lensStatus(['생각 중…']), [BODY_ID]: '잠깐만요…' })
 
   try {
     if (!hasAnswerKey(settings)) {
@@ -839,16 +931,23 @@ glasses.onInput((input) => {
   } else if (input === 'doubleTap') {
     // A double tap is 정지 while the answer is in the earphone (1.0.3): the phone
     // is out of reach, so one gesture cuts it — here, or by posting __STOP__ to
-    // MacroDroid in the Even app. With nothing being read it toggles the lens
-    // instead (1.0.6): put the answer away, or bring the same answer back. A
-    // single tap still turns the page — the two gestures arrive as their own
-    // events (DOUBLE_CLICK_EVENT vs CLICK_EVENT).
+    // MacroDroid in the Even app. With nothing being read it acts on the lens:
+    // an answer is put away (1.0.6), and on the idle dashboard it folds the
+    // dashboard to a clear lens and unfolds it again (1.1.1). A dashboard that
+    // is off keeps 1.0.6's answer toggle. A single tap is still the temple's
+    // own event, so the two gestures never eat each other.
     if (voiceSpeaking()) {
       stopVoice()
       return
     }
-    if (phase === 'answer') void putAnswerAway(false)
-    else if (lastAnswer && (phase === 'idle' || phase === 'error')) void reopenAnswer()
+    if (phase === 'answer') {
+      void putAnswerAway(false)
+    } else if (phase === 'idle' && dashboardLive()) {
+      dashFolded = !dashFolded
+      void restoreIdleLens()
+    } else if (lastAnswer && (phase === 'idle' || phase === 'error')) {
+      void reopenAnswer()
+    }
   } else if (input === 'scrollUp' || input === 'scrollDown') {
     // A temple swipe (or the R1 ring) scrolls the overflowing body inside the
     // glasses firmware (1.0.8); the state is already on screen. The event only
@@ -900,8 +999,11 @@ ui.mountUi(settings, glasses.isReal, {
       weatherAt = 0
       void refreshWeather(true)
     }
-    if (patch.dashOn !== undefined && idleNow()) {
-      void (patch.dashOn ? restoreIdleLens() : showIdleLens())
+    if (patch.dashMode !== undefined) {
+      // A new shape starts unfolded, and paints at once (restoreIdleLens picks
+      // the shape, the invitation, or the folded lens from the new setting).
+      dashFolded = false
+      if (idleNow()) void restoreIdleLens()
     }
     // 💬 a changed secret, switch or duration takes effect at once.
     if (patch.notifyToken !== undefined || patch.notifyOn !== undefined) syncNotifyLoop()
@@ -1005,23 +1107,24 @@ ui.mountUi(settings, glasses.isReal, {
     ui.setNotifyNote('새 토큰을 만들었어요. MacroDroid 주소도 새로 복사해 주세요.', 'ok')
     syncNotifyLoop()
   },
-  // 🧹 지금 안경 비우기: the same emptying as the countdown, on demand.
+  // 🧹 지금 안경 비우기: the same emptying as the countdown, on demand. With no
+  // answer on the lens this folds the idle dashboard (1.1.1), which is what
+  // "비우기" means there — the same clear lens a double tap gives.
   onClearLens: () => {
     if (phase === 'listening' || phase === 'thinking') return
-    if (lastAnswer) void putAnswerAway(phase === 'answer')
-    else {
-      autoClear.cancel()
-      void restoreIdleLens()
+    if (lastAnswer) {
+      void putAnswerAway(phase === 'answer')
+      return
     }
+    autoClear.cancel()
+    if (dashboardLive() && idleNow()) dashFolded = true
+    void restoreIdleLens()
   },
 })
 
 // ── Start ───────────────────────────────────────────────────────────────────
-const created = await glasses.createPage('Even AI', EMPTY_LENS)
+const created = await paintPage('page', { [STATUS_ID]: 'Even AI', [BODY_ID]: EMPTY_LENS })
 if (!created) ui.setStatus('error', '안경 화면을 만들지 못했어요. 안경 연결을 확인해 주세요.')
-lensStatusText = 'Even AI'
-lensBody = EMPTY_LENS
-ui.previewLens(lensStatusText, lensBody)
 ui.renderLog([])
 ui.setTtsBusy(false)
 
@@ -1045,7 +1148,7 @@ syncNotifyLoop()
 // Prices every two and a half minutes while the dashboard is up (the relay
 // caches for a minute, so this is one small request, not eight).
 setInterval(() => {
-  if (!settings.dashOn || !idleNow() || popupTimer) return
+  if (!dashboardLive() || dashFolded || !idleNow() || popupTimer) return
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
   void refreshDashboard()
 }, DASHBOARD_REFRESH_MS)

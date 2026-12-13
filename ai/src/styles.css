@@ -560,32 +560,111 @@ input[type='range'] {
   background: #000;
   border-radius: 8px;
   color: #3cfa44;
-  font-size: clamp(8px, 2.9vw, 16px);
-  padding: 1.2% 1.4%;
-  display: flex;
-  flex-direction: column;
   overflow: hidden;
   cursor: pointer;
   user-select: none;
+  position: relative;
 }
 
-#lens-preview .lens-status {
-  opacity: 0.6;
-  white-space: nowrap;
-  overflow: hidden;
-  height: 11.8%;
+/* The lens at its true size (576×288), scaled down by ui.ts to fit this box. */
+#lens-preview .lens-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 576px;
+  height: 288px;
+  transform-origin: top left;
+  font-family: 'Noto Sans KR', system-ui, -apple-system, sans-serif;
+  font-size: 18px;
+  line-height: 27px;
 }
 
-#lens-preview .lens-body {
+#lens-preview .lens-box {
+  position: absolute;
+  box-sizing: border-box;
   white-space: pre-wrap;
-  flex: 1;
-  /* The firmware scrolls an overflowing body; the preview does the same. */
-  overflow-y: auto;
-  scrollbar-width: none;
+  overflow: hidden;
+  border: 0 solid #2f9a35;
 }
 
-#lens-preview .lens-body::-webkit-scrollbar {
-  display: none;
+#lens-preview .lens-box.dim {
+  opacity: 0.65;
+}
+
+/* 📈 종목 줄 편집기 (1.1.1) */
+.stock-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.stock-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-weight: 600;
+}
+
+.stock-head small {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.stock-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.stock-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.stock-row input {
+  width: 100%;
+  min-width: 0;
+}
+
+.stock-row .stock-name {
+  font-weight: 600;
+}
+
+.stock-row .stock-sym {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.stock-row .stock-sym[data-kind='error'] {
+  color: var(--error);
+}
+
+.stock-row .stock-del {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.stock-row .stock-del:hover {
+  color: var(--error);
+  border-color: var(--error);
+}
+
+#stock-add-btn {
+  align-self: flex-start;
 }
 
 [hidden] {

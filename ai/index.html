@@ -92,29 +92,29 @@
         <h2>📈 주식 · 환율 대쉬보드</h2>
         <span id="dash-note" class="note inline"></span>
       </div>
-      <label class="check">
-        <input id="set-dash" type="checkbox" checked /> <span>대기 화면에 시세 띄우기</span>
-      </label>
       <label>
-        내 종목 (한 줄에 하나 · 매수했으면 @평단)
-        <textarea
-          id="set-stocks"
-          rows="4"
-          spellcheck="false"
-          autocomplete="off"
-          placeholder="삼성전자(005930.KS)@56000&#10;HLB(028300.KQ)&#10;엔비디아(NVDA)@135.5&#10;코스피(^KS11)"
-        >삼성전자(005930.KS)
-HLB(028300.KQ)
-엔비디아(NVDA)
-코스피(^KS11)</textarea>
+        대쉬보드 모양
+        <select id="set-dash-mode">
+          <option value="cols2">좌우 2칸 (시계·환율 | 종목)</option>
+        </select>
         <small>
-          안경 대기 화면에 <b>시각 · 날씨</b>, 종목별 <b>현재가 · 오늘 등락</b>, <b>달러/원 · 100동/원</b>이 떠요. 줄 끝에
-          <code>@평단</code>을 붙이면 내 수익률도 같이 계산해요(예: <code>삼성전자(005930.KS)@56000</code>).
-          <b>평단은 그 종목의 화폐로</b> 넣어 주세요 — 미국 주식은 달러(<code>엔비디아(NVDA)@135.5</code> → $135.20과 비교),
-          한국 주식은 원(<code>005930.KS=56000</code> → 55,200원과 비교). 코스피 같은 지수는 평단을 쓰지 않아요.
-          평단은 <b>이 기기에만</b> 저장되고 중계 서버로 보내지 않아요(종목 이름만 보내요). 입력하면 바로 저장돼요.
+          <b>좌우 2칸</b>은 왼쪽에 시각·날짜·날씨·환율, 오른쪽에 종목이 떠요. <b>슬림 3줄</b>은 시각·날씨·환율과
+          종목 두 줄만 위(또는 아래)에 띄워 시야를 거의 가리지 않아요. 대기 화면에서 안경 다리를 <b>두 번 톡</b>하면
+          잠깐 완전히 접을 수 있어요.
         </small>
       </label>
+      <div class="stock-editor">
+        <div class="stock-head">
+          <span>내 종목</span>
+          <small>이름이나 코드만 넣으면 알아서 찾아요 (삼성전자 · 005930 · NVDA)</small>
+        </div>
+        <div id="stock-rows" class="stock-rows"></div>
+        <button id="stock-add-btn" class="ghost" type="button">＋ 종목 추가</button>
+        <small>
+          줄마다 <b>이름 · 평단가</b>를 넣고, 필요 없으면 ✕로 지워요. <b>평단가</b>를 넣으면 내 수익률도 함께 떠요
+          (한국 주식은 원, 미국 주식은 달러). 평단은 <b>이 기기에만</b> 저장되고 중계 서버로 가지 않아요 — 종목 이름만 보내요.
+        </small>
+      </div>
       <label>
         대쉬보드 날씨 도시
         <input id="set-dash-city" type="text" autocomplete="off" placeholder="다낭" />
@@ -385,17 +385,12 @@ HLB(028300.KQ)
 
     <details id="lens-box" class="card">
       <summary>렌즈 미리보기</summary>
-      <div
-        id="lens-preview"
-        title="클릭: 안경 다리 탭(또 묻기) · 더블클릭: 두 번 탭(답 접기·다시 보기) · 휠: 스크롤"
-      >
-        <div class="lens-status"></div>
-        <div class="lens-body"></div>
-      </div>
+      <div id="lens-preview" title="클릭: 안경 다리 탭(또 묻기) · 더블클릭: 두 번 탭(답 접기·다시 펼치기) · 휠: 스크롤"></div>
       <small>
-        렌즈는 576×288 픽셀이고 한 화면에 9줄까지 들어가요. 답은 제목·핵심 줄·설명을 이어 붙여 한 번에 띄우고,
-        화면보다 길면 안경테를 위아래로 쓸어 스크롤해요(1.0.8). 답이 뜬 뒤 정해 둔 시간(기본 30초)이 지나면
-        안경 화면이 비워지고, 안경 다리를 두 번 톡 하면 같은 답이 다시 떠요(읽는 중의 두 번 톡은 정지).
+        이 칸은 안경 화면(<b>576×288</b>)을 그대로 줄여 그려요. 그래서 좌우 2칸·슬림 3줄이 안경에서 어디에 뜨는지,
+        시야를 얼마나 가리는지 여기서 보이는 그대로예요. 답은 화면보다 길면 안경테를 위아래로 쓸어 스크롤하고(1.0.8),
+        답이 뜬 뒤 정해 둔 시간(기본 30초)이 지나면 안경 화면이 비워져요. 안경 다리를 두 번 톡 하면 답은 접히고(다시 두 번:
+        다시 보기), 대기 화면에서는 대쉬보드가 접히거나 펼쳐져요(1.1.1).
       </small>
     </details>
 
