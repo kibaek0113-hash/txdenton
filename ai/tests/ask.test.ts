@@ -870,3 +870,91 @@ describe('local questions and the wearer’s location (1.1.2)', () => {
     expect(messages[0].content).not.toContain('16.0544, 108.2472')
   })
 })
+
+describe('places under an answer and the 길찾기 button (1.1.3)', () => {
+  const HERE = { lat: 16.0547, lon: 108.2444, label: '다낭 미케비치', source: 'gps' as const, updatedAt: NOW.getTime() }
+  const LOCAL = `[요약] 미케비치 쌀국수는 두 곳이 좋아요
+[핵심]
+Bánh mì Phượng은 줄이 길어요
+Mì Quảng Bà Mua는 현지인이 많아요
+둘 다 걸어갈 만해요
+[본문] 아침 일찍 가면 덜 붐벼요. 둘 다 미케비치에서 걸어갈 거리예요.`
+
+  it('asks for the [장소] block only when the question is about places', () => {
+    expect(buildSystemPrompt(NOW, { local: true })).toContain('[장소]')
+    expect(buildSystemPrompt(NOW, { local: true })).toContain('길찾기')
+    expect(buildSystemPrompt(NOW)).not.toContain('[장소]')
+  })
+
+  it('reads the block into places and keeps it off the lens', () => {
+    const raw = `${LOCAL}
+[장소]
+Bánh mì Phượng | Bánh mì Phượng Đà Nẵng
+Mì Quảng Bà Mua`
+    const answer = parseAnswer(raw)
+    expect(answer.headline).toBe('미케비치 쌀국수는 두 곳이 좋아요')
+    expect(answer.lines).toEqual([
+      'Bánh mì Phượng은 줄이 길어요',
+      'Mì Quảng Bà Mua는 현지인이 많아요',
+      '둘 다 걸어갈 만해요',
+    ])
+    expect(answer.detail).not.toContain('[장소]')
+    expect(answer.detail).not.toContain('Đà Nẵng')
+    expect(answer.places).toEqual([
+      { name: 'Bánh mì Phượng', query: 'Bánh mì Phượng Đà Nẵng' },
+      { name: 'Mì Quảng Bà Mua' },
+    ])
+  })
+
+  it('reads a places array from a model that answered in JSON', () => {
+    const answer = parseAnswer(
+      '{"요약":"두 곳이 좋아요","places":[{"name":"Bánh mì Phượng","query":"Bánh mì Phượng Đà Nẵng"},{"name":"포 반"}]}',
+    )
+    expect(answer.places?.map((p) => p.name)).toEqual(['Bánh mì Phượng', '포 반'])
+  })
+
+  it('gives a local answer buttons from its own lines when the block is missing', async () => {
+    const { fn } = makeFetch(() => chat(LOCAL))
+    const answer = await askQuestion(
+      '근처 쌀국수 맛집 알려줘',
+      [],
+      { ...DEFAULT_SETTINGS, groqKey: 'gsk', web: false },
+      fn,
+      NOW,
+      HERE,
+    )
+    // Every line is advice ("…어요"), so no shop is read out of it.
+    expect(answer.places).toBeUndefined()
+  })
+
+  it('turns a named place into a button, and leaves a weather answer alone', async () => {
+    const named = `[요약] 두 곳이 좋아요
+[핵심]
+Bánh mì Phượng · 300m
+Mì Quảng Bà Mua · 1.2km
+둘 다 걸어갈 만해요
+[본문] 아침 일찍 가면 덜 붐벼요.`
+    const places = makeFetch(() => chat(named))
+    const local = await askQuestion(
+      '근처 쌀국수 맛집 알려줘',
+      [],
+      { ...DEFAULT_SETTINGS, groqKey: 'gsk', web: false },
+      places.fn,
+      NOW,
+      HERE,
+    )
+    expect(local.places?.map((p) => p.name)).toEqual(['Bánh mì Phượng', 'Mì Quảng Bà Mua'])
+
+    // An ordinary answer — no local question, no distance or rating — stays
+    // button-free even though a place is named in it.
+    const ordinary = await askQuestion(
+      '모나리자 누가 그렸어?',
+      [],
+      { ...DEFAULT_SETTINGS, groqKey: 'gsk', web: false },
+      makeFetch(() => chat('Gilroy가 그렸어요')).fn,
+      NOW,
+      HERE,
+    )
+    expect(ordinary.places).toBeUndefined()
+  })
+})

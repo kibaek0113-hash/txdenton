@@ -90,11 +90,24 @@ vi.mock('../src/stt', async () => {
 vi.mock('../src/ask', async () => {
   const actual = await vi.importActual<typeof import('../src/ask')>('../src/ask')
   const askQuestion = vi.fn(async (question: string) => ({
-    headline: '다낭은 지금 선선해요',
-    lines: ['낮에는 27도예요', '저녁엔 22도예요', '얇은 긴팔이 좋아요'],
-    detail: `${question}에 대한 답이에요. 얇은 긴팔을 챙기면 좋아요.`,
+    headline: question.includes('맛집') ? '미케비치 쌀국수는 두 곳이 좋아요' : '다낭은 지금 선선해요',
+    lines: question.includes('맛집')
+      ? ['Bánh mì Phượng은 줄이 길어요', 'Mì Quảng Bà Mua는 현지인이 많아요']
+      : ['낮에는 27도예요', '저녁엔 22도예요', '얇은 긴팔이 좋아요'],
+    detail: question.includes('맛집')
+      ? `${question}에 대한 답이에요. 아침 일찍 가면 덜 붐벼요.`
+      : `${question}에 대한 답이에요. 얇은 긴팔을 챙기면 좋아요.`,
     provider: 'groq' as const,
     model: 'openai/gpt-oss-120b',
+    // A place answer names its shops, which is what the phone turns into links.
+    ...(question.includes('맛집')
+      ? {
+          places: [
+            { name: 'Bánh mì Phượng', query: 'Bánh mì Phượng Đà Nẵng' },
+            { name: 'Mì Quảng Bà Mua' },
+          ],
+        }
+      : {}),
   }))
   return { ...actual, askQuestion }
 })
@@ -281,5 +294,27 @@ describe('the app end to end', () => {
     await reloadApp()
     await until(() => !!document.querySelector('#log .empty'), 'the empty log after a reload')
     expect(answerVisible()).toBe(false)
+  })
+
+  it('keeps the 길찾기 buttons under the answer across a reload (1.1.3)', async () => {
+    await reloadApp()
+    await until(() => (document.querySelector('#status')?.textContent ?? '').includes('준비됐어요'), 'ready')
+
+    await submitQuestion('근처 쌀국수 맛집 추천해줘')
+    await until(() => answerVisible(), 'the answer')
+    const links = () => [...document.querySelectorAll<HTMLAnchorElement>('#answer-nav a')]
+    await until(() => links().length === 2, 'the map links')
+    expect(links()[0].textContent).toBe('🗺️ Bánh mì Phượng 길찾기')
+    expect(links()[0].href).toContain('travelmode=walking')
+    expect((document.querySelector('#answer-nav') as HTMLElement).hidden).toBe(false)
+    const saved = JSON.parse(localStorage.getItem('even_ai_voice_last_answer_v1') ?? '{}')
+    expect(saved.places.map((p: { name: string }) => p.name)).toEqual(['Bánh mì Phượng', 'Mì Quảng Bà Mua'])
+
+    // The Even app rebuilds the WebView when the wearer comes back: the links
+    // are still under the same answer, without asking the model again.
+    await reloadApp()
+    await until(() => answerVisible(), 'the restored answer')
+    await until(() => links().length === 2, 'the restored map links')
+    expect(links()[1].textContent).toBe('🗺️ Mì Quảng Bà Mua 길찾기')
   })
 })

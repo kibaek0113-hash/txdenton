@@ -28,6 +28,7 @@ import {
   setTtsBusy,
   showAnswer,
   showKeyCheck,
+  showPlaceLinks,
   showTtsTest,
   syncSettings,
 } from '../src/ui'
@@ -732,5 +733,62 @@ describe('📍 the location card (1.1.2)', () => {
     const { handlers } = mount()
     document.querySelector<HTMLButtonElement>('#loc-refresh-btn')?.click()
     expect(handlers.onLocRefresh).toHaveBeenCalled()
+  })
+})
+
+describe('🗺️ 길찾기 buttons under an answer (1.1.3)', () => {
+  const answer = {
+    headline: '미케비치 쌀국수는 두 곳이 좋아요',
+    lines: ['Bánh mì Phượng은 줄이 길어요', 'Mì Quảng Bà Mua는 현지인이 많아요'],
+    detail: '둘 다 걸어갈 만해요.',
+    places: [
+      { name: 'Bánh mì Phượng', query: 'Bánh mì Phượng Đà Nẵng' },
+      { name: 'Mì Quảng Bà Mua' },
+    ],
+  }
+
+  it('draws one link per place, and hides the row when there is none', () => {
+    mount()
+    const row = document.querySelector('#answer-nav') as HTMLElement
+    expect(row.hidden).toBe(true)
+
+    showAnswer(answer, 'Groq · openai/gpt-oss-120b')
+    const links = [...document.querySelectorAll<HTMLAnchorElement>('#answer-nav a')]
+    expect(row.hidden).toBe(false)
+    expect(links).toHaveLength(2)
+    expect(links[0].textContent).toBe('🗺️ Bánh mì Phượng 길찾기')
+    expect(links[0].href).toContain('https://www.google.com/maps/dir/?api=1')
+    expect(links[0].href).toContain('destination=B%C3%A1nh%20m%C3%AC%20Ph%C6%B0%E1%BB%A3ng%20%C4%90%C3%A0%20N%E1%BA%B5ng')
+    expect(links[0].href).toContain('travelmode=walking')
+    expect(links[0].href).not.toContain('origin=')
+    expect(links[0].target).toBe('_blank')
+    expect(links[0].rel).toBe('noopener noreferrer')
+    expect(links[1].textContent).toBe('🗺️ Mì Quảng Bà Mua 길찾기')
+
+    // A weather answer has no places, and an empty row is not shown at all.
+    showAnswer({ headline: '선선해요', lines: ['27도예요'], detail: '긴팔을 챙기세요.' }, 'Groq · m')
+    expect(row.hidden).toBe(true)
+    expect(row.children).toHaveLength(0)
+  })
+
+  it('starts the walk where the wearer is standing', () => {
+    mount()
+    showAnswer(answer, 'Groq · m', { lat: 16.0547, lon: 108.2444, label: '다낭 미케비치' })
+    const first = document.querySelector('#answer-nav a') as HTMLAnchorElement
+    expect(first.href).toContain('origin=16.054700,108.244400')
+  })
+
+  it('clears the buttons with the answer', () => {
+    mount()
+    showAnswer(answer, 'Groq · m')
+    clearAnswer()
+    expect((document.querySelector('#answer-card') as HTMLElement).hidden).toBe(true)
+    expect(document.querySelectorAll('#answer-nav a')).toHaveLength(0)
+    expect((document.querySelector('#answer-nav') as HTMLElement).hidden).toBe(true)
+
+    showPlaceLinks([{ name: '포 반' }])
+    expect(document.querySelectorAll('#answer-nav a')).toHaveLength(1)
+    showPlaceLinks([])
+    expect((document.querySelector('#answer-nav') as HTMLElement).hidden).toBe(true)
   })
 })

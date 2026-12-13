@@ -25,6 +25,7 @@ import {
 } from './glasses'
 import { EMPTY_LENS, buildAnswerDoc, buildFullLensText, lensStatus } from './lens'
 import { currentLocation, isFresh as locationIsFresh, type GeoFix } from './location'
+import { parseNavPlaces } from './navigation'
 import {
   NOTIFY_POLL_MS,
   buildNotifyPopup,
@@ -159,7 +160,18 @@ export function parseLastAnswer(raw: string | null | undefined): AskResult | nul
     const lines = Array.isArray(v.lines)
       ? v.lines.filter((l): l is string => typeof l === 'string' && !!l.trim()).map((l) => l.trim())
       : []
-    return { headline, lines, detail, provider, model, ...(v.searched === true ? { searched: true } : {}) }
+    // The 길찾기 buttons live on the saved answer too (1.1.3), so a reload keeps
+    // them; a value from before 1.1.3 simply has none.
+    const places = parseNavPlaces(v.places)
+    return {
+      headline,
+      lines,
+      detail,
+      provider,
+      model,
+      ...(v.searched === true ? { searched: true } : {}),
+      ...(places.length ? { places } : {}),
+    }
   } catch {
     return null
   }
@@ -181,7 +193,7 @@ async function restoreSession(): Promise<void> {
   if (!saved) return
   lastAnswer = saved
   const meta = answerMeta(saved)
-  ui.showAnswer(saved, meta)
+  ui.showAnswer(saved, meta, hereFix)
   ui.noteLensEmpty(dashboardLive())
   ui.setStatus('ok', meta)
   ui.setAskNote(
@@ -256,6 +268,7 @@ async function locationFor(question: string): Promise<GeoFix | null> {
   if (fix) {
     hereFix = fix
     ui.showLocationHere(fix)
+    refreshAnswerNav()
     return fix
   }
   // A fix a while old still says where they are, as long as it is the same walk.
@@ -273,9 +286,18 @@ async function refreshLocationCard(gps = false): Promise<GeoFix | null> {
   if (fix) hereFix = fix
   const shown = fix ?? (hereFix && locationIsFresh(hereFix) ? hereFix : null)
   ui.showLocationHere(shown)
+  refreshAnswerNav()
   return fix
 }
 
+/**
+ * The answer card's 길찾기 links (1.1.3) start from where the wearer is now, so
+ * a fix that arrives after the answer rewrites them with the walk's origin.
+ */
+function refreshAnswerNav(): void {
+  if (!lastAnswer) return
+  ui.showPlaceLinks(lastAnswer.places, hereFix)
+}
 /** 💬 Notifications this screen has seen, newest first. */
 const recentNotifies: NotifyItem[] = []
 let notifyTimer: ReturnType<typeof setInterval> | null = null
@@ -554,7 +576,7 @@ async function reopenAnswer(): Promise<void> {
   answerLensText = buildFullLensText(buildAnswerDoc(lastAnswer), lensGeo)
   const meta = answerMeta(lastAnswer)
   setPhase('answer')
-  ui.showAnswer(lastAnswer, meta)
+  ui.showAnswer(lastAnswer, meta, hereFix)
   ui.setStatus('ok', meta)
   ui.setAskNote(answerHint())
   await showAnswerLens()
@@ -948,7 +970,7 @@ async function ask(text: string, viaVoice: boolean): Promise<void> {
     saveLastAnswer()
     ui.renderLog(conversation.all())
     answerLensText = buildFullLensText(buildAnswerDoc(answer), lensGeo)
-    ui.showAnswer(answer, meta)
+    ui.showAnswer(answer, meta, here)
     ui.setAskNote(answerHint())
     ui.setStatus('ok', meta)
     setPhase('answer')

@@ -13,6 +13,7 @@ import {
 } from './glasses'
 import { pageTag } from './lens'
 import { locationLine, macroLocationUrl, type GeoFix } from './location'
+import { directionsUrl, navButtonLabel, navPlaces, type NavHere, type NavPlace } from './navigation'
 import { firstLine, notifySummary, notifyUrl, type NotifyItem } from './notify'
 import {
   DASHBOARD_MODES,
@@ -42,6 +43,8 @@ export interface UiAnswer {
   headline: string
   lines: string[]
   detail: string
+  /** Places the answer named: one 길찾기 button each (1.1.3). */
+  places?: NavPlace[]
 }
 
 export interface UiHandlers {
@@ -407,7 +410,7 @@ export function setAskNote(text: string, kind?: 'ok' | 'error'): void {
   el.dataset.kind = kind ?? ''
 }
 
-export function showAnswer(answer: UiAnswer, meta: string): void {
+export function showAnswer(answer: UiAnswer, meta: string, here?: NavHere | null): void {
   const card = $('#answer-card')
   card.hidden = false
   $('#answer-title').textContent = answer.headline
@@ -423,6 +426,7 @@ export function showAnswer(answer: UiAnswer, meta: string): void {
   )
   list.hidden = !answer.lines.length
   $('#answer-detail').textContent = answer.detail
+  showPlaceLinks(answer.places, here)
   syncVoiceButtons()
   $('#answer-note').textContent = !speechAvailable()
     ? webhookVoice
@@ -435,12 +439,39 @@ export function showAnswer(answer: UiAnswer, meta: string): void {
       : '“답변을 이어폰으로 읽어 주기”를 켜면 소리로도 들을 수 있어요.'
 }
 
+/**
+ * 🗺️ One 길찾기 link per place (1.1.3). The link opens Google Maps in the
+ * phone's own app, in walking mode, from where the wearer is standing to the
+ * shop's name. No place means the row is hidden, not an empty box.
+ */
+export function showPlaceLinks(places?: readonly NavPlace[], here?: NavHere | null): void {
+  const row = document.getElementById('answer-nav')
+  if (!row) return
+  const list = navPlaces(places ?? [])
+  const links: HTMLAnchorElement[] = []
+  for (const place of list) {
+    const href = directionsUrl(place, here ?? null)
+    if (!href) continue
+    const a = document.createElement('a')
+    a.className = 'ghost nav-btn'
+    a.href = href
+    a.target = '_blank'
+    a.rel = 'noopener noreferrer'
+    a.textContent = navButtonLabel(place)
+    a.setAttribute('aria-label', `${place.name} 구글맵 도보 길찾기`)
+    links.push(a)
+  }
+  row.replaceChildren(...links)
+  row.hidden = !links.length
+}
+
 export function clearAnswer(): void {
   $('#answer-card').hidden = true
   $('#answer-title').textContent = ''
   $('#answer-lines').replaceChildren()
   $('#answer-detail').textContent = ''
   $('#answer-meta').textContent = ''
+  showPlaceLinks([])
   syncVoiceButtons()
 }
 

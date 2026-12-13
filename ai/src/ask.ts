@@ -23,6 +23,14 @@
 import { contextMessages, type Turn } from './conversation'
 import type { GeoFix } from './location'
 import { isFresh as locationIsFresh, locationPrompt, NO_LOCATION_RULE } from './location'
+import {
+  extractPlacesFromLines,
+  parsePlaceBlock,
+  placesInText,
+  stripPlaceBlock,
+  type NavPlace,
+  navPlaces,
+} from './navigation'
 import type { Settings } from './settings'
 import { listGroqModels, rankSttModels } from './stt'
 import { lookupWeather, parseWeatherQuery, weatherAnswer, type WeatherNow } from './weather'
@@ -115,6 +123,11 @@ export interface Answer {
   lines: string[]
   /** 2–4 spoken sentences for the phone and the earphones. */
   detail: string
+  /**
+   * Places the answer named, at most three: each one gets a `길찾기` button on
+   * the phone's answer card (1.1.3). Absent for an answer about no place.
+   */
+  places?: NavPlace[]
 }
 
 export interface AskResult extends Answer {
@@ -193,6 +206,7 @@ How you sound (this matters as much as the facts):
 - Talk like a Korean friend who is standing next to the wearer: soft, easy endings (…해요, …거든요, …더라고요, …하시면 좋아요, …해 보세요), a little warmth, and the plainest word that works. Never report-style Korean (…입니다, …합니다, …됩니다, …예상됩니다, …에 대한 안내입니다).
 - Never sound like a manual, a form letter or a phone menu. These are all banned, in any variant: "무엇을 도와드릴까요", "좋은 질문이에요", "물론이죠", "알겠습니다", "더 궁금한 점이 있으시면 말씀해 주세요", "도움이 필요하시면 말씀해 주세요", "스마트폰 앱을 확인하세요", "확인 바랍니다", "문의해 주세요", "안내드립니다", "제공됩니다", "하시기 바랍니다", "텍스트는 다음과 같습니다".
 - Never point at a screen or a button when you can say the thing itself. "설정에서 Groq 키만 넣으면 바로 돼요" is right; "앱 설정 화면을 확인하세요" is wrong — the wearer is looking through glasses, not at a manual.
+- Never tell the wearer to search the map on their phone, to open a map app, or to look a place up themselves. When you name a place, the phone's answer card already carries a 길찾기 button for it, so spend no sentence on directions to a search box.
 - Answer first, reason after if one is needed. Never open with a greeting, a self-introduction, a banned phrase above, or a restatement of the question.
 - Remember the recent turns of this conversation and use them. Follow-ups like "그럼 2번은?", "그건 얼마야?", "다시 설명해 줘" must make sense from what came before, without asking the wearer to repeat themselves.
 - The question reaches you through voice recognition on small smart glasses, so a word can arrive as a sound-alike typo — "단학" for "다낭", "쌀구수" for "쌀국수", "한노이" for "하노이". Read what the wearer must have meant from the rest of the sentence and from the trip they are on, answer that, and never point out the mistake, correct them or repeat the odd word back.
@@ -209,10 +223,15 @@ Say it, don't write it — the wearer hears the answer before they read it:
 - Calibration (tone only, do not reuse the content) — stiff: "현재 기온은 28도이며 강수 확률은 29%입니다. 스마트폰 앱을 확인하세요." Friendly and natural: "지금 28도인데 바람이 약해서 꽤 따뜻해요. 비는 30% 정도 올 수 있으니 우산 하나 챙기세요."
 - A tiny bit of warmth beats a joke: "다낭은 요즘 저녁이 선선해서 걷기 좋아요" reads better than a pun, and never at the cost of the fact.
 
-Answer format — exactly these three blocks, in this order, and nothing before or after them:
+Answer format — these three blocks, in this order, and nothing before or after them:
 [요약] One line, 15–30 Korean characters, the conclusion first.
 [핵심] 3–5 short lines, one per line, each under about 34 Korean characters. No bullet characters, no numbering, no labels. These are what the wearer glances at on the lens: concrete, spoken Korean, the answer itself — or the steps in order when the question is a how-to.
 [본문] 2–4 natural spoken sentences in 해요체, written to be heard. Expand on the lines without repeating them word for word. Put the optional tip or next step in the last sentence.
+${
+    opts.local
+      ? 'When (and only when) the question asks for places around the wearer and you name them, add one last block after [본문], in exactly this shape, at most three lines, no numbering, no prices, ratings or distances on them:\n[장소]\n가게 이름 | 가게 이름과 동네 이름\nWrite each shop as it is written on the street (a Vietnamese name in Vietnamese, a Korean name in Korean), and the right side as the wording that finds it on a map. The phone shows one 길찾기 button per line, so a line that is not a real place sends the wearer the wrong way — leave the block out entirely when you name no place.\n'
+      : ''
+  }
 
 Example of the shape (do not reuse its content):
 [요약] 급하면 약국, 싸게 사려면 마트가 좋아요
@@ -400,12 +419,25 @@ function proseAnswer(raw: string): Answer {
 }
 
 /**
+ * The places an answer carries, and the answer without them. The `[장소]` block
+ * is read first; a model that answered in JSON still gets its `places` array
+ * read. The block never reaches the body, so the lens never shows it.
+ */
+export function splitPlaces(text: string): { places: NavPlace[]; text: string } {
+  const block = parsePlaceBlock(text)
+  if (block.length) return { places: block, text: stripPlaceBlock(text) }
+  return { places: navPlaces(placesInText(text)), text }
+}
+
+/**
  * Reads the three blocks. A model that ignored the format still answered, so its
  * prose is used rather than throwing the answer away.
  */
 export function parseAnswer(raw: string): Answer {
   const text = stripFence(stripThinking(raw.replace(/\r\n?/g, '\n')))
   if (!text.trim()) return { headline: '', lines: [], detail: '' }
+  const { places, text: clean } = splitPlaces(text)
+  const withPlaces = (a: Answer): Answer => (places.length ? { ...a, places } : a)
 
   let headline = ''
   let lines: string[] = []
@@ -413,7 +445,7 @@ export function parseAnswer(raw: string): Answer {
   let state: 'none' | 'points' | 'body' = 'none'
   let sawMark = false
 
-  for (const rawLine of text.split('\n')) {
+  for (const rawLine of clean.split('\n')) {
     // A model sometimes bolds the labels (**[요약]**); the marker still counts.
     const line = rawLine.trim().replace(/^[*_`]+/, '').trim()
     if (SUMMARY_MARK.test(line)) {
@@ -448,14 +480,14 @@ export function parseAnswer(raw: string): Answer {
     }
   }
 
-  if (!sawMark) return proseAnswer(text)
+  if (!sawMark) return withPlaces(proseAnswer(clean));
 
   lines = [...new Set(lines.filter(Boolean))].slice(0, MAX_LENS_LINES)
   let detail = body.join('\n').replace(/\n{3,}/g, '\n\n').trim()
   if (!headline) headline = clamp(sentences(detail)[0]?.replace(/[.!?。]$/, '') ?? '', 60)
   if (!detail) detail = [headline, ...lines].filter(Boolean).join('\n')
   if (!lines.length) lines = sentences(detail).slice(1, 5).map((s) => clamp(s.replace(/[.!?。]$/, ''), 70))
-  return { headline, lines, detail }
+  return withPlaces({ headline, lines, detail })
 }
 
 /** What the earphones read: the headline, then the spoken sentences. */
@@ -842,19 +874,29 @@ export async function askQuestion(
 
   const failures: { attempt: Attempt; error: unknown }[] = []
   const prompt: PromptOptions = { location: here, local }
+  /**
+   * The finished answer with its places (1.1.3): the model's own list, or — for
+   * a local question whose model forgot the block — the shop names its lens
+   * lines carry. `local` is what stops a weather or stock answer from growing a
+   * 길찾기 button it never earned.
+   */
+  const settle = (a: Answer, extra: { provider: 'groq' | 'gemini'; model: string; searched: boolean }): AskResult => {
+    const places = a.places?.length ? navPlaces(a.places) : extractPlacesFromLines(a.lines, { local })
+    return { ...a, ...extra, ...(places.length ? { places } : {}) }
+  }
   for (const attempt of attempts) {
     try {
       if (attempt.provider === 'groq') {
         const a = attempt.compound
           ? await askGroqSearch(q, turns, groqKey, fetchFn, now, prompt)
           : await askGroq(q, turns, groqKey, settings.groqChatModel, fetchFn, now, prompt)
-        return { ...a, provider: 'groq', searched: !!attempt.compound }
+        return settle(a, { provider: 'groq', model: a.model, searched: !!attempt.compound })
       }
       const a = await askGemini(q, turns, geminiKey, settings.geminiModel, fetchFn, now, {
         ...prompt,
         search: attempt.search,
       })
-      return { ...a, provider: 'gemini', searched: a.searched }
+      return settle(a, { provider: 'gemini', model: a.model, searched: a.searched })
     } catch (e) {
       failures.push({ attempt, error: e })
     }
