@@ -8,7 +8,7 @@ import {
   narrationFor,
   type AskResult,
 } from './ask'
-import { Conversation, MAX_CONTEXT_TURNS } from './conversation'
+import { Conversation, MAX_CONTEXT_TURNS, parseTurns, serializeTurns } from './conversation'
 import { AutoClearTimer, autoClearLabel } from './autoclear'
 import { bodyGeometry, connectGlasses } from './glasses'
 import { EMPTY_LENS, buildAnswerDoc, lensPages, lensStatus, pageTag, pageText } from './lens'
@@ -39,9 +39,17 @@ import { startWebSpeech, webSpeechSupported, type WebSpeechHandle } from './web-
 const glasses = await connectGlasses()
 const conversation = new Conversation()
 
-function readBrowserStorage(): string {
+/**
+ * Where the conversation and the last answer are kept (1.0.7). The Even app's
+ * WebView is rebuilt when the wearer switches apps, which used to wipe both out
+ * of RAM; written as they change, they are here when the screen comes back.
+ */
+export const HISTORY_KEY = 'even_ai_voice_history_v1'
+export const LAST_ANSWER_KEY = 'even_ai_voice_last_answer_v1'
+
+function readBrowserStorage(key = SETTINGS_KEY): string {
   try {
-    return localStorage.getItem(SETTINGS_KEY) ?? ''
+    return localStorage.getItem(key) ?? ''
   } catch {
     return ''
   }
@@ -62,6 +70,92 @@ function persist(s: Settings): void {
   } catch {
     /* private mode */
   }
+}
+
+/**
+ * The saved value, from the Even app's storage first and this browser's
+ * localStorage second: the two are written together, and either surviving is
+ * enough to keep the conversation.
+ */
+async function readSaved(key: string): Promise<string> {
+  let fromBridge = ''
+  try {
+    fromBridge = await glasses.getItem(key)
+  } catch {
+    fromBridge = ''
+  }
+  return fromBridge || readBrowserStorage(key)
+}
+
+/** Writes to both stores; an empty value means "forget this key". */
+function writeSaved(key: string, value: string): void {
+  void glasses.setItem(key, value).catch(() => {})
+  try {
+    if (value) localStorage.setItem(key, value)
+    else localStorage.removeItem(key)
+  } catch {
+    /* private mode */
+  }
+}
+
+/** Every turn so far, as storage holds it; empty means the key is removed. */
+function saveHistory(): void {
+  writeSaved(HISTORY_KEY, conversation.isEmpty ? '' : serializeTurns(conversation.all()))
+}
+
+/** The answer the lens's double tap brings back, with its engine for the phone. */
+function saveLastAnswer(): void {
+  writeSaved(LAST_ANSWER_KEY, lastAnswer ? JSON.stringify(lastAnswer) : '')
+}
+
+/**
+ * Reads a saved answer back, or `null` when the value is from an older build,
+ * half-written or not an answer at all. Nothing here is trusted enough to throw.
+ */
+export function parseLastAnswer(raw: string | null | undefined): AskResult | null {
+  if (!raw) return null
+  try {
+    const v = JSON.parse(raw) as Partial<AskResult> | null
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+    const provider = v.provider
+    if (provider !== 'groq' && provider !== 'gemini' && provider !== 'open-meteo') return null
+    const model = typeof v.model === 'string' ? v.model.trim() : ''
+    if (!model) return null
+    const headline = typeof v.headline === 'string' ? v.headline.trim() : ''
+    const detail = typeof v.detail === 'string' ? v.detail.trim() : ''
+    if (!headline && !detail) return null
+    const lines = Array.isArray(v.lines)
+      ? v.lines.filter((l): l is string => typeof l === 'string' && !!l.trim()).map((l) => l.trim())
+      : []
+    return { headline, lines, detail, provider, model, ...(v.searched === true ? { searched: true } : {}) }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Puts the saved conversation and last answer back on the phone. The lens stays
+ * empty (it is a glance, not a screen to come back to), and a double tap on the
+ * glasses brings the same answer up from its first page.
+ */
+async function restoreSession(): Promise<void> {
+  const [historyRaw, answerRaw] = await Promise.all([readSaved(HISTORY_KEY), readSaved(LAST_ANSWER_KEY)])
+  const turns = parseTurns(historyRaw)
+  if (turns.length) {
+    conversation.restore(turns)
+    ui.renderLog(conversation.all())
+  }
+  const saved = parseLastAnswer(answerRaw)
+  if (!saved) return
+  lastAnswer = saved
+  const meta = answerMeta(saved)
+  ui.showAnswer(saved, meta)
+  ui.noteLensEmpty()
+  ui.setStatus('ok', meta)
+  ui.setAskNote(
+    '앱을 다시 열어도 대화와 지난 답은 그대로예요. 안경 다리를 두 번 톡 하면 이 답이 다시 떠요. 한 번 톡은 새 질문이에요.',
+  )
+  setPhase('idle')
 }
 
 let settings = await loadSettings()
@@ -538,6 +632,7 @@ async function ask(text: string, viaVoice: boolean): Promise<void> {
   // The turns before this question are the context; the new one follows them.
   const turns = conversation.recent(MAX_CONTEXT_TURNS)
   conversation.addUser(question)
+  saveHistory()
   ui.renderLog(conversation.all())
   await paintLens(lensStatus(['생각 중…']), '잠깐만요…')
 
@@ -554,6 +649,8 @@ async function ask(text: string, viaVoice: boolean): Promise<void> {
     // weather says so in its own line (무료 날씨 · Open-Meteo).
     const meta = answerMeta(answer)
     conversation.addAssistant(narrationFor(answer), Date.now(), meta)
+    saveHistory()
+    saveLastAnswer()
     ui.renderLog(conversation.all())
     pages = lensPages(buildAnswerDoc(answer), lensGeo)
     pageIndex = 0
@@ -704,11 +801,14 @@ ui.mountUi(settings, glasses.isReal, {
     void cancelListening()
     autoClear.cancel()
     conversation.clear()
+    lastAnswer = null
+    // 새 대화 forgets it in storage too, so a reload does not bring it back.
+    saveHistory()
+    saveLastAnswer()
     ui.renderLog([])
     ui.clearAnswer()
     ui.setHeard(null)
     setPhase('idle')
-    lastAnswer = null
     ui.setAskNote(HINT)
     ui.setStatus('idle', readyStatus())
     void showIdleLens()
@@ -732,6 +832,10 @@ lensBody = EMPTY_LENS
 ui.previewLens(lensStatusText, lensBody)
 ui.renderLog([])
 ui.setTtsBusy(false)
+
+// The saved conversation and last answer come back before the first question
+// (1.0.7): a reload must not look like 새 대화.
+await restoreSession()
 
 if (!hasAnswerKey(settings)) {
   ui.setStatus('idle', 'API 키를 넣어 주세요')

@@ -118,6 +118,32 @@ async function until(check: () => boolean, label: string, ms = 3000): Promise<vo
 const phase = () => document.querySelector('#mic-btn')?.getAttribute('data-phase')
 const answerVisible = () => !(document.querySelector('#answer-card') as HTMLElement).hidden
 
+/**
+ * A fresh page and a fresh module graph: what the Even app does when the wearer
+ * switches away and back (its WebView is rebuilt), which used to wipe the
+ * conversation and the last answer out of memory (1.0.7).
+ */
+async function reloadApp(): Promise<void> {
+  vi.resetModules()
+  document.body.innerHTML = bodyHtml
+  bridge.status = ''
+  bridge.body = ''
+  bridge.pages = 0
+  bridge.mic = ''
+  bridge.audioCbs = []
+  bridge.inputCbs = []
+  await import('../src/main')
+  await until(() => bridge.pages === 1, 'the glasses page after a reload')
+}
+
+async function submitQuestion(text: string): Promise<void> {
+  const input = document.querySelector('#ask-input') as HTMLInputElement
+  input.value = text
+  document
+    .querySelector('#ask-form')
+    ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+}
+
 describe('the app end to end', () => {
   beforeEach(() => {
     bridge.status = ''
@@ -192,5 +218,46 @@ describe('the app end to end', () => {
     expect(document.querySelector('#log .empty')).toBeTruthy()
     expect(bridge.body).toContain('안경 다리를 톡 누르고')
     expect(phase()).toBe('idle')
+  })
+
+  it('keeps the conversation and the last answer across a reload, and 새 대화 forgets both', async () => {
+    await reloadApp()
+    await until(() => (document.querySelector('#status')?.textContent ?? '').includes('준비됐어요'), 'ready')
+
+    await submitQuestion('다낭 날씨 어때?')
+    await until(() => answerVisible(), 'the first answer')
+    await until(
+      () => !!localStorage.getItem('even_ai_voice_history_v1'),
+      'the saved conversation',
+    )
+    expect(JSON.parse(localStorage.getItem('even_ai_voice_history_v1') ?? '[]')).toHaveLength(2)
+    expect(localStorage.getItem('even_ai_voice_last_answer_v1')).toContain('다낭은 지금 선선해요')
+
+    // Switch apps and come back: the phone still shows the log and the answer.
+    await reloadApp()
+    await until(() => answerVisible(), 'the restored answer card')
+    expect(document.querySelector('#answer-title')?.textContent).toBe('다낭은 지금 선선해요')
+    expect(document.querySelectorAll('#log .turn')).toHaveLength(2)
+    expect(document.querySelector('#log .turn.assistant')?.textContent).toContain(
+      'Groq · openai/gpt-oss-120b',
+    )
+    expect(phase()).toBe('idle')
+    expect(document.querySelector('#answer-note')?.textContent).toContain('두 번')
+
+    // And a double tap on the glasses brings that answer up from its first page.
+    bridge.inputCbs.forEach((cb) => cb('doubleTap'))
+    await until(() => (bridge.body ?? '').includes('낮에는 27도'), 'the restored answer on the lens')
+    expect(bridge.status).toContain('답변')
+    expect(document.querySelector('#answer-title')?.textContent).toBe('다낭은 지금 선선해요')
+
+    // 새 대화 forgets it in storage too, so a reload cannot bring it back.
+    document.querySelector<HTMLButtonElement>('#clear-btn')?.click()
+    await until(() => !answerVisible(), 'the cleared answer')
+    expect(localStorage.getItem('even_ai_voice_history_v1')).toBeNull()
+    expect(localStorage.getItem('even_ai_voice_last_answer_v1')).toBeNull()
+
+    await reloadApp()
+    await until(() => !!document.querySelector('#log .empty'), 'the empty log after a reload')
+    expect(answerVisible()).toBe(false)
   })
 })
