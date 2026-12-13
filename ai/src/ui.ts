@@ -348,6 +348,17 @@ export function clearAnswer(): void {
   syncVoiceButtons()
 }
 
+/**
+ * The answer card's note after the lens was emptied (1.0.6): the answer is
+ * still here, and two taps put it back in the eye.
+ */
+export function noteLensEmpty(): void {
+  const el = $('#answer-note')
+  if (!el) return
+  el.textContent =
+    '안경 화면은 비웠어요. 이 답은 폰에 그대로 있고, 안경 다리를 두 번 톡 하면 다시 떠요.'
+}
+
 /** Running/stopped voice state for the replay and stop buttons. */
 export function setTtsBusy(speaking: boolean): void {
   reading = speaking

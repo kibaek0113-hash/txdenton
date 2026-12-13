@@ -184,12 +184,14 @@ describe('the lens answer toggle and auto-clear', () => {
     expect(document.querySelector('#answer-title')?.textContent).toBe('다낭은 지금 선선해요')
     expect(document.querySelectorAll('#log .turn')).toHaveLength(2)
     expect(document.querySelector('#ask-note')?.textContent).toContain('폰에 그대로')
+    expect(document.querySelector('#answer-note')?.textContent).toContain('안경 화면은 비웠어요')
 
     // Two taps bring the very same answer back, first page, with a new countdown.
     tap('doubleTap')
     await settle()
     expect(phase()).toBe('answer')
     expect(lensBody()).toContain('· 낮에는 27도예요')
+    expect(document.querySelector('#answer-note')?.textContent).not.toContain('비웠어요')
     expect(document.querySelector('#answer-title')?.textContent).toBe('다낭은 지금 선선해요')
     await vi.advanceTimersByTimeAsync(31_000)
     expect(lensBody()).toContain('두 번 톡')

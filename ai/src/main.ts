@@ -168,6 +168,8 @@ async function putAnswerAway(told: boolean): Promise<void> {
   await paintLens('Even AI', HIDDEN_LENS)
   setPhase('idle')
   ui.setStatus('idle', readyStatus())
+  // The phone now says where the answer went, instead of "안경에 떠 있어요".
+  ui.noteLensEmpty()
   if (told) {
     ui.setAskNote(
       `안경 화면을 비웠어요(${autoClearLabel(settings.autoClearSec)}). 답변은 폰에 그대로 있고, 안경 다리를 두 번 톡 하면 다시 떠요.`,
