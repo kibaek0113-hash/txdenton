@@ -438,13 +438,15 @@ export function clearAnswer(): void {
 
 /**
  * The answer card's note after the lens was emptied (1.0.6): the answer is
- * still here, and two taps put it back in the eye.
+ * still here. With the idle dashboard on (1.1.1) a double tap belongs to
+ * folding it, so the note must not promise the answer back.
  */
-export function noteLensEmpty(): void {
+export function noteLensEmpty(hasDashboard = false): void {
   const el = $('#answer-note')
   if (!el) return
-  el.textContent =
-    '안경 화면은 비웠어요. 이 답은 폰에 그대로 있고, 안경 다리를 두 번 톡 하면 다시 떠요.'
+  el.textContent = hasDashboard
+    ? '안경 화면은 비웠어요. 이 답은 폰에 그대로 있고, 안경 대기 화면에서 두 번 톡 하면 대쉬보드가 접히거나 펼쳐져요.'
+    : '안경 화면은 비웠어요. 이 답은 폰에 그대로 있고, 안경 다리를 두 번 톡 하면 다시 떠요.'
 }
 
 /** Running/stopped voice state for the replay and stop buttons. */

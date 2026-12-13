@@ -180,10 +180,12 @@ async function restoreSession(): Promise<void> {
   lastAnswer = saved
   const meta = answerMeta(saved)
   ui.showAnswer(saved, meta)
-  ui.noteLensEmpty()
+  ui.noteLensEmpty(dashboardLive())
   ui.setStatus('ok', meta)
   ui.setAskNote(
-    '앱을 다시 열어도 대화와 지난 답은 그대로예요. 안경 다리를 두 번 톡 하면 이 답이 다시 떠요. 한 번 톡은 새 질문이에요.',
+    dashboardLive()
+      ? '앱을 다시 열어도 대화와 지난 답은 그대로예요. 안경 대기 화면에서 두 번 톡은 대쉬보드를 접고 펴요. 한 번 톡은 새 질문이에요.'
+      : '앱을 다시 열어도 대화와 지난 답은 그대로예요. 안경 다리를 두 번 톡 하면 이 답이 다시 떠요. 한 번 톡은 새 질문이에요.',
   )
   setPhase('idle')
 }
@@ -262,6 +264,10 @@ async function paintPage(layout: LensLayout, texts: Record<number, string>): Pro
     if (ok) {
       lensLayout = layout
       lensTexts = wanted
+    } else if (layout !== 'page' && layout !== 'blank') {
+      // A rebuild the glasses refused: keep the old page, say so on the phone,
+      // and try the shape again at the next refresh.
+      ui.setDashNote('안경에 대쉬보드를 그리지 못했어요. 잠시 뒤 다시 시도할게요.', 'error')
     }
     ui.previewLens(ok ? layout : (lensLayout ?? 'page'), lensTexts)
     return ok
@@ -480,10 +486,12 @@ async function putAnswerAway(told: boolean): Promise<void> {
   setPhase('idle')
   ui.setStatus('idle', readyStatus())
   // The phone now says where the answer went, instead of "안경에 떠 있어요".
-  ui.noteLensEmpty()
+  ui.noteLensEmpty(dashboardLive())
   if (told) {
     ui.setAskNote(
-      `안경 화면을 비웠어요(${autoClearLabel(settings.autoClearSec)}). 답변은 폰에 그대로 있고, 안경 다리를 두 번 톡 하면 다시 떠요.`,
+      dashboardLive()
+        ? `안경 화면을 비웠어요(${autoClearLabel(settings.autoClearSec)}). 답변은 폰에 그대로 있고, 안경 대기 화면에서 두 번 톡 하면 대쉬보드가 접히거나 펼쳐져요.`
+        : `안경 화면을 비웠어요(${autoClearLabel(settings.autoClearSec)}). 답변은 폰에 그대로 있고, 안경 다리를 두 번 톡 하면 다시 떠요.`,
     )
   }
   // The idle lens comes back — the dashboard when it is on (with the hint for
@@ -506,7 +514,11 @@ async function reopenAnswer(): Promise<void> {
 }
 
 function answerHint(): string {
-  return '안경 다리 한 번 톡: 또 묻기 · 안경테를 위아래로 쓸기: 답 스크롤 · 두 번 톡: 답 접기(다시 두 번: 다시 보기)'
+  // With the dashboard on, the idle lens's double tap belongs to folding it
+  // (1.1.1), so only a dashboard-free lens promises the answer back.
+  return dashboardLive()
+    ? '안경 다리 한 번 톡: 또 묻기 · 안경테를 위아래로 쓸기: 답 스크롤 · 두 번 톡: 답 접기(지난 답은 폰에 있어요)'
+    : '안경 다리 한 번 톡: 또 묻기 · 안경테를 위아래로 쓸기: 답 스크롤 · 두 번 톡: 답 접기(다시 두 번: 다시 보기)'
 }
 
 // ── Voice out ───────────────────────────────────────────────────────────────

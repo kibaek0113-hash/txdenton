@@ -616,12 +616,17 @@ input[type='range'] {
   gap: 8px;
 }
 
+/* Two lines per stock: the name gets the whole width to type into, then the
+   resolved symbol (or why it was not found) and the optional 평단 under it. */
 .stock-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-areas:
+    'name name del'
+    'sym avg avg';
   align-items: center;
-  gap: 8px;
-  padding: 8px;
+  gap: 6px 8px;
+  padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.02);
@@ -633,13 +638,26 @@ input[type='range'] {
 }
 
 .stock-row .stock-name {
+  grid-area: name;
   font-weight: 600;
 }
 
+.stock-row .stock-avg {
+  grid-area: avg;
+}
+
 .stock-row .stock-sym {
+  grid-area: sym;
   font-size: 11px;
   color: var(--muted);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stock-row .stock-del {
+  grid-area: del;
+  justify-self: end;
 }
 
 .stock-row .stock-sym[data-kind='error'] {
