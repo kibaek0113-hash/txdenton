@@ -142,11 +142,14 @@ function setAnswerText(entry: GuideEntry): void {
 }
 
 /**
- * A temple tap with an explanation on the lens keeps it up for another full
- * countdown instead of turning a page (there is only the one scrollable body).
+ * A temple tap (or a swipe) with an explanation on the lens keeps it up for
+ * another full countdown instead of turning a page (there is only the one
+ * scrollable body).
  */
 function keepLensUp(): void {
-  if (!lastShown) return
+  // The relay wait owns the lens with its own two-minute window: a swipe there
+  // must not start the auto-clear countdown on top of it.
+  if (!lastShown || relayTimer) return
   armAutoClear()
 }
 
