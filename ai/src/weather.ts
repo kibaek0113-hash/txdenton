@@ -366,16 +366,31 @@ export function isWetCode(code: number): boolean {
 
 // ── The answer ──────────────────────────────────────────────────────────────
 
-function rainedToday(rain: number): string {
-  if (rain <= 0) return '비 소식은 거의 없어요.'
-  return `비 올 확률은 ${rain}%예요.`
+/**
+ * The chance of rain as the clause a person would say. The number stays exact;
+ * only the wording changes with how likely it is.
+ */
+function rainClause(rain: number, flat = false): string {
+  if (rain <= 0) return '비 소식은 거의 없어요'
+  // The first mention can carry the surprise of a high chance; a second one in
+  // the same breath reads better flat.
+  if (rain >= 70 && !flat) return `비가 올 확률이 ${rain}%나 돼요`
+  return `비 올 확률은 ${rain}%예요`
+}
+
+/** Why it feels warmer or colder than the number — only when it really does. */
+function feelsLine(tempC: number, feelsC: number): string {
+  if (Math.abs(feelsC - tempC) < 1) return ''
+  return feelsC > tempC
+    ? `체감은 ${feelsC}도라 조금 더 덥게 느껴져요.`
+    : `바람 때문에 체감은 ${feelsC}도로 더 쌀쌀해요.`
 }
 
 function tipFor(w: WeatherNow, day: WeatherDay): string {
-  if (day.rain >= 50 || isWetCode(day.code)) return '우산을 꼭 챙기세요.'
-  if (day.maxC >= 33) return '한낮에는 물을 자주 마시고 그늘로 피하세요.'
-  if (day.minC <= 15) return '아침저녁으로 쌀쌀하니 얇은 겉옷을 하나 챙기세요.'
-  if (w.humidity >= 85) return '습도가 높으니 물을 조금씩 자주 드세요.'
+  if (day.rain >= 50 || isWetCode(day.code)) return '나가실 때 우산 하나 꼭 챙기세요.'
+  if (day.maxC >= 33) return '한낮엔 물 자주 드시고 그늘로 피하시는 게 좋아요.'
+  if (day.minC <= 15) return '아침저녁은 쌀쌀하니까 얇은 겉옷 하나 챙기세요.'
+  if (w.humidity >= 85) return '습도가 높아서 끈적하니까 물을 조금씩 자주 드세요.'
   return '가볍게 다녀오기 좋은 날씨예요.'
 }
 
@@ -426,23 +441,20 @@ export function weatherAnswer(w: WeatherNow, query: WeatherQuery): SpokenAnswer 
 
   const detail: string[] = []
   if (query.day === 'today') {
-    if (Math.abs(w.feelsC - w.tempC) >= 1) detail.push(`체감은 ${w.feelsC}도예요.`)
-    detail.push(
-      `오늘은 ${today.minC}도에서 ${today.maxC}도까지 오르고, ${rainedToday(today.rain)}`,
-    )
+    const feels = feelsLine(w.tempC, w.feelsC)
+    if (feels) detail.push(feels)
+    detail.push(`오늘은 ${today.minC}도에서 ${today.maxC}도까지 오르는데 ${rainClause(today.rain)}.`)
     if (tomorrow) {
-      detail.push(
-        `내일은 ${tomorrow.minC}~${tomorrow.maxC}도이고, ${rainedToday(tomorrow.rain)}`,
-      )
+      detail.push(`내일은 ${tomorrow.minC}~${tomorrow.maxC}도이고 ${rainClause(tomorrow.rain, true)}.`)
     }
   } else {
-    detail.push(`${DAY_TOPIC[query.day]} ${leading.minC}도에서 ${leading.maxC}도까지이고, ${rainedToday(leading.rain)}`)
     detail.push(
-      `오늘은 ${today.minC}도에서 ${today.maxC}도까지 오르고, ${rainedToday(today.rain)}`,
+      `${DAY_TOPIC[query.day]} ${leading.minC}도에서 ${leading.maxC}도까지이고, ${rainClause(leading.rain)}.`,
     )
+    detail.push(`오늘은 ${today.minC}도에서 ${today.maxC}도까지 오르고, ${rainClause(today.rain)}.`)
     detail.push(`지금은 ${w.tempC}도이고 ${current.spoken}.`)
     if (query.day === 'dayAfter' && tomorrow) {
-      detail.push(`내일은 ${tomorrow.minC}~${tomorrow.maxC}도이고, ${rainedToday(tomorrow.rain)}`)
+      detail.push(`내일은 ${tomorrow.minC}~${tomorrow.maxC}도이고 ${rainClause(tomorrow.rain, true)}.`)
     }
   }
   // The lens already carries the numbers; the ear gets one practical sentence.

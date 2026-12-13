@@ -98,6 +98,38 @@ describe('the assistant’s voice', () => {
     expect(prompt).toContain('Da Nang')
   })
 
+  it('talks like a friend and bans manual-speak by name (1.0.4)', () => {
+    // Warm spoken Korean, not report grammar.
+    expect(prompt).toMatch(/soft, easy endings/)
+    expect(prompt).toContain('…거든요')
+    expect(prompt).toContain('…해 보세요')
+    expect(prompt).toMatch(/Never report-style Korean/)
+    // The phrasing the wearer complained about is forbidden outright.
+    for (const banned of [
+      '스마트폰 앱을 확인하세요',
+      '확인 바랍니다',
+      '문의해 주세요',
+      '안내드립니다',
+      '제공됩니다',
+      '하시기 바랍니다',
+      '도움이 필요하시면 말씀해 주세요',
+    ]) {
+      expect(prompt).toContain(banned)
+    }
+    expect(prompt).toMatch(/Never point at a screen or a button/)
+    // The lens and the ear each get their own natural-reading rule.
+    expect(prompt).toContain('Say it, don\'t write it')
+    expect(prompt).toMatch(/no parentheses, slashes, arrows, colons/)
+    expect(prompt).toMatch(/is something you would say, not a label/)
+    // A stiff/natural pair calibrates the tone.
+    expect(prompt).toContain('현재 기온은 28도이며')
+    expect(prompt).toContain('지금 28도인데 바람이 약해서 꽤 따뜻해요')
+    // The three-block format is untouched.
+    expect(prompt).toContain('[요약]')
+    expect(prompt).toContain('[핵심]')
+    expect(prompt).toContain('[본문]')
+  })
+
   it('says it can search only when the search tool is attached', () => {
     expect(prompt).not.toContain('look things up on Google')
     const searched = buildSystemPrompt(NOW, { search: true })

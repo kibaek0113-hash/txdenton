@@ -208,11 +208,11 @@ describe('the answer', () => {
 
   it('speaks a plain answer that always has the numbers', async () => {
     const a = await answerFor('다낭 날씨 어때?')
-    expect(a.detail).toContain('체감은 33도예요')
-    expect(a.detail).toContain('오늘은 24도에서 30도까지 오르고')
+    expect(a.detail).toContain('체감은 33도라 조금 더 덥게 느껴져요')
+    expect(a.detail).toContain('오늘은 24도에서 30도까지 오르는데')
     expect(a.detail).toContain('비 올 확률은 29%예요')
     expect(a.detail).toContain('내일은 24~28도이고')
-    expect(a.detail).toContain('우산을 꼭 챙기세요')
+    expect(a.detail).toContain('우산 하나 꼭 챙기세요')
     // Three or four spoken sentences, and never the old refusal.
     expect(a.detail.split(/(?<=[.!?])\s+/).length).toBeGreaterThanOrEqual(2)
     expect(a.detail).not.toMatch(/확인할 수 없/)
@@ -232,6 +232,17 @@ describe('the answer', () => {
     expect(a.headline).toContain('모레')
     expect(a.headline).toContain('다낭')
     expect(a.detail).toContain('모레는')
+  })
+
+  it('never sounds like a manual or a phone menu', async () => {
+    for (const q of ['다낭 날씨', '내일 다낭 비 와?', '모레 다낭 날씨', '부산 날씨']) {
+      const a = await answerFor(q)
+      const all = [a.headline, ...a.lines, a.detail].join(' ')
+      expect(all).not.toMatch(/습니다|합니다|입니다|하시기 바랍니다|확인하세요|안내드립니다|제공됩니다|문의해 주세요/)
+      // The spoken part ends with the tip, not with an offer of more help.
+      expect(a.detail).not.toMatch(/더 궁금|도움이 필요|말씀해 주세요/)
+      expect(a.detail).toMatch(/(좋아요|챙기세요|드세요|예요)[.!?]?$/)
+    }
   })
 
   it('answers in Korean words, with no data or API talk on the lens', async () => {
