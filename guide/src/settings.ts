@@ -10,14 +10,23 @@ import {
   type GuideProvider,
 } from './vision'
 
-/** Which service explains the photo. `auto` tries Groq, then Gemini. */
+/** Which service explains the photo. `auto` tries the first engine, then the other. */
 export type Engine = 'auto' | GuideProvider
+
+/**
+ * Which engine `auto` asks first (1.0.6). Gemini reads Korean and Vietnamese
+ * signs, menus and labels far better than the Groq vision model, so it goes
+ * first by default; a 429 or a region block falls through to Groq.
+ */
+export type Priority = GuideProvider
 
 /** How a picture is taken. */
 export type CaptureMode = 'photo' | 'live'
 
 export interface Settings {
   engine: Engine
+  /** The engine `auto` asks first. Gemini by default (1.0.6). */
+  priority: Priority
   /** Groq key (console.groq.com/keys). Free, no card, works in Vietnam. */
   groqKey: string
   /** Groq vision model; the fallback model is tried automatically. */
@@ -50,9 +59,11 @@ export const MIN_TTS_RATE = 0.6
 export const MAX_TTS_RATE = 1.4
 
 export const DEFAULT_SETTINGS: Settings = {
-  // Groq is free, needs no card and works in Vietnam, so it goes first; Gemini
-  // is the fallback when it refuses or the monthly limit runs out.
   engine: 'auto',
+  // Gemini's vision reads 다낭면가-style signs and Vietnamese menus much more
+  // accurately than Groq's Qwen, so it goes first (1.0.6). Groq — free, no card,
+  // never region-blocked in Vietnam — answers when Gemini is out of quota.
+  priority: 'gemini',
   groqKey: '',
   groqModel: GROQ_VISION_MODEL,
   geminiKey: '',
@@ -96,6 +107,8 @@ export function parseSettings(raw: string | null | undefined): Settings {
     const obj = JSON.parse(raw) as Partial<Settings> & { speak?: unknown; rate?: unknown }
     const s: Settings = { ...DEFAULT_SETTINGS, ...obj }
     if (s.engine !== 'auto' && s.engine !== 'groq' && s.engine !== 'gemini') s.engine = 'auto'
+    // A build before 1.0.6 has no priority saved: Gemini first is the new default.
+    s.priority = obj.priority === 'groq' ? 'groq' : 'gemini'
     s.groqKey = typeof s.groqKey === 'string' ? s.groqKey.trim() : ''
     s.geminiKey = typeof s.geminiKey === 'string' ? s.geminiKey.trim() : ''
     s.groqModel =
@@ -146,9 +159,24 @@ export function hasKey(s: Settings): boolean {
   return !!s.groqKey.trim() || !!s.geminiKey.trim()
 }
 
+/** The engine `auto` will actually ask first, given the saved keys. */
+export function firstEngine(s: Settings): GuideProvider | null {
+  const gemini = !!s.geminiKey.trim()
+  const groq = !!s.groqKey.trim()
+  if (s.engine === 'gemini') return gemini ? 'gemini' : null
+  if (s.engine === 'groq') return groq ? 'groq' : null
+  if (s.priority === 'groq') return groq ? 'groq' : gemini ? 'gemini' : null
+  return gemini ? 'gemini' : groq ? 'groq' : null
+}
+
 /** The status-bar name of the engine that will actually answer. */
 export function engineLabel(s: Settings): string {
   if (s.engine === 'groq') return 'Groq'
   if (s.engine === 'gemini') return 'Gemini'
-  return s.groqKey ? 'Groq' : s.geminiKey ? 'Gemini' : '키 없음'
+  const first = firstEngine(s)
+  if (!first) return '키 없음'
+  // With both keys saved, say which one goes first; with only one, its name.
+  const both = !!s.geminiKey.trim() && !!s.groqKey.trim()
+  if (!both) return first === 'gemini' ? 'Gemini' : 'Groq'
+  return first === 'gemini' ? 'Gemini 우선' : 'Groq 우선'
 }

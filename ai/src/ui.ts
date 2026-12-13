@@ -235,6 +235,7 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
       deepgramModel: $<HTMLInputElement>('#set-deepgram-model').value.trim() || DEFAULT_SETTINGS.deepgramModel,
       geminiKey: $<HTMLInputElement>('#set-key').value.trim(),
       geminiModel: $<HTMLInputElement>('#set-model').value.trim() || DEFAULT_SETTINGS.geminiModel,
+      liveVoice: $<HTMLInputElement>('#set-live-voice').value.trim() || DEFAULT_SETTINGS.liveVoice,
       micSource: $<HTMLSelectElement>('#set-mic').value as Settings['micSource'],
       web: $<HTMLInputElement>('#set-web').checked,
       autoStop: $<HTMLInputElement>('#set-autostop').checked,
@@ -293,6 +294,7 @@ function fillForm(s: Settings): void {
   $<HTMLInputElement>('#set-deepgram-model').value = s.deepgramModel
   $<HTMLInputElement>('#set-key').value = s.geminiKey
   $<HTMLInputElement>('#set-model').value = s.geminiModel
+  $<HTMLInputElement>('#set-live-voice').value = s.liveVoice
   $<HTMLSelectElement>('#set-mic').value = s.micSource
   $<HTMLInputElement>('#set-web').checked = s.web
   $<HTMLInputElement>('#set-autostop').checked = s.autoStop

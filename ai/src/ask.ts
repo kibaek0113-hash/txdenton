@@ -173,6 +173,12 @@ export interface PromptOptions {
   location?: GeoFix | null
   /** The question asked about a place around the wearer (근처·맛집·여기). */
   local?: boolean
+  /**
+   * The answer is going to be spoken by a live voice model (1.1.4), not written
+   * in the three text blocks: the same personality and typo rules, but the
+   * format section asks for 2–4 spoken sentences instead.
+   */
+  spoken?: boolean
 }
 
 /** The honest rule when there is nothing to look anything up with. */
@@ -184,6 +190,44 @@ const SEARCH_RULE =
   '- You can look things up on Google right now with the search tool attached to this request. Search before answering anything that changes: weather and temperature, rain, air quality, news, traffic, flight or bus times, prices and exchange rates, opening hours, schedules, sports results, anything from the last couple of years. When the wearer asks about today, tomorrow, now, this week or the latest, check first and then answer. Put the number with the place and day it is for in plain words — never a URL, a source name or a citation, the lens is tiny. If the search gives nothing useful, say in one short sentence that you could not check it live, then give your best answer.'
 
 /**
+ * The text-block format the lens, the phone and the parser expect. 1.1.4 keeps
+ * it as it was: only the live voice route asks for something else.
+ */
+function writtenFormat(local: boolean): string {
+  return `Answer format — these three blocks, in this order, and nothing before or after them:
+[요약] One line, 15–30 Korean characters, the conclusion first.
+[핵심] 3–5 short lines, one per line, each under about 34 Korean characters. No bullet characters, no numbering, no labels. These are what the wearer glances at on the lens: concrete, spoken Korean, the answer itself — or the steps in order when the question is a how-to.
+[본문] 2–4 natural spoken sentences in 해요체, written to be heard. Expand on the lines without repeating them word for word. Put the optional tip or next step in the last sentence.
+${
+    local
+      ? 'When (and only when) the question asks for places around the wearer and you name them, add one last block after [본문], in exactly this shape, at most three lines, no numbering, no prices, ratings or distances on them:\n[장소]\n가게 이름 | 가게 이름과 동네 이름\nWrite each shop as it is written on the street (a Vietnamese name in Vietnamese, a Korean name in Korean), and the right side as the wording that finds it on a map. The phone shows one 길찾기 button per line, so a line that is not a real place sends the wearer the wrong way — leave the block out entirely when you name no place.\n'
+      : ''
+  }
+
+Example of the shape (do not reuse its content):
+[요약] 급하면 약국, 싸게 사려면 마트가 좋아요
+[핵심]
+빅C·롯데마트에 한국 브랜드가 많아요
+약국에서 SPF 50을 바로 살 수 있어요
+편의점은 편하지만 값이 조금 비싸요
+[본문] 관광지 근처 편의점은 비싼 편이라, 가까운 빅C나 롯데마트를 먼저 가 보세요. 급하면 약국에서 바로 사도 괜찮아요. 바를 때는 두 시간마다 덧발라 주시면 좋아요.`
+}
+
+/**
+ * The format for a spoken answer (1.1.4, `gemini-4-live`): the wearer hears it,
+ * the lens shows the transcript, so lists, labels and brackets would only be read
+ * out loud. The spoken lines become the lens lines and the phone card.
+ */
+const SPOKEN_FORMAT = `Answer format — you are speaking this aloud, so say it, don't write it:
+- 2–4 short spoken sentences in 해요체, the answer first, then the reason or the next step if one helps. Nothing before or after them: no greeting, no labels, no brackets, no lists, no numbering, no markdown, no emoji, no URLs, no source names.
+- The first sentence is the conclusion the wearer needs (it becomes the line on the lens); the rest explains it or adds the one practical tip. Keep the whole answer under about 60 spoken words unless the question genuinely needs more.
+- Say numbers, prices and dates the way a person says them out loud, in digits: "지금 28도예요", "한 잔에 4만 동이에요".
+- When (and only when) the question asks for places around the wearer, say each place's name and the street or neighbourhood it is on, so the phone can offer a 길찾기 button. No ratings, prices or distances on them.
+
+Example of the shape (do not reuse its content):
+지금 다낭은 28도인데 바람이 약해서 꽤 따뜻해요. 비는 30% 정도 올 수 있으니 우산 하나 챙기세요.`
+
+/**
  * The personality is part of the product, so it is written here once and used by
  * both providers. English instructions keep the model's own answer in Korean
  * (the language is stated), while the examples set the exact rhythm and the
@@ -191,6 +235,7 @@ const SEARCH_RULE =
  *
  * `search` only changes the live-data rule: a model that believes it has no
  * live data will refuse the very results the search tool just handed it.
+ * `spoken` swaps the format section for the live voice route (1.1.4).
  */
 export function buildSystemPrompt(now: Date = new Date(), opts: PromptOptions = {}): string {
   // Where the wearer is standing is a fact the model may rely on when the phone
@@ -223,23 +268,7 @@ Say it, don't write it — the wearer hears the answer before they read it:
 - Calibration (tone only, do not reuse the content) — stiff: "현재 기온은 28도이며 강수 확률은 29%입니다. 스마트폰 앱을 확인하세요." Friendly and natural: "지금 28도인데 바람이 약해서 꽤 따뜻해요. 비는 30% 정도 올 수 있으니 우산 하나 챙기세요."
 - A tiny bit of warmth beats a joke: "다낭은 요즘 저녁이 선선해서 걷기 좋아요" reads better than a pun, and never at the cost of the fact.
 
-Answer format — these three blocks, in this order, and nothing before or after them:
-[요약] One line, 15–30 Korean characters, the conclusion first.
-[핵심] 3–5 short lines, one per line, each under about 34 Korean characters. No bullet characters, no numbering, no labels. These are what the wearer glances at on the lens: concrete, spoken Korean, the answer itself — or the steps in order when the question is a how-to.
-[본문] 2–4 natural spoken sentences in 해요체, written to be heard. Expand on the lines without repeating them word for word. Put the optional tip or next step in the last sentence.
-${
-    opts.local
-      ? 'When (and only when) the question asks for places around the wearer and you name them, add one last block after [본문], in exactly this shape, at most three lines, no numbering, no prices, ratings or distances on them:\n[장소]\n가게 이름 | 가게 이름과 동네 이름\nWrite each shop as it is written on the street (a Vietnamese name in Vietnamese, a Korean name in Korean), and the right side as the wording that finds it on a map. The phone shows one 길찾기 button per line, so a line that is not a real place sends the wearer the wrong way — leave the block out entirely when you name no place.\n'
-      : ''
-  }
-
-Example of the shape (do not reuse its content):
-[요약] 급하면 약국, 싸게 사려면 마트가 좋아요
-[핵심]
-빅C·롯데마트에 한국 브랜드가 많아요
-약국에서 SPF 50을 바로 살 수 있어요
-편의점은 편하지만 값이 조금 비싸요
-[본문] 관광지 근처 편의점은 비싼 편이라, 가까운 빅C나 롯데마트를 먼저 가 보세요. 급하면 약국에서 바로 사도 괜찮아요. 바를 때는 두 시간마다 덧발라 주시면 좋아요.`
+${opts.spoken ? SPOKEN_FORMAT : writtenFormat(!!opts.local)}`
 }
 
 export const SYSTEM_PROMPT = buildSystemPrompt()

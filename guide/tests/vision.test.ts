@@ -355,21 +355,66 @@ describe('explainPhoto', () => {
     )
   })
 
-  it('uses Groq first in auto mode', async () => {
-    const fetchFn = vi.fn(async () => okJson(groqBody(ANSWER)))
+  it('uses Gemini first in auto mode (1.0.6: Korean and Vietnamese signs)', async () => {
+    const fetchFn = vi.fn(async () => okJson(geminiBody(ANSWER)))
     const r = await explainPhoto(IMG, settings(), fetchFn as unknown as typeof fetch)
+    expect(r.provider).toBe('gemini')
+    expect((fetchFn.mock.calls[0] as unknown as [string])[0]).toContain('generativelanguage')
+  })
+
+  it('falls back to Groq when Gemini is rate-limited and a Groq key is saved', async () => {
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValueOnce(okJson({ error: { message: 'quota exceeded' } }, 429))
+      .mockResolvedValueOnce(okJson(groqBody(ANSWER)))
+    const r = await explainPhoto(IMG, settings(), fetchFn as unknown as typeof fetch)
+    expect(r.provider).toBe('groq')
+    expect(r.title).toBe(ANSWER.title)
+    expect((fetchFn.mock.calls[1] as unknown as [string])[0]).toContain('api.groq.com')
+  })
+
+  it('falls back to Groq when Gemini is blocked in this region', async () => {
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValueOnce(
+        okJson({ error: { message: 'User location is not supported for the API use.' } }, 400),
+      )
+      .mockResolvedValueOnce(okJson(groqBody(ANSWER)))
+    const r = await explainPhoto(IMG, settings(), fetchFn as unknown as typeof fetch)
+    expect(r.provider).toBe('groq')
+  })
+
+  it('uses Groq first when the wearer chose Groq 먼저', async () => {
+    const fetchFn = vi.fn(async () => okJson(groqBody(ANSWER)))
+    const r = await explainPhoto(
+      IMG,
+      settings({ priority: 'groq' }),
+      fetchFn as unknown as typeof fetch,
+    )
     expect(r.provider).toBe('groq')
     expect((fetchFn.mock.calls[0] as unknown as [string])[0]).toContain('api.groq.com')
   })
 
-  it('falls back to Gemini when Groq fails and a Gemini key is saved', async () => {
+  it('falls back to Gemini when Groq 먼저 fails', async () => {
     const fetchFn = vi
       .fn()
       .mockResolvedValueOnce(okJson({ error: { message: 'rate limit' } }, 429))
       .mockResolvedValueOnce(okJson(geminiBody(ANSWER)))
-    const r = await explainPhoto(IMG, settings(), fetchFn as unknown as typeof fetch)
+    const r = await explainPhoto(
+      IMG,
+      settings({ priority: 'groq' }),
+      fetchFn as unknown as typeof fetch,
+    )
     expect(r.provider).toBe('gemini')
-    expect(r.title).toBe(ANSWER.title)
+  })
+
+  it('still falls back to Groq when the Gemini key is rejected', async () => {
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValueOnce(okJson({ error: { message: 'API key not valid' } }, 400))
+      .mockResolvedValueOnce(okJson(groqBody(ANSWER)))
+    const r = await explainPhoto(IMG, settings(), fetchFn as unknown as typeof fetch)
+    expect(r.provider).toBe('groq')
   })
 
   it('skips Groq when no Groq key is saved', async () => {

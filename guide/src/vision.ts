@@ -1,8 +1,10 @@
 // Turns one photo into a docent answer: a title, 3–6 lens lines, a full text for
 // the phone and a spoken narration.
 //
-// The photo goes to the Groq key the wearer already has (Llama 4 vision) and, if
-// that refuses or no Groq key is saved, to their Gemini key. Both hosts are in
+// 1.0.6 asks Gemini's vision first — it reads Korean and Vietnamese signs, menus
+// and labels far more accurately than Groq's Qwen — and falls back to the Groq
+// key the wearer already has on a 429, a region block or a retired model. The
+// order is the wearer's to choose (Gemini 먼저 / Groq 먼저). Both hosts are in
 // app.json's network whitelist; the key never leaves the device, it is only sent
 // to the provider it belongs to.
 
@@ -489,9 +491,40 @@ export const NO_KEY_MESSAGE =
   '해설을 만들려면 Groq 또는 Gemini 키가 필요합니다. 아래 “설정 · API 키”에서 무료 키를 넣어 주세요.'
 
 /**
- * Explains one photo with whichever saved key can do it. `auto` tries Groq first
- * and falls back to Gemini; picking an engine by hand uses only that one (so a
- * wrong key is reported instead of silently spending the other account).
+ * Which engines `auto` tries, in order (1.0.6). Gemini first by default: it
+ * reads Korean and Vietnamese signs, menus and labels much more accurately than
+ * the Groq vision model, so 간판·메뉴판 photos come back with the right words.
+ * Groq answers when Gemini is rate-limited (429), blocked in Vietnam or out of
+ * models — which is most of why 1.0.5 asked Groq first.
+ */
+export function visionOrder(settings: Settings): GuideProvider[] {
+  if (settings.engine === 'gemini') return ['gemini']
+  if (settings.engine === 'groq') return ['groq']
+  return settings.priority === 'groq' ? ['groq', 'gemini'] : ['gemini', 'groq']
+}
+
+/** One engine's answer for this photo, with the content check applied. */
+async function explainWith(
+  provider: GuideProvider,
+  dataUrl: string,
+  key: string,
+  prompt: string,
+  settings: Settings,
+  fetchFn: typeof fetch,
+): Promise<GuideResult> {
+  return withContent(
+    provider === 'groq'
+      ? await groqGuide(dataUrl, key, prompt, fetchFn, settings.groqModel)
+      : await geminiGuide(dataUrl, key, prompt, fetchFn, settings.geminiModel),
+  )
+}
+
+/**
+ * Explains one photo with whichever saved key can do it. `auto` asks the engine
+ * chosen as “먼저” (Gemini by default, 1.0.6) and falls back to the other on any
+ * failure — a quota limit, a region block, a retired model. Picking an engine by
+ * hand uses only that one (so a wrong key is reported instead of silently
+ * spending the other account).
  */
 export async function explainPhoto(
   dataUrl: string,
@@ -507,49 +540,49 @@ export async function explainPhoto(
   if (!groqKey && !geminiKey) throw new GuideError(NO_KEY_MESSAGE, true)
 
   const prompt = promptFor(mode)
-  const tryGroq = settings.engine !== 'gemini' && !!groqKey
-  const tryGemini = settings.engine !== 'groq' && !!geminiKey
+  const runs = visionOrder(settings)
+    .map((provider) => ({ provider, key: provider === 'groq' ? groqKey : geminiKey }))
+    .filter((run) => !!run.key)
 
-  let groqError: unknown = null
-  if (tryGroq) {
+  // The chosen engine has no key while the other one does: say that instead of
+  // quietly spending the other account.
+  if (!runs.length) {
+    throw new GuideError(
+      settings.engine === 'groq'
+        ? '설정에서 Groq 엔진을 골랐는데 Groq 키가 없습니다. Groq 키를 넣거나 엔진을 “자동”으로 바꿔 주세요.'
+        : '설정에서 Gemini 엔진을 골랐는데 Gemini 키가 없습니다. Gemini 키를 넣거나 엔진을 “자동”으로 바꿔 주세요.',
+      true,
+    )
+  }
+
+  const failures: { provider: GuideProvider; error: unknown }[] = []
+  for (const run of runs) {
     try {
-      return await withContent(await groqGuide(dataUrl, groqKey, prompt, fetchFn, settings.groqModel))
+      return await explainWith(run.provider, dataUrl, run.key, prompt, settings, fetchFn)
     } catch (e) {
-      groqError = e
-      if (!tryGemini) {
-        // No Gemini to fall back to: say what would actually fix it instead of
-        // leaving "model unavailable" hanging in the air.
-        if (e instanceof GuideError && e.modelMissing) {
-          throw new GuideError(
-            'Groq에서 쓸 수 있는 사진 해설 모델을 찾지 못했습니다. 설정에서 Groq 모델을 “키 확인”으로 다시 잡거나 Gemini 키를 넣어 주세요.',
-            false,
-            true,
-          )
-        }
-        throw e
-      }
+      failures.push({ provider: run.provider, error: e })
     }
   }
-  if (tryGemini) {
-    try {
-      return await withContent(
-        await geminiGuide(dataUrl, geminiKey, prompt, fetchFn, settings.geminiModel),
-      )
-    } catch (e) {
-      // Both routes failed: the Gemini message is the actionable one when it is a
-      // key or region problem, otherwise say what Groq hit first.
-      if (e instanceof GuideError && e.fatal) throw e
-      if (groqError instanceof GuideError && groqError.fatal) throw groqError
-      throw e instanceof GuideError ? e : new GuideError('해설을 만들지 못했습니다.', false)
-    }
+
+  // Every route failed. A wrong key is the one thing the wearer can act on; then
+  // the first engine's own error (the one they chose to ask first).
+  const fatal = failures.find((f) => f.error instanceof GuideError && f.error.fatal)
+  const chosen = fatal?.error ?? failures[0]?.error
+  // Groq with no vision model left and nowhere to fall back to deserves a hint
+  // that names both fixes.
+  if (
+    runs.length === 1 &&
+    runs[0].provider === 'groq' &&
+    chosen instanceof GuideError &&
+    chosen.modelMissing
+  ) {
+    throw new GuideError(
+      'Groq에서 쓸 수 있는 사진 해설 모델을 찾지 못했습니다. 설정에서 Groq 모델을 “키 확인”으로 다시 잡거나 Gemini 키를 넣어 주세요.',
+      false,
+      true,
+    )
   }
-  // The chosen engine's key is missing but the other one is saved.
-  throw new GuideError(
-    settings.engine === 'groq'
-      ? '설정에서 Groq 엔진을 골랐는데 Groq 키가 없습니다. Groq 키를 넣거나 엔진을 “자동”으로 바꿔 주세요.'
-      : '설정에서 Gemini 엔진을 골랐는데 Gemini 키가 없습니다. Gemini 키를 넣거나 엔진을 “자동”으로 바꿔 주세요.',
-    true,
-  )
+  throw chosen instanceof GuideError ? chosen : new GuideError('해설을 만들지 못했습니다.', false)
 }
 
 function withContent(r: GuideResult): GuideResult {

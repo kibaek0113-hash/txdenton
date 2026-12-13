@@ -24,6 +24,19 @@ import {
   type LensLayout,
 } from './glasses'
 import { EMPTY_LENS, buildAnswerDoc, buildFullLensText, lensStatus } from './lens'
+import {
+  LIVE_COOLDOWN_MS,
+  LIVE_HINT,
+  LIVE_LENS_BODY,
+  LIVE_MODEL,
+  LiveSession,
+  createLivePlayer,
+  liveAvailable,
+  liveFailureNote,
+  liveMode,
+  pcmMs,
+  type LivePlayer,
+} from './live'
 import { currentLocation, isFresh as locationIsFresh, type GeoFix } from './location'
 import { parseNavPlaces } from './navigation'
 import {
@@ -230,6 +243,17 @@ let lastAnswer: AskResult | null = null
 let voiceTimer: ReturnType<typeof setInterval> | null = null
 let lastPcmAt = 0
 let micStartedAt = 0
+
+// ── 🔴 Gemini 4 Live (1.1.4) ────────────────────────────────────────────────
+/** The open live session, while a question is being heard or answered. */
+let live: LiveSession | null = null
+/** The phone playing (or about to play) the model's 24 kHz voice. */
+let livePlayer: LivePlayer | null = null
+/** When the queued live audio runs out: double tap is 정지 until then. */
+let liveAudioEndsAt = 0
+/** After a quota or socket failure the live route stands down for a while. */
+let liveDownUntil = 0
+let liveVoiceTimer: ReturnType<typeof setInterval> | null = null
 
 /** The idle screen's quotes, kept between refreshes (see dashboard.ts). */
 const board = new QuoteBoard({
@@ -541,9 +565,9 @@ async function clearLensAfterTimer(): Promise<void> {
   await putAnswerAway(true)
 }
 
-/** True while the answer is being read — here, or by MacroDroid (see below). */
+/** True while the answer is being read — here, by Gemini's own voice, or by MacroDroid (see below). */
 function voiceSpeaking(): boolean {
-  return webhookSpeaking || isSpeaking()
+  return webhookSpeaking || isSpeaking() || liveSpeaking()
 }
 
 /**
@@ -599,6 +623,24 @@ function watchVoice(): void {
     if (!speaking && voiceTimer) {
       clearInterval(voiceTimer)
       voiceTimer = null
+    }
+  }, 400)
+}
+
+/** True while Gemini 4 Live's own voice is still coming out of the earphones. */
+function liveSpeaking(): boolean {
+  return Date.now() < liveAudioEndsAt
+}
+
+/** The busy/정지 state of the live voice, which arrives in chunks rather than lines. */
+function watchLiveVoice(): void {
+  if (liveVoiceTimer) return
+  liveVoiceTimer = setInterval(() => {
+    const speaking = liveSpeaking()
+    ui.setTtsBusy(speaking)
+    if (!speaking && liveVoiceTimer) {
+      clearInterval(liveVoiceTimer)
+      liveVoiceTimer = null
     }
   }, 400)
 }
@@ -674,7 +716,7 @@ async function speakThroughWebhook(text: string): Promise<void> {
  * the wearer's ear with the phone in a pocket.
  */
 function stopVoice(keepWebhook = false): void {
-  if (keepWebhook && webhookSpeaking) return
+  if (keepWebhook && (webhookSpeaking || liveSpeaking())) return
   stopSpeaking()
   if (voiceTimer) {
     clearInterval(voiceTimer)
@@ -684,6 +726,19 @@ function stopVoice(keepWebhook = false): void {
   webhookSpeaking = false
   voiceEpoch += 1
   clearWebhookTimer()
+  // Gemini 4 Live: cut the queued voice and drop the session (double tap, or
+  // another question). Nothing is left to stream once the answer is cut.
+  liveAudioEndsAt = 0
+  if (liveVoiceTimer) {
+    clearInterval(liveVoiceTimer)
+    liveVoiceTimer = null
+  }
+  livePlayer?.stop()
+  livePlayer = null
+  if (live) {
+    live.cancel()
+    live = null
+  }
   ui.setTtsBusy(false)
   if (wasWebhook && !speechAvailable()) {
     const hook = normalizeWebhookUrl(settings.ttsWebhookUrl)
@@ -705,6 +760,13 @@ async function fail(message: string): Promise<void> {
     webSpeech.cancel()
     webSpeech = null
   }
+  if (live) {
+    live.cancel()
+    live = null
+  }
+  livePlayer?.stop()
+  livePlayer = null
+  liveAudioEndsAt = 0
   await glasses.stopMic()
   ui.setMicLevel(0)
   setPhase('error')
@@ -728,6 +790,7 @@ function requireAnswerKey(): void {
 }
 
 function readyStatus(): string {
+  if (liveMode(settings)) return '준비됐어요 · Gemini 4 Live (실시간 음성)'
   const route = speechRoute()
   return `준비됐어요 · ${sttLabel(route)} · ${engineLabel(settings)}`
 }
@@ -768,6 +831,23 @@ async function startListening(): Promise<void> {
     return
   }
 
+  // Gemini 4 Live (1.1.4): the microphone goes straight to the model, so no
+  // speech-to-text key or route is needed — only the Gemini key.
+  if (liveMode(settings)) {
+    if (!settings.geminiKey.trim()) {
+      requireLiveKey()
+      return
+    }
+    // After a quota or socket failure the live route stands down for a while,
+    // but only when the ordinary route can still hear the wearer.
+    if (!liveAvailable(settings, liveDownUntil) && speechRoute() !== 'none') {
+      ui.setAskNote('Gemini 4 Live가 잠시 쉬는 중이라 원래대로 알아듣고 답할게요.')
+    } else {
+      await startLiveListening()
+      return
+    }
+  }
+
   const route = speechRoute()
   if (route === 'none') {
     if (!hasAnswerKey(settings)) requireAnswerKey()
@@ -783,7 +863,6 @@ async function startListening(): Promise<void> {
     }
     return
   }
-
   ui.setHeard(null)
   ui.setMicLevel(0)
   ui.setAskNote(HINT)
@@ -851,11 +930,190 @@ function startBrowserListening(): void {
   }
 }
 
+// ── 🔴 Gemini 4 Live: one tap, the model hears it (1.1.4) ──────────────────
+/**
+ * The wearer picked Gemini 4 Live but no Gemini key is saved: say which key the
+ * mode needs instead of the generic Groq line.
+ */
+function requireLiveKey(): void {
+  const msg =
+    '“Gemini 4 Live (실시간 음성)”을 쓰려면 설정의 Gemini 키가 필요해요. 무료이고, 그 키 하나로 듣고 답해요.'
+  ui.setStatus('error', 'Gemini 키가 필요해요')
+  ui.setAskNote(msg, 'error')
+  ui.openSettings()
+  void paintPage('page', {
+    [STATUS_ID]: lensStatus(['설정이 필요해요']),
+    [BODY_ID]: '휴대폰에서 Gemini 키를 넣어 주세요.',
+  })
+}
+
+/**
+ * Opens one live turn: the socket, the player, then the microphone. From here
+ * every PCM chunk goes to both the recorder (level bar, pause) and the model.
+ */
+async function startLiveListening(): Promise<void> {
+  ui.setHeard(null)
+  ui.setMicLevel(0)
+  ui.setAskNote(LIVE_HINT)
+  setPhase('listening')
+  ui.setStatus('busy', '듣고 있어요 · Gemini 4 Live')
+  await paintPage('page', {
+    [STATUS_ID]: lensStatus(['실시간 듣는 중', '톡: 말 끝내기']),
+    [BODY_ID]: LIVE_LENS_BODY,
+  })
+
+  // The question is not known yet, so the model gets where the wearer is
+  // standing (a fresh fix only) and can answer "근처 맛집" from it.
+  const here = hereFix && locationIsFresh(hereFix) ? hereFix : null
+  const player = createLivePlayer()
+  livePlayer = player
+  liveAudioEndsAt = 0
+  const session = new LiveSession({
+    apiKey: settings.geminiKey,
+    voice: settings.liveVoice,
+    silenceMs: settings.silenceMs,
+    location: here,
+    search: settings.web !== false,
+    turns: conversation.recent(MAX_CONTEXT_TURNS),
+    onAudio: (pcm) => {
+      player?.enqueue(pcm)
+      liveAudioEndsAt = Math.max(Date.now(), liveAudioEndsAt) + pcmMs(pcm)
+    },
+    onHeard: (text, final) => {
+      if (!final && text) ui.setHeard(text)
+    },
+  })
+  live = session
+  try {
+    await session.open()
+  } catch (e) {
+    live = null
+    livePlayer = null
+    await liveFallback(null, e)
+    return
+  }
+  if (!listening()) {
+    session.cancel()
+    live = null
+    livePlayer = null
+    return
+  }
+
+  recorder = new Recorder({ autoStop: settings.autoStop, silenceMs: settings.silenceMs })
+  micStartedAt = Date.now()
+  lastPcmAt = micStartedAt
+  const r = await glasses.startMic(settings.micSource)
+  if (!listening()) {
+    // The wearer tapped again while the mic was opening.
+    session.cancel()
+    live = null
+    livePlayer = null
+    await glasses.stopMic()
+    return
+  }
+  if (!r.ok) {
+    recorder = null
+    await liveFallback(null, r.error ?? '마이크를 열지 못했어요.')
+    await glasses.stopMic()
+  }
+}
+
+/**
+ * Ends the question and shows the answer: the model's own voice is played as it
+ * arrives, and its transcript becomes the lens, the phone card and the saved
+ * conversation. A turn that fails after the wearer already spoke is answered on
+ * the ordinary Groq/Gemini route instead of being thrown away.
+ */
+async function finishLiveListening(): Promise<void> {
+  if (phase !== 'listening' || !live) return
+  const session = live
+  recorder = null
+  busy = true
+  ui.setMicLevel(0)
+  setPhase('thinking')
+  ui.setStatus('busy', '듣고 답하는 중…')
+  await glasses.stopMic()
+  await paintPage('page', {
+    [STATUS_ID]: lensStatus(['답하는 중…', 'Gemini 4 Live']),
+    [BODY_ID]: '듣고 바로 답하고 있어요…',
+  })
+
+  try {
+    const turn = await session.endTurn()
+    session.close()
+    live = null
+    if (!turn.heard && !turn.said) {
+      busy = false
+      await noSpeech()
+      return
+    }
+    const answer = session.answer()
+    const result: AskResult = {
+      ...answer,
+      provider: 'gemini',
+      model: LIVE_MODEL,
+      searched: settings.web !== false,
+    }
+    lastAnswer = result
+    const meta = answerMeta(result)
+    if (turn.heard) {
+      conversation.addUser(turn.heard)
+      ui.setHeard(turn.heard)
+    }
+    conversation.addAssistant(narrationFor(result), Date.now(), meta)
+    saveHistory()
+    saveLastAnswer()
+    ui.renderLog(conversation.all())
+    answerLensText = buildFullLensText(buildAnswerDoc(result), lensGeo)
+    ui.showAnswer(result, meta, hereFix)
+    ui.setAskNote(answerHint())
+    ui.setStatus('ok', meta)
+    setPhase('answer')
+    await showAnswerLens()
+    // The model's voice is already in the earphones; only an answer that came
+    // back silent falls back to the phone's reader or MacroDroid.
+    if (!settings.ttsOn) ui.setTtsBusy(false)
+    else if (turn.audioMs > 0 && livePlayer) {
+      ui.setTtsBusy(true)
+      watchLiveVoice()
+    } else speakAnswer(result)
+  } catch (e) {
+    const heard = session.partial.heard
+    live = null
+    await liveFallback(heard || null, e)
+  } finally {
+    busy = false
+  }
+}
+
+/**
+ * The live route stepped aside (a 429, a socket error, a bad key). The words are
+ * used if the model already transcribed them — the answer arrives on the normal
+ * route, a minute slower but whole — and the live route rests for a while.
+ */
+async function liveFallback(heard: string | null, error: unknown): Promise<void> {
+  liveDownUntil = Date.now() + LIVE_COOLDOWN_MS
+  const note = liveFailureNote(error)
+  const text = (heard ?? '').trim()
+  if (!text) {
+    await fail(note)
+    return
+  }
+  ui.setAskNote(note, 'error')
+  ui.setStatus('busy', '다른 방법으로 답하는 중…')
+  await ask(text, true)
+  ui.setAskNote('Gemini 4 Live 대신 Groq·Gemini로 답했어요. 다음에는 다시 실시간으로 해 볼게요.', 'ok')
+}
+
 async function cancelListening(): Promise<void> {
   recorder = null
   if (webSpeech) {
     webSpeech.cancel()
     webSpeech = null
+  }
+  if (live) {
+    live.cancel()
+    live = null
   }
   await glasses.stopMic()
   ui.setMicLevel(0)
@@ -864,6 +1122,11 @@ async function cancelListening(): Promise<void> {
 
 async function finishListening(): Promise<void> {
   if (phase !== 'listening') return
+  // In live mode the tap ends the question for the model, not a recording.
+  if (live) {
+    await finishLiveListening()
+    return
+  }
   // The phone's recogniser finishes on its own pause; stop() lets it deliver.
   if (webSpeech) {
     const handle = webSpeech
@@ -986,7 +1249,19 @@ async function ask(text: string, viaVoice: boolean): Promise<void> {
 
 // ── Mic input ───────────────────────────────────────────────────────────────
 glasses.onAudio((pcm) => {
-  if (!recorder || phase !== 'listening') return
+  if (phase !== 'listening') return
+  // Gemini 4 Live: the same chunk goes to the model as it is spoken, and to the
+  // recorder only for the level bar and the pause that ends the question.
+  if (live) {
+    lastPcmAt = Date.now()
+    live.sendAudio(pcm)
+    if (!recorder) return
+    const done = recorder.push(pcm)
+    ui.setMicLevel(recorder.level)
+    if (done) void finishLiveListening()
+    return
+  }
+  if (!recorder) return
   lastPcmAt = Date.now()
   const done = recorder.push(pcm)
   ui.setMicLevel(recorder.level)
@@ -1071,7 +1346,7 @@ ui.mountUi(settings, glasses.isReal, {
   onPrefs: (patch) => {
     settings = { ...settings, ...patch }
     persist(settings)
-    if (patch.ttsOn === false) stopVoice()
+    if (patch.ttsOn === false && phase !== 'listening') stopVoice()
     // A new countdown value applies to the answer already on the lens.
     if (patch.autoClearSec !== undefined && phase === 'answer') armAutoClear()
     if (!busy && phase === 'idle') ui.setStatus('idle', readyStatus())

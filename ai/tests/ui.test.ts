@@ -287,6 +287,30 @@ describe('phone screen', () => {
     expect(document.querySelector('#save-note')?.textContent).toBe('저장했어요.')
   })
 
+  it('offers Gemini 4 Live as an engine and saves its voice (1.1.4)', () => {
+    const { handlers } = mount()
+    const engine = document.querySelector('#set-llm') as HTMLSelectElement
+    const values = [...engine.querySelectorAll('option')].map((o) => o.value)
+    expect(values).toContain('live')
+    expect(engine.textContent).toContain('Gemini 4 Live')
+
+    engine.value = 'live'
+    ;(document.querySelector('#set-key') as HTMLInputElement).value = 'AIza'
+    ;(document.querySelector('#set-live-voice') as HTMLInputElement).value = 'Aoede'
+    document
+      .querySelector('#settings-form')
+      ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    const saved = handlers.onSave.mock.calls[0][0] as Settings
+    expect(saved.llm).toBe('live')
+    expect(saved.liveVoice).toBe('Aoede')
+  })
+
+  it('shows the saved engine and voice when the settings box is filled', () => {
+    mount({ llm: 'live', geminiKey: 'AIza', liveVoice: 'Puck' })
+    expect((document.querySelector('#set-llm') as HTMLSelectElement).value).toBe('live')
+    expect((document.querySelector('#set-live-voice') as HTMLInputElement).value).toBe('Puck')
+  })
+
   it('checks each key against the service it belongs to', () => {
     const { handlers } = mount()
     ;(document.querySelector('#set-groq-key') as HTMLInputElement).value = ' gsk_1 '

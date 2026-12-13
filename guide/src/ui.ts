@@ -148,6 +148,14 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
     setAutoClearNote(sec)
   })
 
+  // 먼저 쓸 엔진 (1.0.6): saved as it changes, so the next photo uses it.
+  $<HTMLSelectElement>('#set-priority').addEventListener('change', (e) => {
+    const priority = (e.target as HTMLSelectElement).value === 'groq' ? 'groq' : 'gemini'
+    current = { ...current, priority }
+    handlers.onPrefs({ priority })
+    setPriorityNote(current)
+  })
+
   document.querySelectorAll<HTMLButtonElement>('.key-toggle').forEach((btn) =>
     btn.addEventListener('click', () => {
       const input = document.getElementById(btn.dataset.for ?? '') as HTMLInputElement
@@ -175,6 +183,7 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
     const next: Settings = {
       ...current,
       engine: $<HTMLSelectElement>('#set-engine').value as Settings['engine'],
+      priority: $<HTMLSelectElement>('#set-priority').value === 'groq' ? 'groq' : 'gemini',
       groqKey: $<HTMLInputElement>('#set-groq-key').value.trim(),
       groqModel: modelValue('groq'),
       geminiKey: $<HTMLInputElement>('#set-key').value.trim(),
@@ -239,6 +248,8 @@ function modelValue(provider: GuideProvider): string {
 
 function fillForm(s: Settings): void {
   $<HTMLSelectElement>('#set-engine').value = s.engine
+  $<HTMLSelectElement>('#set-priority').value = s.priority
+  setPriorityNote(s)
   $<HTMLInputElement>('#set-groq-key').value = s.groqKey
   $<HTMLInputElement>('#set-groq-model').value = s.groqModel
   $<HTMLInputElement>('#set-key').value = s.geminiKey
@@ -254,6 +265,8 @@ function fillForm(s: Settings): void {
 export function syncSettings(s: Settings): void {
   current = s
   setModeButtons(s.mode)
+  $<HTMLSelectElement>('#set-priority').value = s.priority
+  setPriorityNote(s)
   $<HTMLInputElement>('#set-tts-rate').value = String(s.ttsRate)
   $<HTMLInputElement>('#set-live-default').checked = s.capture === 'live'
   $<HTMLSelectElement>('#set-auto-clear').value = String(clampAutoClearSec(s.autoClearSec))
@@ -504,6 +517,24 @@ export function showRelayCheck(text: string, kind: 'ok' | 'error' | 'busy'): voi
   const el = $('#relay-check-note')
   el.textContent = text
   el.dataset.kind = kind === 'ok' ? 'ok' : kind === 'error' ? 'error' : ''
+}
+
+/** The one-line reminder beside the “먼저 쓸 엔진” picker. */
+export function setPriorityNote(s: Settings): void {
+  const el = document.getElementById('priority-note')
+  if (!el) return
+  if (s.engine === 'gemini' || s.engine === 'groq') {
+    el.textContent =
+      s.engine === 'gemini'
+        ? '지금은 Gemini만 씁니다. “자동”을 고르면 실패할 때 다른 엔진으로 넘어가요.'
+        : '지금은 Groq만 씁니다. “자동”을 고르면 실패할 때 다른 엔진으로 넘어가요.'
+    el.dataset.kind = ''
+    return
+  }
+  const first = s.priority === 'groq' ? 'Groq' : 'Gemini'
+  const other = s.priority === 'groq' ? 'Gemini' : 'Groq'
+  el.textContent = `${first}로 먼저 읽고, 한도(429)·지역 차단·오류가 나면 ${other}로 자동으로 넘어가요.`
+  el.dataset.kind = ''
 }
 
 /** The one-line reminder next to the auto-clear picker. */

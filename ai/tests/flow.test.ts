@@ -124,6 +124,73 @@ vi.mock('../src/tts', async () => {
   }
 })
 
+// 1.1.4: the live socket is faked, so the flow (tap → stream → transcript →
+// lens) runs without a network. The real message reader has its own tests.
+const fakeLive = vi.hoisted(() => ({
+  sessions: [] as {
+    options: Record<string, unknown>
+    sent: Uint8Array[]
+    closed: boolean
+    cancelled: boolean
+  }[],
+  reply: { heard: '', said: '', audioMs: 0, interrupted: false },
+  answer: { headline: '', lines: [] as string[], detail: '' },
+  failOpen: '' as '' | 'rate' | 'socket',
+  failTurn: false,
+  enqueued: 0,
+  stopped: 0,
+}))
+
+vi.mock('../src/live', async () => {
+  const actual = await vi.importActual<typeof import('../src/live')>('../src/live')
+  class FakeLiveSession {
+    options: Record<string, unknown>
+    sent: Uint8Array[] = []
+    closed = false
+    cancelled = false
+    constructor(options: Record<string, unknown>) {
+      this.options = options
+      fakeLive.sessions.push(this as unknown as (typeof fakeLive.sessions)[number])
+    }
+    async open() {
+      if (fakeLive.failOpen === 'rate') throw new actual.LiveError('Gemini 4 Live 무료 사용량 한도에 걸렸어요.', true)
+      if (fakeLive.failOpen === 'socket') throw new actual.LiveError('Gemini 4 Live에 연결하지 못했어요.')
+    }
+    sendAudio(pcm: Uint8Array) {
+      this.sent.push(pcm)
+    }
+    async endTurn() {
+      if (fakeLive.failTurn) throw new actual.LiveError('Gemini 4 Live 무료 사용량 한도에 걸렸어요.', true)
+      return { ...fakeLive.reply }
+    }
+    get partial() {
+      return { ...fakeLive.reply }
+    }
+    answer() {
+      return { ...fakeLive.answer, lines: [...fakeLive.answer.lines] }
+    }
+    close() {
+      this.closed = true
+    }
+    cancel() {
+      this.cancelled = true
+    }
+  }
+  return {
+    ...actual,
+    LiveSession: FakeLiveSession,
+    createLivePlayer: () => ({
+      enqueue: () => {
+        fakeLive.enqueued++
+      },
+      stop: () => {
+        fakeLive.stopped++
+      },
+      playedMs: 0,
+    }),
+  }
+})
+
 const html = readFileSync(join(process.cwd(), 'index.html'), 'utf8')
 const bodyHtml = html
   .slice(html.indexOf('<body>') + 6, html.indexOf('</body>'))
@@ -196,8 +263,7 @@ describe('the app end to end', () => {
     const ask = vi.mocked(askQuestion)
     ask.mockClear()
 
-    await import('../src/main')
-    await until(() => bridge.pages === 1, 'the glasses page')
+    await reloadApp()
     await until(() => (document.querySelector('#status')?.textContent ?? '').includes('준비됐어요'), 'ready')
 
     // The big phone button starts listening and opens the phone mic.
@@ -316,5 +382,116 @@ describe('the app end to end', () => {
     await until(() => answerVisible(), 'the restored answer')
     await until(() => links().length === 2, 'the restored map links')
     expect(links()[1].textContent).toBe('🗺️ Mì Quảng Bà Mua 길찾기')
+  })
+})
+
+describe('Gemini 4 Live (1.1.4)', () => {
+  beforeEach(() => {
+    fakeLive.sessions = []
+    fakeLive.reply = { heard: '', said: '', audioMs: 0, interrupted: false }
+    fakeLive.answer = { headline: '', lines: [], detail: '' }
+    fakeLive.failOpen = ''
+    fakeLive.failTurn = false
+    fakeLive.enqueued = 0
+    fakeLive.stopped = 0
+    localStorage.clear()
+    // The live mode needs the Gemini key; the Groq key is there for the fallback.
+    localStorage.setItem(
+      'even-ai-voice.settings.v1',
+      JSON.stringify({ groqKey: 'gsk_test', geminiKey: 'AIza_test', llm: 'live', dashOn: false }),
+    )
+  })
+
+  it('streams the microphone to the model and shows its answer on the lens and phone', async () => {
+    const { askQuestion } = await import('../src/ask')
+    const ask = vi.mocked(askQuestion)
+    ask.mockClear()
+    await reloadApp()
+    await until(
+      () => (document.querySelector('#status')?.textContent ?? '').includes('Gemini 4 Live'),
+      'the live engine name',
+    )
+
+    document.querySelector<HTMLButtonElement>('#mic-btn')?.click()
+    await until(() => phase() === 'listening', 'listening')
+    await until(() => bridge.mic === 'phone', 'the microphone')
+    expect(fakeLive.sessions).toHaveLength(1)
+    expect(bridge.status).toContain('실시간')
+    // The session was given the saved voice and the 실시간 검색 switch.
+    expect(fakeLive.sessions[0].options.voice).toBe('Kore')
+    expect(fakeLive.sessions[0].options.search).toBe(true)
+
+    const emit = (bytes: Uint8Array) => bridge.audioCbs.forEach((cb) => cb(bytes))
+    for (let i = 0; i < 3; i++) emit(chunk(1500))
+    expect(fakeLive.sessions[0].sent).toHaveLength(3)
+
+    fakeLive.reply = {
+      heard: '다낭 날씨 어때',
+      said: '지금 28도인데 바람이 약해요. 비는 30% 정도 와요.',
+      audioMs: 2400,
+      interrupted: false,
+    }
+    fakeLive.answer = {
+      headline: '지금 28도인데 바람이 약해요',
+      lines: ['비는 30% 정도 와요'],
+      detail: '지금 28도인데 바람이 약해요. 비는 30% 정도 와요.',
+    }
+    // A temple tap ends the question instead of a recording.
+    bridge.inputCbs.forEach((cb) => cb('tap'))
+    await until(() => answerVisible(), 'the live answer')
+
+    expect(ask).not.toHaveBeenCalled()
+    expect(fakeLive.sessions[0].closed).toBe(true)
+    expect(document.querySelector('#answer-title')?.textContent).toBe('지금 28도인데 바람이 약해요')
+    expect(bridge.body).toContain('28도')
+    expect(document.querySelector('#answer-meta')?.textContent).toBe('Gemini · gemini-4-live · 웹 검색')
+    expect(document.querySelectorAll('#log .turn')).toHaveLength(2)
+    expect(document.querySelector('#log .turn.user')?.textContent).toContain('다낭 날씨 어때')
+    expect(document.querySelector('#log .turn.assistant')?.textContent).toContain('gemini-4-live')
+    const saved = JSON.parse(localStorage.getItem('even_ai_voice_last_answer_v1') ?? '{}')
+    expect(saved.model).toBe('gemini-4-live')
+    expect(saved.headline).toContain('28도')
+  })
+
+  it('answers on the ordinary route when the live socket is rate-limited', async () => {
+    const { askQuestion } = await import('../src/ask')
+    const ask = vi.mocked(askQuestion)
+    ask.mockClear()
+    fakeLive.failOpen = 'rate'
+    await reloadApp()
+
+    document.querySelector<HTMLButtonElement>('#mic-btn')?.click()
+    await until(() => phase() === 'error', 'the error state')
+    expect(document.querySelector('#ask-note')?.textContent).toContain('한도')
+    expect(document.querySelector('#ask-note')?.textContent).toContain('Groq·Gemini')
+    expect(ask).not.toHaveBeenCalled()
+    // The lens says what to do, not a frozen "듣는 중".
+    expect(bridge.body).toContain('휴대폰 화면')
+  })
+
+  it('answers the words it heard when the live answer itself fails', async () => {
+    const { askQuestion } = await import('../src/ask')
+    const ask = vi.mocked(askQuestion)
+    ask.mockClear()
+    fakeLive.failTurn = true
+    fakeLive.reply = {
+      heard: '근처 쌀국수 맛집 추천해줘',
+      said: '',
+      audioMs: 0,
+      interrupted: false,
+    }
+    await reloadApp()
+
+    document.querySelector<HTMLButtonElement>('#mic-btn')?.click()
+    await until(() => phase() === 'listening', 'listening')
+    await until(() => bridge.mic === 'phone', 'the microphone')
+    bridge.audioCbs.forEach((cb) => cb(chunk(1500)))
+    bridge.inputCbs.forEach((cb) => cb('tap'))
+
+    await until(() => answerVisible(), 'the fallback answer')
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(ask.mock.calls[0][0]).toBe('근처 쌀국수 맛집 추천해줘')
+    expect(document.querySelector('#answer-title')?.textContent).toBe('미케비치 쌀국수는 두 곳이 좋아요')
+    expect(document.querySelector('#ask-note')?.textContent).toContain('Groq·Gemini로 답했어요')
   })
 })

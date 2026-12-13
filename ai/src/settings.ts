@@ -1,5 +1,6 @@
 import { GEMINI_CHAT_MODEL, GROQ_CHAT_MODEL } from './ask'
 import { DEFAULT_AUTO_CLEAR_SEC, clampAutoClearSec } from './autoclear'
+import { DEFAULT_LIVE_VOICE } from './live'
 import { DEFAULT_NOTIFY_SEC, clampNotifySec } from './notify'
 import {
   DEFAULT_DASH_CITY,
@@ -19,12 +20,17 @@ export type MicSource = 'phone' | 'glasses' | 'browser'
 export type SttEngine = 'auto' | 'groq' | 'deepgram' | 'browser'
 
 /** Which service turns the question (and the recent turns) into an answer. */
-export type LlmEngine = 'auto' | 'groq' | 'gemini'
+export type LlmEngine = 'auto' | 'groq' | 'gemini' | 'live'
+
+/**
+ * The live voice engine (1.1.4): Gemini 4 Live hears the microphone directly and
+ * answers in its own voice, while its transcript fills the lens and the phone.
+ */
 
 export interface Settings {
   /** Speech recognition: auto picks Groq, then Deepgram, then the phone's own. */
   stt: SttEngine
-  /** Answer engine: auto picks Groq, then Gemini. */
+  /** Answer engine: auto picks Groq, then Gemini. `live` is Gemini 4 Live. */
   llm: LlmEngine
   /** Groq key (console.groq.com/keys). Free, no card; does Whisper and answers. */
   groqKey: string
@@ -36,6 +42,8 @@ export interface Settings {
   /** Google AI Studio key (Gemini). Stored on this device only. */
   geminiKey: string
   geminiModel: string
+  /** The voice a Gemini 4 Live answer comes back in (a prebuilt voice name). */
+  liveVoice: string
   micSource: MicSource
   /**
    * Let the answer use live data for things that change day to day: weather,
@@ -90,6 +98,7 @@ export const DEFAULT_SETTINGS: Settings = {
   deepgramModel: DEEPGRAM_STT_MODEL,
   geminiKey: '',
   geminiModel: GEMINI_CHAT_MODEL,
+  liveVoice: DEFAULT_LIVE_VOICE,
   // The glasses mic struggles in a noisy street; the phone mic is the safe default.
   micSource: 'phone',
   // Real-time questions (날씨·뉴스·값) are half the reason the wearer asks: with
@@ -165,10 +174,12 @@ export function parseSettings(raw: string | null | undefined): Settings {
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { ...DEFAULT_SETTINGS }
     const s = { ...DEFAULT_SETTINGS, ...obj }
     if (!['auto', 'groq', 'deepgram', 'browser'].includes(s.stt)) s.stt = 'auto'
-    if (!['auto', 'groq', 'gemini'].includes(s.llm)) s.llm = 'auto'
+    if (!['auto', 'groq', 'gemini', 'live'].includes(s.llm)) s.llm = 'auto'
     s.groqKey = text(obj.groqKey)
     s.deepgramKey = text(obj.deepgramKey)
     s.geminiKey = text(obj.geminiKey)
+    // A voice name is a plain string; the default voice is used when it is blank.
+    s.liveVoice = text(obj.liveVoice) || DEFAULT_LIVE_VOICE
     s.groqSttModel = text(obj.groqSttModel) || GROQ_STT_MODEL
     s.groqChatModel = text(obj.groqChatModel) || GROQ_CHAT_MODEL
     if (RETIRED_CHAT_MODELS.includes(s.groqChatModel)) s.groqChatModel = GROQ_CHAT_MODEL
@@ -238,6 +249,7 @@ export function sttLabel(route: ReturnType<typeof sttRoute>): string {
 }
 
 export function engineLabel(s: Settings): string {
+  if (s.llm === 'live') return 'Gemini 4 Live'
   if (s.llm === 'groq') return 'Groq'
   if (s.llm === 'gemini') return 'Gemini'
   if (s.groqKey) return 'Groq'

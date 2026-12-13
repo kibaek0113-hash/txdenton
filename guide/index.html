@@ -154,14 +154,27 @@
         <label>
           해설 엔진
           <select id="set-engine">
-            <option value="auto">자동 (Groq 먼저 · 실패하면 Gemini)</option>
-            <option value="groq">Groq (무료 · 카드 불필요 · 베트남에서 잘 됨)</option>
-            <option value="gemini">Gemini (무료 · 베트남에서 지역 차단될 수 있음)</option>
+            <option value="auto">자동 (먼저 고른 엔진 → 실패하면 다른 엔진)</option>
+            <option value="groq">Groq만 (무료 · 카드 불필요 · 베트남에서 잘 됨)</option>
+            <option value="gemini">Gemini만 (무료 · 베트남에서 지역 차단될 수 있음)</option>
           </select>
           <small>
-            사진 해설은 무료 키로 충분합니다. <b>Groq</b>은 카드 없이 무료이고 베트남에서도 그대로 되며, 사진
-            해설에는 Llama 4 비전 모델을 씁니다. <b>Gemini</b>는 구글 AI Studio 키로 쓰고, 베트남에서는 “User
-            location is not supported”로 막힐 수 있습니다. 키는 이 기기에만 저장되고 저장소에는 올라가지 않습니다.
+            사진 해설은 무료 키로 충분합니다. <b>Gemini</b>는 한국어·베트남어 간판과 메뉴판 글씨를 훨씬 정확히
+            읽고(1.0.6 기본), <b>Groq</b>은 카드 없이 무료이며 베트남에서도 그대로 됩니다. 키는 이 기기에만
+            저장되고 저장소에는 올라가지 않습니다.
+          </small>
+        </label>
+
+        <label>
+          먼저 쓸 엔진 (“자동”일 때)
+          <select id="set-priority">
+            <option value="gemini">Gemini 먼저 · 실패하면 Groq (간판·메뉴판 추천)</option>
+            <option value="groq">Groq 먼저 · 실패하면 Gemini</option>
+          </select>
+          <small id="priority-note" class="note"></small>
+          <small>
+            Gemini 한도(429)·베트남 지역 차단·모델 오류가 나면 Groq이 이어받으므로, Gemini를 먼저 골라도
+            해설이 끊기지 않습니다.
           </small>
         </label>
 

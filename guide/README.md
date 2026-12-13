@@ -132,20 +132,24 @@ Even 앱 웹뷰에는 음성 엔진이 없으므로, 해설 본문을 MacroDroid
   그래도 없으면 Gemini로 넘어갑니다. (2026년에 Llama 4 비전 모델이 Groq에서 은퇴했습니다.)
 - **Gemini** — <https://aistudio.google.com/apikey> 에서 무료 발급. `gemini-2.5-flash`, 안 되면
   `gemini-flash-latest`. 베트남에서는 “User location is not supported”로 막힐 수 있습니다.
-- 엔진 선택: **자동**(Groq 먼저 → 실패하면 Gemini) / **Groq** / **Gemini**.
+- 엔진 선택: **자동**(먼저 고른 엔진 → 실패하면 다른 엔진) / **Groq만** / **Gemini만**.
+- **먼저 쓸 엔진 (1.0.6)** — 기본은 **Gemini 먼저**. 한국어·베트남어 간판·메뉴판 글씨를 Groq의 비전 모델보다
+  훨씬 정확히 읽어서, `다낭면가`처럼 붙어 있는 간판 이름도 제대로 읽습니다. Gemini가 **429(무료 한도)**,
+  베트남 지역 차단, 모델 오류로 막히면 **Groq이 자동으로 이어받아** 해설이 끊기지 않습니다. 반대로
+  **Groq 먼저**로 바꿀 수도 있고, 그러면 예전(1.0.5)과 같은 순서로 동작합니다.
 - 설정 화면의 **키 확인** 버튼으로 키가 살아 있는지 바로 볼 수 있습니다.
 
 ## 개발
 
 ```bash
 npm install
-npm test        # vitest 301 tests
+npm test        # vitest 309 tests
 npm run build   # tsc --noEmit + vite build
 npm run dev     # http://localhost:5174 브라우저 미리보기
 ```
 
 - `src/modes.ts` — 네 가지 모드의 프롬프트와 공통 JSON 계약
-- `src/vision.ts` — Groq/Gemini 비전 요청·응답 파싱, 모델 폴백, 오류 메시지, 키 확인
+- `src/vision.ts` — Gemini/Groq 비전 요청·응답 파싱, 엔진 순서와 폴백(1.0.6), 오류 메시지, 키 확인
 - `src/lens.ts` — 576×288 렌즈 줄바꿈, 한 덩어리 본문(≤950자), 페이지 도우미
 - `src/camera.ts` — 라이브 카메라(안경 다리 셔터)
 - `src/photo.ts` — 사진·프레임 축소(1280px JPEG)

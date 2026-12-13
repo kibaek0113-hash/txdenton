@@ -8,6 +8,7 @@ import {
   SETTINGS_KEY,
   clampTtsRate,
   engineLabel,
+  firstEngine,
   hasKey,
   hasRelay,
   hasSpeechWebhook,
@@ -226,5 +227,46 @@ describe('hasKey and engineLabel', () => {
     expect(engineLabel(parseSettings(JSON.stringify({ groqKey: 'k' })))).toBe('Groq')
     expect(engineLabel(parseSettings(JSON.stringify({ geminiKey: 'k' })))).toBe('Gemini')
     expect(engineLabel(parseSettings(null))).toBe('키 없음')
+  })
+
+  it('says which engine goes first when both keys are saved (1.0.6)', () => {
+    const both = { groqKey: 'gsk', geminiKey: 'AIza' }
+    expect(engineLabel(parseSettings(JSON.stringify(both)))).toBe('Gemini 우선')
+    expect(engineLabel(parseSettings(JSON.stringify({ ...both, priority: 'groq' })))).toBe(
+      'Groq 우선',
+    )
+  })
+})
+
+describe('먼저 쓸 엔진 (1.0.6)', () => {
+  it('starts with Gemini first, then Groq', () => {
+    expect(DEFAULT_SETTINGS.priority).toBe('gemini')
+    // A settings blob written by 1.0.5 has no priority: Gemini is the new default.
+    expect(parseSettings(JSON.stringify({ engine: 'auto' })).priority).toBe('gemini')
+    expect(parseSettings(JSON.stringify({ priority: 'groq' })).priority).toBe('groq')
+    expect(parseSettings(JSON.stringify({ priority: 'nope' })).priority).toBe('gemini')
+  })
+
+  it('knows which engine auto will ask first, given the keys', () => {
+    const both = parseSettings(JSON.stringify({ groqKey: 'g', geminiKey: 'm' }))
+    expect(firstEngine(both)).toBe('gemini')
+    expect(firstEngine({ ...both, priority: 'groq' })).toBe('groq')
+    // With only one key saved, that key is first whatever the picker says.
+    expect(firstEngine(parseSettings(JSON.stringify({ groqKey: 'g' })))).toBe('groq')
+    expect(
+      firstEngine(parseSettings(JSON.stringify({ geminiKey: 'm', priority: 'groq' }))),
+    ).toBe('gemini')
+    expect(firstEngine(parseSettings(null))).toBe(null)
+  })
+
+  it('honours an engine chosen by hand over the picker', () => {
+    expect(
+      firstEngine(
+        parseSettings(JSON.stringify({ engine: 'groq', priority: 'gemini', groqKey: 'g', geminiKey: 'm' })),
+      ),
+    ).toBe('groq')
+    expect(
+      firstEngine(parseSettings(JSON.stringify({ engine: 'gemini', priority: 'groq', groqKey: 'g', geminiKey: 'm' }))),
+    ).toBe('gemini')
   })
 })
