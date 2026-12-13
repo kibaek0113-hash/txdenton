@@ -107,6 +107,15 @@ describe('reading the question', () => {
     expect(parseWeatherQuery('우산 필요해?')).toMatchObject({ ...DEFAULT_CITY })
   })
 
+  it('hears the rest of the spellings Whisper writes for 다낭 (1.0.5)', () => {
+    // "오늘 단학 날씨 어때" arrived from Whisper on 2026-12-13 and went to Groq
+    // because nothing knew "단학"; every one of these is the wearer's 다낭.
+    expect(parseWeatherQuery('오늘 단학 날씨 어때')).toMatchObject({ label: '다낭', query: 'Da Nang', day: 'today' })
+    for (const heard of ['단학', '단안', '단낭', '다낙', '다난', '단앙']) {
+      expect(parseWeatherQuery(`${heard} 날씨 어때`)).toMatchObject({ label: '다낭', query: 'Da Nang' })
+    }
+  })
+
   it('takes a city the dictionary does not hold from the sentence', () => {
     expect(parseWeatherQuery('달랏 날씨 어때')).toMatchObject({ label: '달랏' })
     expect(guessCity('다낭 날씨')).toBe('다낭')
@@ -160,6 +169,40 @@ describe('looking it up', () => {
   it('says so when the geocoder knows no such place', async () => {
     const { fn } = makeFetch(() => json({ generationtime_ms: 0.1 }))
     await expect(findPlace('단항', '단항', fn)).rejects.toBeInstanceOf(WeatherError)
+    // The error says the geocoder answered and knows no such place, which is
+    // what lets a guessed word fall back to where the wearer is staying.
+    await expect(findPlace('단항', '단항', fn)).rejects.toMatchObject({ missing: true })
+  })
+
+  it('answers about where the wearer is staying when the geocoder knows no such word (1.0.5)', async () => {
+    const { fn, calls } = makeFetch((url) => {
+      if (!url.startsWith(GEOCODE_URL)) return json(FORECAST)
+      return url.includes('name=Da%20Nang') ? json(GEO_DA_NANG) : json({ generationtime_ms: 0.1 })
+    })
+    const query = parseWeatherQuery('오늘 단하 날씨 어때')!
+    expect(query).toMatchObject({ label: '단하', query: '단하', guessed: true })
+
+    const w = await lookupWeather(query, fn)
+
+    // "단하" was asked of the geocoder once, came back empty, and the look-up
+    // then went to 다낭 instead of failing into a model with no forecast.
+    expect(calls[0].url).toContain(`name=${encodeURIComponent('단하')}`)
+    expect(calls[1].url).toContain('name=Da%20Nang')
+    expect(calls[2].url).toContain('api.open-meteo.com/v1/forecast')
+    expect(w.place.name).toBe('다낭')
+    expect(w.tempC).toBe(28)
+  })
+
+  it('never quietly swaps a city the wearer actually named', async () => {
+    const { fn, calls } = makeFetch(() => json({ generationtime_ms: 0.1 }))
+    await expect(lookupWeather(parseWeatherQuery('달랏 날씨')!, fn)).rejects.toBeInstanceOf(WeatherError)
+    expect(calls).toHaveLength(1)
+  })
+
+  it('keeps a failed geocoder request a failure, not a place', async () => {
+    const { fn, calls } = makeFetch(() => json({ error: true }, 500))
+    await expect(lookupWeather(parseWeatherQuery('오늘 단하 날씨')!, fn)).rejects.toBeInstanceOf(WeatherError)
+    expect(calls).toHaveLength(1)
   })
 
   it('says so when the forecast is empty', async () => {

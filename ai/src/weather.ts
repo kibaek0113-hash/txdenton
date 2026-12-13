@@ -19,7 +19,19 @@ export const WEATHER_CACHE_MS = 10 * 60 * 1000
 /** The wearer is staying in Da Nang: a weather question with no place means here. */
 export const DEFAULT_CITY = { label: '다낭', query: 'Da Nang' } as const
 
-export class WeatherError extends Error {}
+export class WeatherError extends Error {
+  constructor(
+    message: string,
+    /**
+     * The geocoder answered and knows no such place. A different name may still
+     * work, so a caller can try the place the wearer is staying in before it
+     * gives the question to a model that has no forecast at all.
+     */
+    readonly missing = false,
+  ) {
+    super(message)
+  }
+}
 
 export interface WeatherPlace {
   /** What the wearer calls the place, in Korean ("다낭"). */
@@ -69,6 +81,12 @@ export interface WeatherQuery {
   /** What goes to the geocoder ("Da Nang", or a Korean name it also knows). */
   query: string
   day: WeatherDayKey
+  /**
+   * The place was taken from the sentence because the dictionary does not hold
+   * it ("단학"). A word like that is often a misheard city, so a geocoder that
+   * has never heard of it falls back to where the wearer is staying.
+   */
+  guessed?: boolean
 }
 
 // ── Places ──────────────────────────────────────────────────────────────────
@@ -85,7 +103,27 @@ interface CityEntry {
 }
 
 const CITIES: CityEntry[] = [
-  { label: '다낭', query: 'Da Nang', aliases: ['다낭', '다농', '단항', '다앙', '다낭시', 'danang', 'danag', 'da nang', 'dnang'] },
+  {
+    label: '다낭',
+    query: 'Da Nang',
+    aliases: [
+      '다낭',
+      '다농',
+      '단항',
+      '단학',
+      '단안',
+      '단낭',
+      '다낙',
+      '다난',
+      '단앙',
+      '다앙',
+      '다낭시',
+      'danang',
+      'danag',
+      'da nang',
+      'dnang',
+    ],
+  },
   { label: '하노이', query: 'Hanoi', aliases: ['하노이', '하노이시', '하노이특별시', 'hanoi', 'ha noi'] },
   {
     label: '호치민',
@@ -196,7 +234,7 @@ export function parseWeatherQuery(question: string): WeatherQuery | null {
   const known = knownCity(q)
   if (known) return { ...known, day }
   const guessed = guessCity(q)
-  if (guessed) return { label: guessed, query: guessed, day }
+  if (guessed) return { label: guessed, query: guessed, day, guessed: true }
   return { ...DEFAULT_CITY, day }
 }
 
@@ -254,7 +292,7 @@ export async function findPlace(
     const name = label || toText(r.name) || query
     return { name, lat, lon, timezone: toText(r.timezone) || 'auto' }
   }
-  throw new WeatherError('그 도시를 찾지 못했어요.')
+  throw new WeatherError('그 도시를 찾지 못했어요.', true)
 }
 
 function readDay(raw: Record<string, unknown>, index: number): WeatherDay | null {
@@ -322,7 +360,16 @@ export async function lookupWeather(
   const key = squash(`${query.query}|${query.label}`)
   const hit = cache.get(key)
   if (hit && nowMs - hit.at < WEATHER_CACHE_MS) return hit.now
-  const place = await findPlace(query.query, query.label, fetchFn)
+  const place = await findPlace(query.query, query.label, fetchFn).catch(async (e) => {
+    // A word the dictionary does not hold is often a misheard 다낭 ("단학",
+    // "단낭"): speech recognition writes it, the geocoder has never heard of
+    // it. Where the wearer is staying answers the question better than handing
+    // it to a model that has no forecast — but only when the geocoder really
+    // said it knows no such place. A failed request keeps its error, and a city
+    // the wearer actually named is never quietly swapped for another.
+    if (!query.guessed || !(e instanceof WeatherError) || !e.missing) throw e
+    return findPlace(DEFAULT_CITY.query, DEFAULT_CITY.label, fetchFn)
+  })
   const now = await fetchWeather(place, fetchFn)
   cache.set(key, { at: nowMs, now })
   return now

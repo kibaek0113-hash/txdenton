@@ -633,6 +633,31 @@ describe('weather without Gemini (1.0.4)', () => {
     expect(r.headline).toContain('다낭')
   })
 
+  it('keeps a misheard place on the free weather route (1.0.5)', async () => {
+    const { fn } = weatherOnly()
+    // "오늘 단학 날씨 어때" is what Whisper wrote for "오늘 다낭 날씨 어때".
+    const r = await askQuestion('오늘 단학 날씨 어때', [], DEFAULT_SETTINGS, fn, NOW)
+    expect(r.provider).toBe('open-meteo')
+    expect(r.headline).toContain('다낭')
+    expect(r.headline).toContain('28')
+  })
+
+  it('answers about 다낭 when the geocoder has never heard the word (1.0.5)', async () => {
+    // The geocoder knows Da Nang but not the misheard word, and the only key
+    // on the phone is out of quota: the question must still get a forecast.
+    const { fn } = makeFetch((url) => {
+      if (url.includes('geocoding-api.open-meteo.com')) {
+        return url.includes('name=Da%20Nang') ? json(GEO) : json({ generationtime_ms: 0.1 })
+      }
+      if (url.includes('api.open-meteo.com/v1/forecast')) return json(FORECAST)
+      return json({ error: { message: 'rate limit reached' } }, 429)
+    })
+    const r = await askQuestion('오늘 단하 날씨 어때', [], { ...DEFAULT_SETTINGS, groqKey: 'gsk' }, fn, NOW)
+    expect(r.provider).toBe('open-meteo')
+    expect(r.headline).toContain('다낭')
+    expect(narrationFor(r)).toContain('비 올 확률은 29%예요')
+  })
+
   it('never says it cannot check the weather once Open-Meteo answered', async () => {
     const { fn } = weatherOnly()
     for (const q of ['다낭 날씨 어때', '오늘 비 와?', '내일 우산 필요해?', '부산 날씨']) {
