@@ -194,7 +194,7 @@ export function buildArticleText(
 
   const meta = [sanitizeLensText(item.source), formatWhen(item.publishedAt, now)].filter(Boolean).join(' · ')
   if (meta) blocks.push(meta)
-  blocks.push('톡: 목록으로')
+  blocks.push('톡: 목록으로 · 두 번 톡: 읽기')
   return clampLensText(blocks.join('\n\n'), maxChars)
 }
 

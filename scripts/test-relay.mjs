@@ -747,10 +747,11 @@ const NEWS_PATHS = {
   '/rss/headlines/section/topic/NATION': '사회',
 };
 
-/** 검색 결과: 같은 사건을 다룬 다른 매체 헤드라인. */
+/** 검색 결과: 같은 사건을 다룬 다른 매체 헤드라인 + 낱말만 겹치는 엉뚱한 기사. */
 function newsSearchXml(query) {
   const items = [1, 2, 3, 4, 5, 6].map((n) => {
-    const title = `검색된 다른 매체 ${n}`;
+    // 5·6번은 검색어와 한 낱말도 겹치지 않는 다른 사건(걸러져야 한다).
+    const title = n > 4 ? `전혀 다른 사건 기사 ${n}` : `${query} 관련 다른 매체 ${n}`;
     return (
       `<item><title>${escapeXml(title)} - 다른매체${n}</title>` +
       `<link>https://news.google.com/rss/articles/S${n}?oc=5</link>` +
@@ -1011,7 +1012,8 @@ async function testNewsLocal(base, news) {
       assert.equal(item.related.length, 3, item.title);
       assert.equal(item.summary.split('\n').length, 3);
       assert.equal(item.summaryFrom, 'search');
-      assert.ok(item.related.every((row) => row.title.startsWith('검색된 다른 매체')), item.summary);
+      // 낱말이 겹치지 않는 엉뚱한 검색 결과는 3줄에 넣지 않는다.
+      assert.ok(item.related.every((row) => row.title.startsWith('테크')), item.summary);
     }
     assert.ok(news.searches.length >= before + 3, `검색 ${news.searches.length - before}회`);
     // 검색어는 제목 앞쪽 낱말(기호를 지운 것)이다.

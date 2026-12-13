@@ -1367,20 +1367,40 @@ function parseGoogleNewsRss(xml, limit) {
   return items;
 }
 
+/** 한국어 토막에 자주 붙는 조사·어미(비교는 앞에서부터 두 번까지). */
+const NEWS_PARTICLE = /(에서|에게|으로|부터|까지|보다|처럼|이다|합니다|했다|한다|이며|에는|에도|이나|거나|[이가은는을를의에로와과도만])$/;
 /**
- * 제목에서 검색어를 만든다. 따옴표·괄호 같은 기호를 지우고 앞쪽 낱말 네 개.
- * 제목을 통째로 따옴표로 묶어 검색하면 그 기사 하나만 나오므로, 사건을 가리키는
- * 낱말 몇 개로 넓게 찾는다.
+ * 동사·형용사 꼴(…다, …요, …는데). 이런 낱말은 어느 기사에나 나와서("불붙었다",
+ * "경쟁") 같은 사건의 표시가 되지 못한다. 검색어·비교 낱말에서 뺀다.
  */
-function newsSearchQuery(title) {
-  const cleaned = String(title || '')
-    .replace(/["'“”‘’\[\]()<>]/g, ' ')
-    .replace(/[·…,]/g, ' ')
-  return cleaned
+const NEWS_VERB = /(다|요|까|죠|는데|지만|면서|라고|라는|하게)$/;
+
+/**
+ * 제목을 검색·비교용 낱말로 나눈다. 기호를 지우고, 꼬리 조사를 떼고, 두 글자 이상만.
+ * "애플이" 와 "애플" 이 같은 낱말로 보이게 하는 것이 목적이다.
+ */
+function newsTokens(text) {
+  const raw = String(text || '')
+    .replace(/["'“”‘’\[\]()<>·…,。!?]/g, ' ')
     .split(/\s+/)
-    .filter((token) => token.length >= 2)
-    .slice(0, NEWS_SEARCH_TOKENS)
-    .join(' ');
+    .filter(Boolean);
+  const out = [];
+  const seen = new Set();
+  for (const word of raw) {
+    const token = word.replace(NEWS_PARTICLE, '').replace(NEWS_PARTICLE, '');
+    if (token.length < 2 || NEWS_VERB.test(token) || seen.has(token)) continue;
+    seen.add(token);
+    out.push(token);
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+/** 두 제목이 같은 사건인지 재는 점수: 겹치는 낱말 수. */
+function newsOverlap(tokens, title) {
+  let score = 0;
+  for (const token of tokens) if (String(title).includes(token)) score += 1;
+  return score;
 }
 
 /**
@@ -1389,7 +1409,8 @@ function newsSearchQuery(title) {
  * 많아서, 그런 기사만 이 길로 3줄을 채운다.
  */
 async function searchRelatedHeadlines(title) {
-  const query = newsSearchQuery(title);
+  const tokens = newsTokens(title);
+  const query = tokens.slice(0, NEWS_SEARCH_TOKENS).join(' ');
   if (!query) return [];
   const url = `${newsBase()}/rss/search?hl=ko&gl=KR&ceid=KR:ko&q=${encodeURIComponent(query)}`;
   const res = await fetch(url, {
@@ -1403,12 +1424,17 @@ async function searchRelatedHeadlines(title) {
     signal: AbortSignal.timeout(NEWS_SEARCH_TIMEOUT_MS),
   });
   if (!res.ok) return [];
-  const rows = parseGoogleNewsRss(await res.text(), 8);
+  const rows = parseGoogleNewsRss(await res.text(), 12);
   const own = titleKey(title);
   return rows
     .filter((row) => titleKey(row.title) !== own)
+    // 검색은 낱말 하나만 겹치는 엉뚱한 기사도 섞어 준다("경쟁", "불붙었다").
+    // 낱말 두 개 이상 겹치는 것만 같은 사건으로 보고, 많이 겹치는 순서로 쓴다.
+    .map((row) => ({ row, score: newsOverlap(tokens, row.title) }))
+    .filter((entry) => entry.score >= 2)
+    .sort((a, b) => b.score - a.score)
     .slice(0, NEWS_SUMMARY_LINES)
-    .map((row) => ({ title: row.title, source: row.source, link: row.link }));
+    .map(({ row }) => ({ title: row.title, source: row.source, link: row.link }));
 }
 
 /** 관련 목록이 없는 기사만 검색으로 3줄을 채운다(한 건이 실패해도 나머지는 나간다). */
