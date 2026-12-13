@@ -16,7 +16,7 @@
     },
     {
       "name": "network",
-      "desc": "Sends the question to Groq Whisper or Deepgram for speech recognition, then to Groq or Gemini for a short Korean answer, looks weather up free on Open-Meteo (no key), gets stock prices and USD/KRW · VND/KRW from the wearer's free relay (txdenton.vercel.app), collects important notifications from that relay, and can hand the answer to the wearer's MacroDroid webhook.",
+      "desc": "Sends the question to Groq Whisper or Deepgram for speech recognition, then to Groq or Gemini for a short Korean answer. Looks weather up free on Open-Meteo (no key). Reads stock prices, USD/KRW · VND/KRW and important notifications from the wearer's free relay. Can hand the answer to MacroDroid.",
       "whitelist": [
         "https://api.groq.com",
         "https://api.deepgram.com",
