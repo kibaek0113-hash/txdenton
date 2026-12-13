@@ -89,7 +89,7 @@ describe('the places block a model writes', () => {
   })
 
   it('stops at the next block and reads at most three places', () => {
-    const many = '[장소]\nA | A 다낭\nB | B 다낭\nC | C 다낭\nD | D 다낭'
+    const many = '[장소]\n카페 A | 카페 A 다낭\n카페 B | 카페 B 다낭\n카페 C | 카페 C 다낭\n카페 D | 카페 D 다낭'
     expect(parsePlaceBlock(many)).toHaveLength(MAX_NAV_PLACES)
     const withNext = '[장소]\n포 반 | 포 반 다낭\n[본문] 맛있어요'
     expect(parsePlaceBlock(withNext)).toEqual([{ name: '포 반', query: '포 반 다낭' }])

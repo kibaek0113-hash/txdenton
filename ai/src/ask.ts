@@ -425,7 +425,9 @@ function proseAnswer(raw: string): Answer {
  */
 export function splitPlaces(text: string): { places: NavPlace[]; text: string } {
   const block = parsePlaceBlock(text)
-  if (block.length) return { places: block, text: stripPlaceBlock(text) }
+  const stripped = stripPlaceBlock(text)
+  // A block with no readable row is still a block: it must not reach the lens.
+  if (stripped !== text) return { places: block, text: stripped }
   return { places: navPlaces(placesInText(text)), text }
 }
 

@@ -906,6 +906,16 @@ Mì Quảng Bà Mua`
     ])
   })
 
+  it('drops a [장소] block that holds no real place', () => {
+    const answer = parseAnswer(`[요약] 두 곳이 좋아요
+[본문] 아침 일찍 가면 덜 붐벼요.
+[장소]
+가격은 조금 비싸요`)
+    expect(answer.places).toBeUndefined()
+    expect(answer.detail).toBe('아침 일찍 가면 덜 붐벼요.')
+    expect(answer.detail).not.toContain('장소')
+  })
+
   it('reads a places array from a model that answered in JSON', () => {
     const answer = parseAnswer(
       '{"요약":"두 곳이 좋아요","places":[{"name":"Bánh mì Phượng","query":"Bánh mì Phượng Đà Nẵng"},{"name":"포 반"}]}',

@@ -159,6 +159,19 @@ export function isPlaceMark(line: string): boolean {
   return PLACE_MARK.test((line ?? '').trim().replace(/^[*_`]+/, ''))
 }
 
+/**
+ * True when a fragment could be a shop's name: not a sentence ("가격은 조금
+ * 비싸요"), not a bare reading ("27도"), short enough for a button.
+ */
+function isNameLike(name: string): boolean {
+  if (!name || name.length < 2) return false
+  if (!/[A-Za-z가-힣]/.test(name)) return false
+  if (SENTENCE_END.test(name)) return false
+  if (PARTICLE_END.test(name)) return false
+  if (/^\d[\d,.]*\s?(?:도|동|원|시|분|m|km|미터)?$/i.test(name)) return false
+  return name.split(/\s+/).length <= 6
+}
+
 /** One `가게 이름 | 검색어` line as a place, or [] when the line is empty. */
 function placeFromBlockLine(line: string): NavPlace[] {
   const text = (line ?? '')
@@ -170,7 +183,7 @@ function placeFromBlockLine(line: string): NavPlace[] {
   if (!text) return []
   const [head, ...tail] = text.split(/\s*[|｜]\s*/)
   const name = tidyPlace(head)
-  if (!name) return []
+  if (!isNameLike(name)) return []
   const query = tidyPlace(tail.join(' '), MAX_QUERY_CHARS)
   return [{ name, ...(query ? { query } : {}) }]
 }
@@ -249,14 +262,7 @@ export function placeNameFromLine(line: string): string {
   text = text.replace(/\s+\d[\d,.]*\s*(?:동|원|달러|엔|\$).*$/, ' ')
   text = text.replace(/\s+\d[\d,.]*\s*$/, ' ')
   const name = tidyPlace(text)
-  if (!name || name.length < 2) return ''
-  if (!/[A-Za-z가-힣]/.test(name)) return ''
-  // "27도", "300m": a number with a unit is a reading, not a shop.
-  if (/^\d[\d,.]*\s?(?:도|동|원|시|분|m|km|미터)?$/i.test(name)) return ''
-  if (SENTENCE_END.test(name)) return ''
-  if (PARTICLE_END.test(name)) return ''
-  if (name.split(/\s+/).length > 6) return ''
-  return name
+  return isNameLike(name) ? name : ''
 }
 
 /**

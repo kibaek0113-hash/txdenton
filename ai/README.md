@@ -324,7 +324,7 @@ Even 앱 웹뷰에는 음성 엔진이 없으므로, 답변 본문을 MacroDroid
 
 ```bash
 npm install
-npm test        # vitest 440 tests (앱 전체 흐름 테스트 포함)
+npm test        # vitest 441 tests (앱 전체 흐름 테스트 포함)
 npm run build   # tsc --noEmit + vite build
 npm run dev     # http://localhost:5175 브라우저 미리보기
 ```
