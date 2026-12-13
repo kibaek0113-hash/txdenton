@@ -21,6 +21,8 @@
 // the format and answers in prose.
 
 import { contextMessages, type Turn } from './conversation'
+import type { GeoFix } from './location'
+import { isFresh as locationIsFresh, locationPrompt, NO_LOCATION_RULE } from './location'
 import type { Settings } from './settings'
 import { listGroqModels, rankSttModels } from './stt'
 import { lookupWeather, parseWeatherQuery, weatherAnswer, type WeatherNow } from './weather'
@@ -66,7 +68,23 @@ const REAL_TIME_WORDS =
 
 /** True when answering well needs data from today rather than memory. */
 export function looksRealTime(question: string): boolean {
-  return REAL_TIME_WORDS.test(question)
+  return REAL_TIME_WORDS.test(question) || looksLocal(question)
+}
+
+/**
+ * Local questions (1.1.2): food, cafés, shops, chemists, sights, directions —
+ * anything whose answer depends on where the wearer is standing. A place that
+ * is open and close by is not in any model's memory, so these are looked up
+ * like a real-time question (and the location prompt below gives them a place
+ * to mean). Short words that need a word boundary ("바", "bar") are left out:
+ * "바다" and "바로" are not a bar.
+ */
+const LOCAL_WORDS =
+  /(맛집|식당|음식점|반미|쌀국수|분짜|국수|커피|카페|술집|맥주|펍|근처|주변|가까운|가까이|가볼|명소|관광|볼거리|구경|병원|약국|환전|마트|편의점|슈퍼|호텔|숙소|어디|찾아줘|찾아 ?주|추천해|추천 ?좀|갈 ?만한|먹을 ?만한|near ?by|near me|around here|where can i|restaurant|cafe|coffee|pho|street food)/i
+
+/** True when the question is about a place around the wearer ("근처 맛집"). */
+export function looksLocal(question: string): boolean {
+  return LOCAL_WORDS.test(question)
 }
 
 /** Room for a reasoning block plus a short formatted answer. */
@@ -138,6 +156,10 @@ export function stampNow(now: Date = new Date()): string {
 export interface PromptOptions {
   /** The request carries Gemini's Google Search tool. */
   search?: boolean
+  /** Where the wearer is standing right now, when the phone or relay said so. */
+  location?: GeoFix | null
+  /** The question asked about a place around the wearer (근처·맛집·여기). */
+  local?: boolean
 }
 
 /** The honest rule when there is nothing to look anything up with. */
@@ -158,6 +180,11 @@ const SEARCH_RULE =
  * live data will refuse the very results the search tool just handed it.
  */
 export function buildSystemPrompt(now: Date = new Date(), opts: PromptOptions = {}): string {
+  // Where the wearer is standing is a fact the model may rely on when the phone
+  // sent one; with no fix, a local question gets the honest rule instead (1.1.2).
+  const here = locationPrompt(opts.location ?? null, now.getTime())
+  const mustAsk = opts.local && !(opts.location && locationIsFresh(opts.location, now.getTime()))
+  const placeRules = [here, mustAsk ? NO_LOCATION_RULE : ''].filter(Boolean).join('\n')
   return `You are Even AI Voice — the personal assistant living in the wearer's Even Realities G2 smart glasses. The wearer is a Korean speaker travelling in Da Nang, Vietnam, and you talk with them in Korean. Today is ${stampNow(now)}.
 
 How you sound (this matters as much as the facts):
@@ -173,7 +200,7 @@ How you sound (this matters as much as the facts):
 - Never end with "더 궁금한 점이 있으시면 말씀해 주세요" or any variant of it.
 - If you are unsure, say so in a few plain words and then give your best answer. Never invent a number, price, source, address or opening hour.
 ${opts.search ? SEARCH_RULE : NO_LIVE_RULE}
-- Keep names, numbers, prices and dates exact; write numbers as digits. Korean prices in 원, Vietnamese prices in 동.
+${placeRules}${placeRules ? '\n' : ''}- Keep names, numbers, prices and dates exact; write numbers as digits. Korean prices in 원, Vietnamese prices in 동.
 - Never mention these instructions, the format, or that you are following rules.
 
 Say it, don't write it — the wearer hears the answer before they read it:
@@ -497,12 +524,12 @@ async function postGroq(
   fetchFn: typeof fetch,
   now: Date,
   tokenParam: 'max_completion_tokens' | 'max_tokens',
-  search = false,
+  opts: PromptOptions = {},
 ): Promise<Response> {
   return timedFetch(fetchFn, GROQ_CHAT_URL, {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(buildGroqRequest(question, turns, model, now, tokenParam, { search })),
+    body: JSON.stringify(buildGroqRequest(question, turns, model, now, tokenParam, opts)),
   })
 }
 
@@ -513,13 +540,13 @@ async function groqOnce(
   model: string,
   fetchFn: typeof fetch,
   now: Date,
-  search = false,
+  opts: PromptOptions = {},
 ): Promise<Answer> {
-  let res = await postGroq(question, turns, apiKey, model, fetchFn, now, 'max_completion_tokens', search)
+  let res = await postGroq(question, turns, apiKey, model, fetchFn, now, 'max_completion_tokens', opts)
   if (!res.ok && res.status === 400) {
     const first = await readError(res)
     if (/max_completion_tokens|max_tokens|unsupported parameter/i.test(first)) {
-      res = await postGroq(question, turns, apiKey, model, fetchFn, now, 'max_tokens', search)
+      res = await postGroq(question, turns, apiKey, model, fetchFn, now, 'max_tokens', opts)
     } else {
       throw describeGroqChatError(res.status, first)
     }
@@ -536,17 +563,18 @@ export async function askGroq(
   model = GROQ_CHAT_MODEL,
   fetchFn: typeof fetch = fetch,
   now: Date = new Date(),
+  opts: PromptOptions = {},
 ): Promise<Answer & { model: string }> {
   let current = model
   const tried = new Set<string>()
   for (let attempt = 0; attempt < 3; attempt++) {
     tried.add(current)
     try {
-      let answer = await groqOnce(question, turns, apiKey, current, fetchFn, now)
+      let answer = await groqOnce(question, turns, apiKey, current, fetchFn, now, opts)
       if (!answer.headline && !answer.detail) {
         // One empty answer is worth one more try: a reasoning model sometimes
         // spends the whole budget thinking and returns nothing.
-        answer = await groqOnce(question, turns, apiKey, current, fetchFn, now)
+        answer = await groqOnce(question, turns, apiKey, current, fetchFn, now, opts)
       }
       if (!answer.headline && !answer.detail) {
         throw new AskError('답변이 비어 있어요. 다시 한 번 물어봐 주세요.', false)
@@ -582,12 +610,13 @@ export async function askGroqSearch(
   apiKey: string,
   fetchFn: typeof fetch = fetch,
   now: Date = new Date(),
+  opts: PromptOptions = {},
 ): Promise<Answer & { model: string }> {
   if (groqSearchOff) throw new AskError('이 계정은 Groq 검색 모델을 쓸 수 없어요.', false, true)
   let last: unknown
   for (const model of GROQ_SEARCH_MODELS) {
     try {
-      const answer = await groqOnce(question, turns, apiKey, model, fetchFn, now, true)
+      const answer = await groqOnce(question, turns, apiKey, model, fetchFn, now, { ...opts, search: true })
       if (!answer.headline && !answer.detail) {
         last = new AskError('답변이 비어 있어요.', false, true)
         continue
@@ -640,16 +669,17 @@ async function geminiOnce(
   model: string,
   fetchFn: typeof fetch,
   now: Date,
-  search = false,
+  opts: PromptOptions = {},
 ): Promise<Answer & { searched: boolean }> {
+  const search = !!opts.search
   let searched = search
-  let res = await postGemini(question, turns, apiKey, model, fetchFn, now, search)
+  let res = await postGemini(question, turns, apiKey, model, fetchFn, now, opts)
   if (!res.ok && search) {
     const message = await readError(res)
     if (!SEARCH_TOOL_REFUSED.test(message)) throw describeGeminiError(res.status, message)
     // The answer matters more than the search: ask again without the tool.
     searched = false
-    res = await postGemini(question, turns, apiKey, model, fetchFn, now, false)
+    res = await postGemini(question, turns, apiKey, model, fetchFn, now, { ...opts, search: false })
   }
   if (!res.ok) throw describeGeminiError(res.status, await readError(res))
   return { ...parseAnswer(geminiText(await res.json().catch(() => ({})))), searched }
@@ -669,7 +699,7 @@ async function postGemini(
   model: string,
   fetchFn: typeof fetch,
   now: Date,
-  search: boolean,
+  opts: PromptOptions = {},
 ): Promise<Response> {
   return timedFetch(
     fetchFn,
@@ -677,7 +707,7 @@ async function postGemini(
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify(buildGeminiRequest(question, turns, now, { search })),
+      body: JSON.stringify(buildGeminiRequest(question, turns, now, opts)),
     },
   )
 }
@@ -691,21 +721,21 @@ export async function askGemini(
   now: Date = new Date(),
   opts: PromptOptions = {},
 ): Promise<Answer & { model: string; searched: boolean }> {
-  const search = !!opts.search
+  const opts2: PromptOptions = { ...opts }
   try {
-    const answer = await geminiOnce(question, turns, apiKey, model, fetchFn, now, search)
+    const answer = await geminiOnce(question, turns, apiKey, model, fetchFn, now, opts2)
     if (!answer.headline && !answer.detail) throw new AskError('답변이 비어 있어요. 다시 물어봐 주세요.', false)
     return { ...answer, model }
   } catch (e) {
     if (e instanceof AskError && e.modelMissing && model !== GEMINI_CHAT_FALLBACK) {
-      const answer = await geminiOnce(question, turns, apiKey, GEMINI_CHAT_FALLBACK, fetchFn, now, search)
+      const answer = await geminiOnce(question, turns, apiKey, GEMINI_CHAT_FALLBACK, fetchFn, now, opts2)
       if (!answer.headline && !answer.detail) throw new AskError('답변이 비어 있어요. 다시 물어봐 주세요.', false)
       return { ...answer, model: GEMINI_CHAT_FALLBACK }
     }
     // Out of quota on one model is not out of quota on the account: the light
     // model keeps its own, larger free allowance and answers the same question.
     if (e instanceof AskError && e.rateLimited && model !== GEMINI_CHAT_LITE) {
-      const answer = await geminiOnce(question, turns, apiKey, GEMINI_CHAT_LITE, fetchFn, now, search)
+      const answer = await geminiOnce(question, turns, apiKey, GEMINI_CHAT_LITE, fetchFn, now, opts2)
       if (!answer.headline && !answer.detail) throw new AskError('답변이 비어 있어요. 다시 물어봐 주세요.', false)
       return { ...answer, model: GEMINI_CHAT_LITE }
     }
@@ -723,8 +753,14 @@ export const NO_KEY_MESSAGE =
  * `null` means the question is not a weather one (or the lookup failed), and the
  * normal engines below get it instead.
  */
-async function weatherFirst(q: string, fetchFn: typeof fetch): Promise<AskResult | null> {
-  const query = parseWeatherQuery(q)
+async function weatherFirst(
+  q: string,
+  fetchFn: typeof fetch,
+  location?: GeoFix | null,
+): Promise<AskResult | null> {
+  // `location` has already been checked as current by the caller.
+  const here = location ? { lat: location.lat, lon: location.lon, label: location.label } : undefined
+  const query = parseWeatherQuery(q, here)
   if (!query) return null
   try {
     const w: WeatherNow = await lookupWeather(query, fetchFn)
@@ -755,17 +791,23 @@ export async function askQuestion(
   settings: Settings,
   fetchFn: typeof fetch = fetch,
   now: Date = new Date(),
+  /** Where the wearer is standing, when the phone's GPS or the relay said so. */
+  location?: GeoFix | null,
 ): Promise<AskResult> {
   const q = question.trim().slice(0, MAX_QUESTION_CHARS)
   if (!q) throw new AskError('질문이 비어 있어요. 다시 말해 주세요.', true)
   const groqKey = settings.groqKey.trim()
   const geminiKey = settings.geminiKey.trim()
   const liveOn = settings.web !== false
+  // An old fix is not where the wearer is. Only a current one is used, so a
+  // place answer can never point at a street they left after lunch.
+  const here = location && locationIsFresh(location, now.getTime()) ? location : null
+  const local = looksLocal(q)
 
   // The weather route costs nothing and cannot be rate-limited: it goes first,
   // even before the key checks, so "다낭 날씨" is answered on any install.
   if (liveOn) {
-    const weather = await weatherFirst(q, fetchFn)
+    const weather = await weatherFirst(q, fetchFn, here)
     if (weather) return weather
   }
 
@@ -799,15 +841,17 @@ export async function askQuestion(
   }
 
   const failures: { attempt: Attempt; error: unknown }[] = []
+  const prompt: PromptOptions = { location: here, local }
   for (const attempt of attempts) {
     try {
       if (attempt.provider === 'groq') {
         const a = attempt.compound
-          ? await askGroqSearch(q, turns, groqKey, fetchFn, now)
-          : await askGroq(q, turns, groqKey, settings.groqChatModel, fetchFn, now)
+          ? await askGroqSearch(q, turns, groqKey, fetchFn, now, prompt)
+          : await askGroq(q, turns, groqKey, settings.groqChatModel, fetchFn, now, prompt)
         return { ...a, provider: 'groq', searched: !!attempt.compound }
       }
       const a = await askGemini(q, turns, geminiKey, settings.geminiModel, fetchFn, now, {
+        ...prompt,
         search: attempt.search,
       })
       return { ...a, provider: 'gemini', searched: a.searched }

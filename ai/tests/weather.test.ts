@@ -318,3 +318,36 @@ describe('a place the wearer named', () => {
     expect(knownCity('오늘 뭐 먹지')).toBeNull()
   })
 })
+
+describe('the weather where the wearer is standing (1.1.2)', () => {
+  const HERE = { lat: 16.0544, lon: 108.2472, label: '다낭 미케비치' }
+
+  it('answers "여기 날씨" at the phone’s coordinates, not the city centre', () => {
+    const query = parseWeatherQuery('여기 날씨 어때?', HERE)
+    expect(query).toMatchObject({ label: '다낭 미케비치', day: 'today' })
+    expect(query?.coords).toEqual({ lat: 16.0544, lon: 108.2472 })
+  })
+
+  it('keeps a city the wearer named, whatever the phone says', () => {
+    const query = parseWeatherQuery('하노이 날씨', HERE)
+    expect(query).toMatchObject({ label: '하노이', query: 'Hanoi' })
+    expect(query?.coords).toBeUndefined()
+  })
+
+  it('falls back to where they are staying when the phone says nothing', () => {
+    expect(parseWeatherQuery('오늘 날씨')).toMatchObject({ label: DEFAULT_CITY.label })
+  })
+
+  it('skips the geocoder and asks the forecast at the coordinates', async () => {
+    clearWeatherCache()
+    const { fn, calls } = makeFetch((url) =>
+      url.startsWith(GEOCODE_URL) ? json(GEO_DA_NANG) : json(FORECAST),
+    )
+    const w = await lookupWeather(parseWeatherQuery('여기 날씨', HERE)!, fn)
+    expect(calls.some((c) => c.url.startsWith(GEOCODE_URL))).toBe(false)
+    const forecast = calls.find((c) => c.url.includes('/v1/forecast'))
+    expect(forecast?.url).toContain('latitude=16.0544')
+    expect(forecast?.url).toContain('longitude=108.2472')
+    expect(weatherAnswer(w, parseWeatherQuery('여기 날씨', HERE)!).headline).toContain('다낭 미케비치')
+  })
+})

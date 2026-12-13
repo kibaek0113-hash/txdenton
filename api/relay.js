@@ -30,7 +30,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const SERVICE = 'txdenton-relay';
-const VERSION = '1.1.1';
+const VERSION = '1.1.2';
 
 const MAX_PHOTO_BYTES = 4 * 1024 * 1024; // 4MB (Vercel 요청 본문 한도 4.5MB)
 const PHOTO_TTL_SECONDS = 180;
@@ -141,6 +141,12 @@ function resolveSymbol(raw) {
   if (/^\d{6}$/.test(key)) return `${key}.KS`;
   return key;
 }
+
+/* 📍 지금 있는 곳 (1.1.2) — 폰(MacroDroid)이 올린 GPS 좌표 → 안경 앱 */
+/** 하루면 충분하다: 하루 지난 좌표는 지금 있는 곳이 아니다. */
+const LOCATION_TTL_SECONDS = 24 * 60 * 60;
+const MAX_LOCATION_BYTES = 4 * 1024;
+const MAX_LABEL_LENGTH = 80;
 
 /* 💬 중요 알림 (1.1.0) — MacroDroid → 여기 → 안경 */
 const NOTIFY_TTL_SECONDS = 120;
@@ -297,7 +303,8 @@ function pruneLocal() {
   for (const [key, entry] of LOCAL) {
     const armedAlive = Number(entry.armed) > now;
     const photoAlive = entry.photo && Number(entry.photo.expiresAt) > now;
-    if (!armedAlive && !photoAlive) LOCAL.delete(key);
+    const locationAlive = entry.location && Number(entry.location.expiresAt) > now;
+    if (!armedAlive && !photoAlive && !locationAlive) LOCAL.delete(key);
   }
 }
 
@@ -305,13 +312,14 @@ function localEntry(token) {
   const key = sha(token);
   const cached = LOCAL.get(key);
   if (cached) return cached;
-  const entry = { armed: null, photo: null };
+  const entry = { armed: null, photo: null, location: null };
   try {
     const parsed = JSON.parse(fs.readFileSync(localFile(token), 'utf8'));
     if (parsed && typeof parsed === 'object') {
       const armed = Number(parsed.armed);
       if (Number.isFinite(armed) && armed > 0) entry.armed = armed;
       if (parsed.photo && typeof parsed.photo === 'object') entry.photo = parsed.photo;
+      if (parsed.location && typeof parsed.location === 'object') entry.location = parsed.location;
     }
   } catch {
     /* no state yet */
@@ -393,6 +401,23 @@ const localOps = {
     if (LOCAL_QUOTES.size > 50) LOCAL_QUOTES.clear();
     LOCAL_QUOTES.set(key, row);
   },
+  // 📍 위치는 좌표 두 개와 이름 하나뿐이라 armed/photo 와 같은 /tmp 파일에 둔다.
+  async getLocation(token) {
+    const entry = localEntry(token);
+    const loc = entry.location;
+    if (!loc || typeof loc !== 'object') return null;
+    if (Number(loc.expiresAt) <= Date.now()) {
+      entry.location = null;
+      localSave(token, entry);
+      return null;
+    }
+    return loc;
+  },
+  async setLocation(token, loc) {
+    const entry = localEntry(token);
+    entry.location = loc;
+    localSave(token, entry);
+  },
   // 💬 알림은 120초짜리 메모리 큐. 서버리스 인스턴스가 바뀌면 사라질 수 있다.
   async getNotify(token) {
     const key = sha(token);
@@ -421,6 +446,8 @@ function kvOps(cfg) {
   const photoKey = (token) => `txdenton:${sha(token)}:photo`;
   const quoteKey = (key) => `txdenton:quote:${key}`;
   const notifyKey = (token) => `txdenton:notify:${sha(token)}`;
+  // 토큰은 비밀이라 키 이름에도 그대로 쓰지 않는다(다른 action 과 같은 sha).
+  const locationKey = (token) => `txdenton:loc:${sha(token)}`;
 
   async function guard(label, kvCall, fallback) {
     try {
@@ -523,6 +550,32 @@ function kvOps(cfg) {
         'setQuote',
         () => kvCommand(cfg, ['SET', quoteKey(key), JSON.stringify(row), 'EX', QUOTE_TTL_SECONDS]),
         () => localOps.setQuote(key, row),
+      );
+    },
+    async getLocation(token) {
+      return guard(
+        'getLocation',
+        async () => {
+          const raw = await kvCommand(cfg, ['GET', locationKey(token)]);
+          if (raw === null || raw === undefined) return null;
+          let loc = null;
+          try {
+            loc = typeof raw === 'string' ? JSON.parse(raw) : raw;
+          } catch {
+            return null;
+          }
+          if (!loc || typeof loc !== 'object') return null;
+          if (Number(loc.expiresAt) <= Date.now()) return null;
+          return loc;
+        },
+        () => localOps.getLocation(token),
+      );
+    },
+    async setLocation(token, loc) {
+      return guard(
+        'setLocation',
+        () => kvCommand(cfg, ['SET', locationKey(token), JSON.stringify(loc), 'EX', LOCATION_TTL_SECONDS]),
+        () => localOps.setLocation(token, loc),
       );
     },
     async getNotify(token) {
@@ -760,6 +813,7 @@ async function handleHealth(req, res, store) {
         defaultArmSeconds: DEFAULT_ARM_SECONDS,
         quoteTtlSeconds: QUOTE_TTL_SECONDS,
         notifyTtlSeconds: NOTIFY_TTL_SECONDS,
+        locationTtlSeconds: LOCATION_TTL_SECONDS,
       },
       now: new Date().toISOString(),
     },
@@ -1200,6 +1254,149 @@ async function handleNotifyPoll(req, res, store, token) {
   );
 }
 
+/* ------------------------------------------------- 📍 지금 있는 곳 (1.1.2) */
+// MacroDroid 는 GET 한 줄로도, 앱은 JSON 한 덩이로도 좌표를 올릴 수 있습니다.
+//   GET  ?action=location&token=…&lat=16.0544&lon=108.2472   → 저장
+//   GET  ?action=location&token=…                            → 읽기 (hasLocation)
+//   POST ?action=location&token=…  { lat, lon, accuracy, label }
+// 역지오코딩은 하지 않습니다: 이 함수는 의존성 없이 빠르게 답하고, 동네 이름은
+// 앱이 좌표로 직접(Nominatim) 한 번만 찾습니다.
+
+/**
+ * A coordinate as it arrives (number, JSON string, query string). `null` means
+ * "not sent", `NaN` means "sent but not a number" — two different answers.
+ * `Number('')` is 0, so an empty value must be caught before that.
+ */
+function coordValue(raw) {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
+  const text = String(raw).trim();
+  if (!text) return null;
+  if (!/^[-+]?\d+(?:\.\d+)?$/.test(text)) return NaN;
+  return Number(text);
+}
+
+function cleanLabel(value) {
+  if (typeof value !== 'string') return '';
+  const text = value
+    .replace(/[\u0000-\u001f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text.length > MAX_LABEL_LENGTH ? text.slice(0, MAX_LABEL_LENGTH) : text;
+}
+
+async function handleLocation(req, res, store, token, url) {
+  if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'POST') {
+    fail(req, res, 405, 'method_not_allowed', 'location 은 GET 이나 POST 로 보내 주세요.');
+    return;
+  }
+
+  let body = {};
+  if (req.method === 'POST') {
+    let raw;
+    try {
+      raw = (await readBody(req, MAX_LOCATION_BYTES)).toString('utf8');
+    } catch (err) {
+      if (err && err.status === 413) {
+        fail(req, res, 413, 'location_too_large', '좌표 본문이 너무 커요(4KB 까지).');
+        return;
+      }
+      throw err;
+    }
+    const contentType = String(req.headers['content-type'] || '').toLowerCase();
+    if (contentType.includes('application/json')) {
+      try {
+        const parsed = JSON.parse(raw);
+        body = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+      } catch {
+        fail(req, res, 400, 'bad_location', 'JSON 본문을 읽지 못했습니다.');
+        return;
+      }
+    } else if (raw.trim()) {
+      // application/x-www-form-urlencoded, or MacroDroid 의 평범한 본문.
+      body = Object.fromEntries(new URLSearchParams(raw));
+    }
+  }
+
+  const read = (name) => {
+    const fromBody = body[name];
+    if (fromBody !== undefined && fromBody !== null && String(fromBody).trim() !== '') return fromBody;
+    return url.searchParams.get(name);
+  };
+
+  const lat = coordValue(read('lat'));
+  const lon = coordValue(read('lon'));
+
+  // 좌표가 없으면 "지금 어디야?"에 답한다.
+  if (lat === null && lon === null) {
+    const loc = await store.getLocation(token);
+    if (!loc) {
+      sendJson(req, res, 200, { ok: true, hasLocation: false, store: store.kind }, { 'X-Relay-Store': store.kind });
+      return;
+    }
+    const updatedAt = Number(loc.updatedAt);
+    sendJson(
+      req,
+      res,
+      200,
+      {
+        ok: true,
+        hasLocation: true,
+        lat: loc.lat,
+        lon: loc.lon,
+        accuracy: loc.accuracy === undefined ? null : loc.accuracy,
+        label: loc.label || null,
+        updatedAt: new Date(updatedAt).toISOString(),
+        ageMs: Math.max(0, Date.now() - updatedAt),
+        store: store.kind,
+      },
+      { 'X-Relay-Store': store.kind },
+    );
+    return;
+  }
+
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    fail(req, res, 400, 'bad_location', 'lat 과 lon 을 숫자로 함께 보내 주세요. (예: ?lat=16.0544&lon=108.2472)');
+    return;
+  }
+  if (lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+    fail(req, res, 400, 'bad_location', 'lat 은 -90~90, lon 은 -180~180 사이여야 합니다.');
+    return;
+  }
+
+  const accRaw = coordValue(read('accuracy') ?? read('acc'));
+  const accuracy = Number.isFinite(accRaw) && accRaw >= 0 && accRaw <= 1000000 ? round(accRaw, 1) : null;
+  const label = cleanLabel(read('label') || body.label);
+  const now = Date.now();
+  const row = {
+    lat: round(lat, 6),
+    lon: round(lon, 6),
+    accuracy,
+    label: label || null,
+    updatedAt: now,
+    expiresAt: now + LOCATION_TTL_SECONDS * 1000,
+  };
+  await store.setLocation(token, row);
+
+  sendJson(
+    req,
+    res,
+    200,
+    {
+      ok: true,
+      lat: row.lat,
+      lon: row.lon,
+      ...(accuracy === null ? {} : { accuracy }),
+      ...(label ? { label } : {}),
+      updatedAt: new Date(now).toISOString(),
+      ttlSeconds: LOCATION_TTL_SECONDS,
+      store: store.kind,
+      ...(store.warnings.length ? { warnings: store.warnings.slice() } : {}),
+    },
+    { 'X-Relay-Store': store.kind },
+  );
+}
+
 /* ---------------------------------------------------------------- handler */
 
 module.exports = async function handler(req, res) {
@@ -1234,6 +1431,8 @@ module.exports = async function handler(req, res) {
             'GET  ?action=quote&symbols=005930.KS,028300.KQ,NVDA,^KS11  → { quotes, fx }  (60초 캐시, 기본값 있음)',
           notify: 'POST ?action=notify&token=...     (JSON { title, text, app } · form · text/plain)',
           notify_poll: 'GET  ?action=notify_poll&token=... → { notification }  (받은 알림은 사라짐)',
+          location:
+            'GET  ?action=location&token=...&lat=16.0544&lon=108.2472[&label=]  → 좌표 저장 · 좌표 없이 부르면 지금 저장된 위치',
         },
       });
       return;
@@ -1311,6 +1510,10 @@ module.exports = async function handler(req, res) {
       case 'notify_poll':
       case 'notifypoll': {
         await handleNotifyPoll(req, res, store, token);
+        return;
+      }
+      case 'location': {
+        await handleLocation(req, res, store, token, url);
         return;
       }
       default:

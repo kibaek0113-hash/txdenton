@@ -17,6 +17,7 @@ import {
   setAskNote,
   setDashNote,
   setNotifyNote,
+  showLocationHere,
   showDashQuotes,
   showGroqChatModel,
   showNotifyList,
@@ -84,6 +85,7 @@ function mount(overrides: Partial<Settings> = {}) {
     onClearLens: vi.fn(),
     onDashRefresh: vi.fn(),
     onNewNotifyToken: vi.fn(),
+    onLocRefresh: vi.fn(),
   }
   mountUi(settings, true, handlers)
   return { settings, handlers }
@@ -697,5 +699,38 @@ describe('the dashboard and notification cards', () => {
     expect(document.querySelector('#dash-note')?.getAttribute('data-kind')).toBe('ok')
     setNotifyNote('안경에 알림을 띄웠어요', 'ok')
     expect(document.querySelector('#notify-note')?.textContent).toContain('띄웠어요')
+  })
+})
+
+describe('📍 the location card (1.1.2)', () => {
+  it('shows the MacroDroid GPS line with the device’s own token', () => {
+    mount({ notifyToken: 'abcdefghijklmnopqrstuvwx', relayUrl: 'https://txdenton.vercel.app/api/relay' })
+    const value = document.querySelector<HTMLInputElement>('#loc-url')?.value ?? ''
+    const url = new URL(value)
+    expect(url.searchParams.get('action')).toBe('location')
+    expect(url.searchParams.get('token')).toBe('abcdefghijklmnopqrstuvwx')
+    expect(value).toContain('lat=[last_loc_lat]')
+    expect(value).toContain('lon=[last_loc_long]')
+    expect(document.querySelector<HTMLButtonElement>('#loc-copy-btn')?.disabled).toBe(false)
+  })
+
+  it('keeps the copy button off until there is a relay and a token', () => {
+    mount({ notifyToken: '' })
+    expect(document.querySelector<HTMLButtonElement>('#loc-copy-btn')?.disabled).toBe(true)
+  })
+
+  it('says where the wearer is, or what is missing', () => {
+    mount()
+    showLocationHere({ lat: 16.0544, lon: 108.2472, label: '다낭 미케비치', source: 'gps', updatedAt: Date.now() })
+    expect(document.querySelector('#loc-note')?.textContent).toContain('다낭 미케비치')
+    expect(document.querySelector('#loc-note')?.getAttribute('data-kind')).toBe('ok')
+    showLocationHere(null)
+    expect(document.querySelector('#loc-note')?.textContent).toContain('위치 미연결')
+  })
+
+  it('asks the app to look the location up now', () => {
+    const { handlers } = mount()
+    document.querySelector<HTMLButtonElement>('#loc-refresh-btn')?.click()
+    expect(handlers.onLocRefresh).toHaveBeenCalled()
   })
 })

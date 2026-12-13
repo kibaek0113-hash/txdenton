@@ -84,6 +84,11 @@ npm install --prefix guide && npm install --prefix ai   # 처음 한 번
 | `GET ?action=photo&consume=1` | 사진 받고 지우기 | `{ ok, hasPhoto, dataUrl, createdAt }` |
 | `GET ?action=photo&raw=1` | 사진을 바이트 그대로 (`<img src>` 에 바로) | `image/jpeg` |
 | `POST ?action=disarm` | 대기 창 닫기 | `{ ok, armed:0 }` |
+| `GET/POST ?action=location&lat=&lon=` | 마지막 위치 저장 (`label`, `accuracy` 선택, 24시간 보관) | `{ ok, lat, lon, updatedAt }` |
+| `GET ?action=location` | 저장된 위치 읽기 | `{ ok, hasLocation, lat, lon, label, updatedAt, ageMs }` |
+| `GET ?action=quote&symbols=…` | 시세·환율 (60초 캐시, 기본 4종목) | `{ ok, quotes, fx }` |
+| `POST ?action=notify&token=…` | 안경에 띄울 알림 (JSON·form·평문, 120초 보관) | `{ ok, id, queued }` |
+| `GET ?action=notify_poll&token=…` | 가장 오래된 알림 하나 (받으면 지워짐) | `{ ok, notification }` |
 
 대기 상태가 아닐 때 올리면 `409 not_armed` — MacroDroid 흐름을 건너뛰고 시험할 때만 `&force=1`.
 사진을 올리면 대기 창은 자동으로 닫힙니다.
@@ -98,6 +103,10 @@ curl -s "$RELAY?action=poll&token=$T"                       # 1
 curl -s -X POST "$RELAY?action=photo&token=$T" \
   -H 'Content-Type: image/jpeg' --data-binary @shot.jpg     # 사진 올리기
 curl -s "$RELAY?action=photo&token=$T&consume=1"            # dataUrl 로 받기
+
+# 위치 (1.1.2): MacroDroid 가 보내는 한 줄. 좌표 없이 부르면 저장된 위치를 읽는다.
+curl -s "$RELAY?action=location&token=$T&lat=16.0544&lon=108.2472"
+curl -s "$RELAY?action=location&token=$T"
 ```
 
 MacroDroid 쪽은 `HTTP 요청` 으로 위 주소를 그대로 쓰면 됩니다 — 폴링 응답이 `1` 인지 비교해

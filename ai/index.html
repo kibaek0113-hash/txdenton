@@ -169,6 +169,30 @@
       <div id="notify-list" class="notify-list"></div>
     </section>
 
+    <section class="card location">
+      <div class="row between">
+        <h2>📍 지금 있는 곳</h2>
+        <span id="loc-note" class="note inline">위치 미연결</span>
+      </div>
+      <label>
+        MacroDroid에 넣을 위치 주소 (선택)
+        <span class="field">
+          <input id="loc-url" type="text" readonly autocomplete="off" spellcheck="false" />
+          <button id="loc-copy-btn" class="link" type="button">URL 복사</button>
+        </span>
+        <small>
+          “근처 쌀국수 맛집”, “여기 날씨”처럼 물으면 이 위치로 답해요. 폰 GPS는 되면 그대로 쓰고, Even 앱에서는
+          MacroDroid가 보낸 위치를 씁니다. MacroDroid <b>HTTP 요청</b>에 위 주소를 그대로 넣고 하루에 몇 번
+          (예: 화면 켜질 때·30분마다) 실행하면 돼요. <code>[last_loc_lat]</code>·<code>[last_loc_long]</code>은
+          MacroDroid가 채우는 위치 값이에요. 설정하지 않아도 동네 이름을 말하면(“미케비치 근처”) 알아들어요.
+        </small>
+      </label>
+      <div class="row">
+        <button id="loc-refresh-btn" class="ghost" type="button">🔄 지금 위치 확인</button>
+      </div>
+      <small>보낸 좌표는 중계 서버에 24시간만 보관되고, 답을 만들 때만 쓰여요. 동네 이름은 OpenStreetMap에서 한 번만 찾습니다.</small>
+    </section>
+
     <section class="card voice">
       <h2>이어폰으로 듣기</h2>
       <label class="check">

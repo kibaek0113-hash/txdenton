@@ -20,6 +20,7 @@ import {
   buildSystemPrompt,
   checkGeminiKey,
   checkGroqKey,
+  looksLocal,
   looksRealTime,
   narrationFor,
   parseAnswer,
@@ -802,5 +803,70 @@ describe('out of Gemini quota (1.0.4)', () => {
     const a = await askGroqSearch('오늘 환율', [], 'gsk', fn, NOW)
     expect(a.model).toBe(GROQ_SEARCH_MODELS[0])
     expect(a.headline).toContain('선선')
+  })
+})
+
+describe('local questions and the wearer’s location (1.1.2)', () => {
+  const HERE = { lat: 16.0544, lon: 108.2472, label: '다낭 미케비치', source: 'gps' as const, updatedAt: NOW.getTime() }
+
+  it('counts a place question as one that needs looking up', () => {
+    for (const q of [
+      '근처 쌀국수 맛집 알려줘',
+      '여기서 가까운 카페 있어?',
+      '다낭 호텔 추천해 줘',
+      '약국 어디야',
+      'pho near me',
+    ]) {
+      expect(looksLocal(q)).toBe(true)
+      expect(looksRealTime(q)).toBe(true)
+    }
+    // Ordinary questions stay ordinary: no search, no location.
+    for (const q of ['모나리자 누가 그렸어?', '베트남어로 고마워는 뭐야', '이 약 성분 설명해 줘']) {
+      expect(looksLocal(q)).toBe(false)
+    }
+  })
+
+  it('puts the coordinates and the neighbourhood in the system prompt', () => {
+    const prompt = buildSystemPrompt(NOW, { location: HERE, local: true })
+    expect(prompt).toContain('16.0544, 108.2472')
+    expect(prompt).toContain('다낭 미케비치')
+    expect(prompt).toContain("the phone's GPS")
+    expect(prompt).not.toContain('You cannot see the wearer\'s location')
+  })
+
+  it('sends the location with a Groq and a Gemini request', () => {
+    const groq = buildGroqRequest('근처 맛집', [], GROQ_CHAT_MODEL, NOW, 'max_completion_tokens', { location: HERE }) as {
+      messages: { role: string; content: string }[]
+    }
+    expect(groq.messages[0].content).toContain('16.0544, 108.2472')
+    const gemini = buildGeminiRequest('근처 맛집', [], NOW, { location: HERE }) as {
+      systemInstruction: { parts: { text: string }[] }
+    }
+    expect(gemini.systemInstruction.parts[0].text).toContain('다낭 미케비치')
+  })
+
+  it('asks for the neighbourhood when a local question has no fix — and only then', () => {
+    const local = buildSystemPrompt(NOW, { local: true })
+    expect(local).toContain('You cannot see the wearer\'s location')
+    expect(local).toContain('미케비치')
+    expect(buildSystemPrompt(NOW)).not.toContain('You cannot see the wearer\'s location')
+    // A stale fix is not "here" either.
+    const stale = { ...HERE, updatedAt: NOW.getTime() - 7 * 3600_000 }
+    expect(buildSystemPrompt(NOW, { location: stale, local: true })).toContain('You cannot see the wearer\'s location')
+  })
+
+  it('sends the location to the model that answers the question', async () => {
+    const { fn, calls } = makeFetch(() => chat(GOOD))
+    await askQuestion('근처 쌀국수 맛집', [], { ...DEFAULT_SETTINGS, groqKey: 'gsk' }, fn, NOW, HERE)
+    const messages = (bodyOf(calls[0].init).messages ?? []) as { role: string; content: string }[]
+    expect(messages[0].content).toContain('16.0544, 108.2472')
+  })
+
+  it('drops a fix the wearer has walked away from', async () => {
+    const { fn, calls } = makeFetch(() => chat(GOOD))
+    const stale = { ...HERE, updatedAt: NOW.getTime() - 7 * 3600_000 }
+    await askQuestion('안녕', [], { ...DEFAULT_SETTINGS, groqKey: 'gsk' }, fn, NOW, stale)
+    const messages = (bodyOf(calls[0].init).messages ?? []) as { role: string; content: string }[]
+    expect(messages[0].content).not.toContain('16.0544, 108.2472')
   })
 })

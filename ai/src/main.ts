@@ -5,6 +5,7 @@ import {
   askQuestion,
   checkGeminiKey,
   checkGroqKey,
+  looksLocal,
   narrationFor,
   type AskResult,
 } from './ask'
@@ -23,6 +24,7 @@ import {
   type LensLayout,
 } from './glasses'
 import { EMPTY_LENS, buildAnswerDoc, buildFullLensText, lensStatus } from './lens'
+import { currentLocation, isFresh as locationIsFresh, type GeoFix } from './location'
 import {
   NOTIFY_POLL_MS,
   buildNotifyPopup,
@@ -228,6 +230,51 @@ const board = new QuoteBoard({
 let weatherNow: WeatherNow | null = null
 let weatherAt = 0
 const WEATHER_REFRESH_MS = 10 * 60 * 1000
+
+// ── 📍 지금 있는 곳 (1.1.2) ─────────────────────────────────────────────────
+// The phone's GPS or the coordinate MacroDroid pushed to the relay. A fix from
+// the last ten minutes is still where the wearer is standing; past that a new
+// question asks again. Nothing is guessed when both sources are silent.
+let hereFix: GeoFix | null = null
+const LOCATION_REUSE_MS = 10 * 60 * 1000
+
+/**
+ * The wearer's location for this question. A local question (근처·맛집·여기) is
+ * worth waiting a few seconds for the phone's GPS; any other question uses the
+ * fix this screen already holds, so "모나리자 누가 그렸어" never sits on a
+ * satellite fix (or a relay round trip) it will not use.
+ */
+async function locationFor(question: string): Promise<GeoFix | null> {
+  const usable = hereFix && locationIsFresh(hereFix) ? hereFix : null
+  if (!looksLocal(question)) return usable
+  if (hereFix && Date.now() - hereFix.updatedAt <= LOCATION_REUSE_MS) return hereFix
+  const fix = await currentLocation({
+    relayUrl: settings.relayUrl,
+    token: settings.notifyToken,
+    timeoutMs: 3500,
+  })
+  if (fix) {
+    hereFix = fix
+    ui.showLocationHere(fix)
+    return fix
+  }
+  // A fix a while old still says where they are, as long as it is the same walk.
+  return usable
+}
+
+/** One deliberate read for the location card (relay always, GPS when asked). */
+async function refreshLocationCard(gps = false): Promise<GeoFix | null> {
+  const fix = await currentLocation({
+    relayUrl: settings.relayUrl,
+    token: settings.notifyToken,
+    timeoutMs: 6000,
+    gps,
+  })
+  if (fix) hereFix = fix
+  const shown = fix ?? (hereFix && locationIsFresh(hereFix) ? hereFix : null)
+  ui.showLocationHere(shown)
+  return fix
+}
 
 /** 💬 Notifications this screen has seen, newest first. */
 const recentNotifies: NotifyItem[] = []
@@ -889,7 +936,9 @@ async function ask(text: string, viaVoice: boolean): Promise<void> {
       setPhase('idle')
       return
     }
-    const answer = await askQuestion(question, turns, settings)
+    // Where they are standing, when the question is about a place around them.
+    const here = await locationFor(question)
+    const answer = await askQuestion(question, turns, settings, undefined, undefined, here)
     lastAnswer = answer
     // "웹 검색" is shown only when the answer really came from a live search;
     // weather says so in its own line (무료 날씨 · Open-Meteo).
@@ -973,11 +1022,13 @@ glasses.onInput((input) => {
     stopVoice(true)
   } else if (input === 'foregroundEnter') {
     // Back on screen: prices may be minutes old and a notification may be
-    // waiting, so both are asked for now rather than at the next tick.
+    // waiting, so both are asked for now rather than at the next tick. The
+    // location card does the same when it has nothing to show yet.
     clearPopup()
     if (idleNow()) void restoreIdleLens()
     void refreshDashboard(true)
     void pollNotifyNow()
+    if (!hereFix) void refreshLocationCard()
   }
 })
 
@@ -1031,9 +1082,15 @@ ui.mountUi(settings, glasses.isReal, {
     }
   },
   onSave: (next) => {
+    const relayChanged = next.relayUrl !== settings.relayUrl || next.notifyToken !== settings.notifyToken
     settings = next
     persist(settings)
     ui.syncSettings(settings)
+    // A new relay or token is a new room: the old fix is not that server's.
+    if (relayChanged) {
+      hereFix = null
+      ui.showLocationHere(null)
+    }
     // The relay address may have changed: the old prices are not that server's.
     board.reset()
     void refreshDashboard(true)
@@ -1118,6 +1175,24 @@ ui.mountUi(settings, glasses.isReal, {
     ui.syncSettings(settings)
     ui.setNotifyNote('새 토큰을 만들었어요. MacroDroid 주소도 새로 복사해 주세요.', 'ok')
     syncNotifyLoop()
+    // The old token's location is nobody's now; the phone's own GPS still is.
+    if (hereFix?.source === 'relay') {
+      hereFix = null
+      ui.showLocationHere(null)
+    }
+  },
+  // 📍 지금 위치 확인: one deliberate try, with the answer on the card.
+  onLocRefresh: () => {
+    void (async () => {
+      ui.setLocationNote('위치를 확인하는 중…')
+      const fix = await refreshLocationCard(true)
+      if (!fix) {
+        ui.setLocationNote(
+          '위치를 찾지 못했어요. 폰 위치 권한을 확인하거나, 아래 주소를 MacroDroid에 넣어 위치를 보내 주세요.',
+          'error',
+        )
+      }
+    })()
   },
   // 🧹 지금 안경 비우기: the same emptying as the countdown, on demand. With no
   // answer on the lens this folds the idle dashboard (1.1.1), which is what
@@ -1156,6 +1231,7 @@ if (!hasAnswerKey(settings)) {
 void restoreIdleLens()
 ui.showNotifyList(recentNotifies)
 syncNotifyLoop()
+ui.showLocationHere(null)
 
 // Prices every two and a half minutes while the dashboard is up (the relay
 // caches for a minute, so this is one small request, not eight).

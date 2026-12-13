@@ -12,6 +12,7 @@ import {
   type LensLayout,
 } from './glasses'
 import { pageTag } from './lens'
+import { locationLine, macroLocationUrl, type GeoFix } from './location'
 import { firstLine, notifySummary, notifyUrl, type NotifyItem } from './notify'
 import {
   DASHBOARD_MODES,
@@ -63,6 +64,8 @@ export interface UiHandlers {
   onDashRefresh: () => void
   /** 🔑 새 알림 토큰 (a leaked URL stops working). */
   onNewNotifyToken: () => void
+  /** 📍 지금 위치 확인: ask the phone's GPS and the relay once, now. */
+  onLocRefresh: () => void
 }
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T
@@ -185,6 +188,10 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
   $('#notify-copy-btn').addEventListener('click', () => void copyNotifyUrl())
   $('#notify-new-token-btn').addEventListener('click', () => handlers.onNewNotifyToken())
 
+  // 📍 지금 있는 곳: the status line is filled by the app, the URL by the token.
+  $('#loc-copy-btn').addEventListener('click', () => void copyLocationUrl())
+  $('#loc-refresh-btn').addEventListener('click', () => handlers.onLocRefresh())
+
   $('#replay-btn').addEventListener('click', () => handlers.onReplay())
   $('#stop-btn').addEventListener('click', () => {
     handlers.onStop()
@@ -300,6 +307,7 @@ function fillForm(s: Settings): void {
   $<HTMLSelectElement>('#set-notify-sec').value = String(s.notifySec)
   $<HTMLInputElement>('#set-relay').value = s.relayUrl
   syncNotifySecret(s)
+  syncLocationSecret(s)
   setDashNote(s.dashMode === 'off' ? '대기 화면을 비워 둬요.' : '')
 }
 
@@ -783,8 +791,7 @@ function paragraph(text: string, className = 'empty'): HTMLParagraphElement {
   return el
 }
 
-/** An ISO timestamp as the phone's clock shows it, or '' when unreadable. */
-function clockOf(iso: string): string {
+/** An ISO timestamp as the phone's clock shows it, or '' when unreadable. */function clockOf(iso: string): string {
   const at = Date.parse(iso)
   if (!Number.isFinite(at)) return ''
   const d = new Date(at)
@@ -885,5 +892,51 @@ async function copyNotifyUrl(): Promise<void> {
     input?.focus()
     input?.select()
     setNotifyNote('주소를 길게 눌러 복사해 주세요.', 'error')
+  }
+}
+
+// ── 📍 지금 있는 곳 (1.1.2) ─────────────────────────────────────────────────
+// Two things sit in this card: where the app thinks the wearer is (the phone's
+// GPS, or the coordinate MacroDroid last pushed to the relay), and the one-line
+// MacroDroid URL that keeps that coordinate fresh. Neither is required — without
+// it the assistant simply asks which neighbourhood they are in.
+
+/** The line beside the location card's title. */
+export function setLocationNote(text: string, kind?: 'ok' | 'error'): void {
+  const el = $('#loc-note')
+  if (!el) return
+  el.textContent = text
+  el.dataset.kind = kind ?? ''
+}
+
+/** Shows where the wearer is, or what is missing, in one short line. */
+export function showLocationHere(fix: GeoFix | null, now: number = Date.now()): void {
+  setLocationNote(locationLine(fix, now), fix ? 'ok' : undefined)
+}
+
+/** Fills the copyable MacroDroid GPS URL from the relay address and token. */
+export function syncLocationSecret(s: Settings): void {
+  const input = document.getElementById('loc-url') as HTMLInputElement | null
+  const button = document.getElementById('loc-copy-btn') as HTMLButtonElement | null
+  const url = macroLocationUrl(s.relayUrl, s.notifyToken)
+  if (input) input.value = url
+  if (button) button.disabled = !url
+}
+
+/** Copies the GPS URL; a WebView without a clipboard gets a selection. */
+async function copyLocationUrl(): Promise<void> {
+  const url = macroLocationUrl(current.relayUrl, current.notifyToken)
+  if (!url) {
+    setLocationNote('중계 서버 주소와 토큰이 있어야 해요.', 'error')
+    return
+  }
+  try {
+    await navigator.clipboard.writeText(url)
+    setLocationNote('복사했어요. MacroDroid HTTP 요청에 붙이고 [last_loc_lat]·[last_loc_long]을 확인해 주세요.', 'ok')
+  } catch {
+    const input = document.getElementById('loc-url') as HTMLInputElement | null
+    input?.focus()
+    input?.select()
+    setLocationNote('주소를 길게 눌러 복사해 주세요.', 'error')
   }
 }

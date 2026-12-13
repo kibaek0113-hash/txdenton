@@ -87,6 +87,12 @@ export interface WeatherQuery {
    * has never heard of it falls back to where the wearer is staying.
    */
   guessed?: boolean
+  /**
+   * Where the wearer is standing, from the phone's GPS or the relay (1.1.2).
+   * With these the geocoder is not asked at all: "여기 날씨" is the weather at
+   * the coordinates the phone just reported, not at the city centre.
+   */
+  coords?: { lat: number; lon: number }
 }
 
 // ── Places ──────────────────────────────────────────────────────────────────
@@ -226,8 +232,15 @@ const DAY_MARKS: { day: WeatherDayKey; re: RegExp }[] = [
  * Reads a weather question: the place (defaulting to where the wearer is staying)
  * and the day it is about. `null` means the question is not one Open-Meteo can
  * answer, and it goes to the model as before.
+ *
+ * `here` is where the phone says the wearer is standing (1.1.2). A question with
+ * no city in it is answered at those coordinates; a city the wearer did name is
+ * never replaced by them.
  */
-export function parseWeatherQuery(question: string): WeatherQuery | null {
+export function parseWeatherQuery(
+  question: string,
+  here?: { lat: number; lon: number; label?: string },
+): WeatherQuery | null {
   const q = question.trim()
   if (!q || NOT_WEATHER.test(q) || !WEATHER_WORD.test(q)) return null
   const day = DAY_MARKS.find((d) => d.re.test(q))?.day ?? 'today'
@@ -235,6 +248,9 @@ export function parseWeatherQuery(question: string): WeatherQuery | null {
   if (known) return { ...known, day }
   const guessed = guessCity(q)
   if (guessed) return { label: guessed, query: guessed, day, guessed: true }
+  if (here && Number.isFinite(here.lat) && Number.isFinite(here.lon)) {
+    return { label: here.label || '여기', query: '', day, coords: { lat: here.lat, lon: here.lon } }
+  }
   return { ...DEFAULT_CITY, day }
 }
 
@@ -357,19 +373,28 @@ export async function lookupWeather(
   fetchFn: typeof fetch = fetch,
   nowMs: number = Date.now(),
 ): Promise<WeatherNow> {
-  const key = squash(`${query.query}|${query.label}`)
+  const key = query.coords
+    ? `@${query.coords.lat.toFixed(2)},${query.coords.lon.toFixed(2)}|${squash(query.label)}`
+    : squash(`${query.query}|${query.label}`)
   const hit = cache.get(key)
   if (hit && nowMs - hit.at < WEATHER_CACHE_MS) return hit.now
-  const place = await findPlace(query.query, query.label, fetchFn).catch(async (e) => {
-    // A word the dictionary does not hold is often a misheard 다낭 ("단학",
-    // "단낭"): speech recognition writes it, the geocoder has never heard of
-    // it. Where the wearer is staying answers the question better than handing
-    // it to a model that has no forecast — but only when the geocoder really
-    // said it knows no such place. A failed request keeps its error, and a city
-    // the wearer actually named is never quietly swapped for another.
-    if (!query.guessed || !(e instanceof WeatherError) || !e.missing) throw e
-    return findPlace(DEFAULT_CITY.query, DEFAULT_CITY.label, fetchFn)
-  })
+  const place: WeatherPlace = query.coords
+    ? {
+        name: query.label || '여기',
+        lat: query.coords.lat,
+        lon: query.coords.lon,
+        timezone: 'auto',
+      }
+    : await findPlace(query.query, query.label, fetchFn).catch(async (e) => {
+        // A word the dictionary does not hold is often a misheard 다낭 ("단학",
+        // "단낭"): speech recognition writes it, the geocoder has never heard of
+        // it. Where the wearer is staying answers the question better than handing
+        // it to a model that has no forecast — but only when the geocoder really
+        // said it knows no such place. A failed request keeps its error, and a city
+        // the wearer actually named is never quietly swapped for another.
+        if (!query.guessed || !(e instanceof WeatherError) || !e.missing) throw e
+        return findPlace(DEFAULT_CITY.query, DEFAULT_CITY.label, fetchFn)
+      })
   const now = await fetchWeather(place, fetchFn)
   cache.set(key, { at: nowMs, now })
   return now

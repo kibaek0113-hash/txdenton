@@ -10,6 +10,7 @@
  * ③ 경계 조건: 토큰 없음/짧음, 강제 업로드, 4MB 초과, 대기 만료, 토큰 분리, multipart, raw 이미지
  *   1.1.0 추가: ?action=quote (기본 종목·한국어 이름·60초 캐시·실패 처리) 과
  *      ?action=notify / notify_poll (JSON·form·text, 순서, 소비, 토큰 분리, 120초 보관)
+ *   1.1.2 추가: ?action=location (GET·POST 좌표 저장·읽기, 범위 검증, 24시간 TTL, 토큰 분리)
  *      Yahoo/환율은 진짜 인터넷을 부르지 않는다: TXDENTON_YAHOO_BASE · TXDENTON_FX_BASE 로
  *      이 스크립트가 띄운 가짜 서버를 가리킨다.
  */
@@ -570,7 +571,35 @@ async function testKvMode(base, mock) {
       return key;
     });
 
-    await check('KV 서버가 죽어도 요청은 살아 있음 (로컬로 폴백)', async () => {
+    await check('KV 에 위치를 24시간 보관하고, 지난 좌표는 없는 것으로 본다', async () => {
+    const token = 'kvlocation01';
+    const post = await call(base, `?action=location&token=${token}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lat: 16.0544, lon: 108.2472, label: '미케비치' }),
+    });
+    assert.equal(post.status, 200, post.text);
+    assert.equal(post.json.store, 'kv');
+    const key = `txdenton:loc:${shaOf(token)}`;
+    assert.ok(mock.store.has(key), [...mock.store.keys()].join(', '));
+    const row = mock.store.get(key);
+    assert.equal(JSON.parse(row.value).label, '미케비치');
+    assert.ok(row.exp - Date.now() > 23.9 * 3600 * 1000, 'TTL 이 24시간이 아님');
+
+    const got = await call(base, `?action=location&token=${token}`);
+    assert.equal(got.json.hasLocation, true);
+    assert.equal(got.json.lat, 16.0544);
+    assert.equal(got.json.store, 'kv');
+
+    // 하루가 지난 좌표: 저장된 expiresAt 만 과거로 바꿔 본다.
+    const stale = { ...JSON.parse(row.value), expiresAt: Date.now() - 1000 };
+    mock.store.set(key, { value: JSON.stringify(stale), exp: row.exp });
+    const gone = await call(base, `?action=location&token=${token}`);
+    assert.equal(gone.json.hasLocation, false, '지난 좌표가 남아 있음');
+    return key;
+  });
+
+  await check('KV 서버가 죽어도 요청은 살아 있음 (로컬로 폴백)', async () => {
       process.env.UPSTASH_REDIS_REST_URL = 'http://127.0.0.1:1';
       const r = await call(base, '?action=health');
       assert.equal(r.status, 200);
@@ -912,6 +941,133 @@ async function testNotifyLocal(base) {
   });
 }
 
+/* --------------------------------------- ⑤ location / 지금 있는 곳 (KV 없이) */
+
+async function testLocationLocal(base) {
+  console.log('\n[5] ?action=location (MacroDroid · 폰 → 안경 앱)');
+  const token = 'location0001';
+
+  await check('토큰 없음 → 400 missing_token', async () => {
+    const r = await call(base, '?action=location&lat=16.05&lon=108.24');
+    assert.equal(r.status, 400);
+    assert.equal(r.json.error, 'missing_token');
+  });
+
+  await check('좌표 없이 부르면 hasLocation:false', async () => {
+    const r = await call(base, `?action=location&token=${token}`);
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.ok, true);
+    assert.equal(r.json.hasLocation, false);
+    return 'store=' + r.json.store;
+  });
+
+  await check('GET 좌표 → 저장 (lat · lon · updatedAt + 24시간 TTL)', async () => {
+    const before = Date.now();
+    const r = await call(base, `?action=location&token=${token}&lat=16.0544&lon=108.2472`);
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.ok, true);
+    assert.equal(r.json.lat, 16.0544);
+    assert.equal(r.json.lon, 108.2472);
+    assert.equal(r.json.ttlSeconds, 86400);
+    const at = Date.parse(r.json.updatedAt);
+    assert.ok(at >= before - 1000 && at <= Date.now() + 1000, r.json.updatedAt);
+    return r.json.updatedAt;
+  });
+
+  await check('다시 부르면 지금 저장된 위치 + ageMs', async () => {
+    const r = await call(base, `?action=location&token=${token}`);
+    assert.equal(r.json.hasLocation, true, r.text);
+    assert.equal(r.json.lat, 16.0544);
+    assert.equal(r.json.lon, 108.2472);
+    assert.ok(Number(r.json.ageMs) >= 0);
+    assert.ok(Date.parse(r.json.updatedAt));
+    return `ageMs=${r.json.ageMs}`;
+  });
+
+  await check('폼/평문 본문도 받는다 (lat=…&lon=…&label=…)', async () => {
+    const r = await call(base, `?action=location&token=${token}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'lat=16.0611&lon=108.2444&label=%EB%AF%B8%EC%BC%80%EB%B9%84%EC%B9%98',
+    });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.lat, 16.0611);
+    assert.equal(r.json.label, '미케비치');
+    const got = await call(base, `?action=location&token=${token}`);
+    assert.equal(got.json.lat, 16.0611);
+    assert.equal(got.json.label, '미케비치');
+    return 'label=' + got.json.label;
+  });
+
+  await check('POST JSON { lat, lon, accuracy, label }', async () => {
+    const r = await call(base, `?action=location&token=${token}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lat: 16.0544, lon: 108.2472, accuracy: 24.5, label: '  다낭   미케비치  ' }),
+    });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.accuracy, 24.5);
+    assert.equal(r.json.label, '다낭 미케비치');
+    const got = await call(base, `?action=location&token=${token}`);
+    assert.equal(got.json.accuracy, 24.5);
+    assert.equal(got.json.label, '다낭 미케비치');
+    return `accuracy=${got.json.accuracy}, label=${got.json.label}`;
+  });
+
+  await check('위도·경도 범위를 벗어나면 400 bad_location', async () => {
+    for (const q of ['lat=91&lon=0', 'lat=0&lon=-181', 'lat=-91&lon=0']) {
+      const r = await call(base, `?action=location&token=${token}&${q}`);
+      assert.equal(r.status, 400, `${q} → ${r.status}`);
+      assert.equal(r.json.error, 'bad_location');
+    }
+    return '91 · -181 · -91 모두 거절';
+  });
+
+  await check('숫자가 아니거나 한쪽만 있으면 400 bad_location', async () => {
+    const nan = await call(base, `?action=location&token=${token}&lat=abc&lon=1`);
+    assert.equal(nan.status, 400);
+    assert.equal(nan.json.error, 'bad_location');
+    const half = await call(base, `?action=location&token=${token}&lat=16.05`);
+    assert.equal(half.status, 400);
+    assert.equal(half.json.error, 'bad_location');
+    const empty = await call(base, `?action=location&token=${token}&lat=&lon=`);
+    assert.equal(empty.json.hasLocation, true, '빈 값은 "안 보냄"으로 읽고 저장된 위치를 돌려준다');
+  });
+
+  await check('이상한 좌표는 저장된 위치를 덮어쓰지 않는다', async () => {
+    const bad = await call(base, `?action=location&token=${token}&lat=200&lon=0`);
+    assert.equal(bad.status, 400);
+    const got = await call(base, `?action=location&token=${token}`);
+    assert.equal(got.json.lat, 16.0544);
+    return 'bad POST 뒤에도 16.0544';
+  });
+
+  await check('토큰이 다르면 위치도 다르다', async () => {
+    const other = await call(base, '?action=location&token=location0002');
+    assert.equal(other.json.hasLocation, false);
+    await call(base, '?action=location&token=location0002&lat=10.77&lon=106.69');
+    const mine = await call(base, `?action=location&token=${token}`);
+    assert.equal(mine.json.lat, 16.0544);
+    const theirs = await call(base, '?action=location&token=location0002');
+    assert.equal(theirs.json.lat, 10.77);
+  });
+
+  await check('/tmp 에 24시간짜리로 남는다 (새 프로세스 흉내)', async () => {
+    const file = path.join(process.env.TXDENTON_RELAY_TMP, `txdenton-relay-${shaOf('location0003')}.json`);
+    await call(base, '?action=location&token=location0003&lat=16.05&lon=108.24', { method: 'POST' });
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(saved.location.lat, 16.05);
+    const left = Number(saved.location.expiresAt) - Date.now();
+    assert.ok(left > 23.9 * 3600 * 1000 && left <= 24 * 3600 * 1000, String(left));
+    return `expiresAt +${Math.round(left / 3600000)}시간`;
+  });
+
+  await check('location 은 PUT 으로 부르면 405', async () => {
+    const r = await call(base, `?action=location&token=${token}`, { method: 'PUT' });
+    assert.equal(r.status, 405);
+  });
+}
+
 /* -------------------------------------------------------------------- run */
 
 const relay = await startRelay();
@@ -930,6 +1086,7 @@ try {
   await testLocalMode(base);
   await testQuoteLocal(base, upstream);
   await testNotifyLocal(base);
+  await testLocationLocal(base);
   await testKvMode(base, mock);
 } finally {
   relay.close();
