@@ -412,7 +412,10 @@ class PreviewGlasses implements Glasses {
         row.dataset.index = String(i)
         row.className = i === this.selected ? 'lens-row on' : 'lens-row'
         // 안경에서는 OS 가 선택 테두리를 그린다. 미리보기에서는 ▶ 와 테두리로.
-        row.textContent = `${i === this.selected ? '▶ ' : '  '}${label}`
+        // (글자 목록 대비책에서는 이미 ▶ 가 붙어 오므로 두 번 붙이지 않는다.)
+        const marked = label.startsWith('▶')
+        const prefix = marked ? '' : i === this.selected ? '▶ ' : '  '
+        row.textContent = `${prefix}${label}`
         b.appendChild(row)
       })
       return
