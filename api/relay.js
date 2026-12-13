@@ -882,6 +882,9 @@ async function handleHealth(req, res, store) {
         quoteTtlSeconds: QUOTE_TTL_SECONDS,
         notifyTtlSeconds: NOTIFY_TTL_SECONDS,
         locationTtlSeconds: LOCATION_TTL_SECONDS,
+        // 이 값이 있으면 news 액션이 있다는 뜻 — 앱의 “중계 확인”이 이걸 본다.
+        newsTtlSeconds: NEWS_TTL_SECONDS,
+        newsCats: Object.keys(NEWS_CATS),
       },
       now: new Date().toISOString(),
     },

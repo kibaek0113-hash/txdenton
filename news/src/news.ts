@@ -299,19 +299,46 @@ export interface RelayHealth {
   message: string
 }
 
+/** "1.2.0" 이 [1,2,0] 이상인가. 읽을 수 없는 값이면 false. */
+export function versionAtLeast(version: string | undefined, a: number, b: number, c: number): boolean {
+  if (!version) return false
+  const parts = version
+    .replace(/^v/i, '')
+    .split('.')
+    .map((n) => Number.parseInt(n, 10))
+  if (parts.length < 2 || parts.some((n) => !Number.isFinite(n))) return false
+  const [x = 0, y = 0, z = 0] = parts
+  if (x !== a) return x > a
+  if (y !== b) return y > b
+  return z >= c
+}
+
 /** “중계 확인” 버튼: 주소가 살아 있는지, news 를 아는 버전인지. */
 export async function checkRelay(base: unknown, f: FetchLike = defaultFetch): Promise<RelayHealth> {
   const root = normalizeRelayUrl(base) || DEFAULT_RELAY
   try {
     const res = await f(`${root}${RELAY_PATH}?action=health`, { cache: 'no-store' })
     const data = (await res.json().catch(() => null)) as
-      | { ok?: boolean; service?: string; version?: string; actions?: Record<string, unknown> }
+      | {
+          ok?: boolean
+          service?: string
+          version?: string
+          actions?: Record<string, unknown>
+          limits?: Record<string, unknown>
+        }
       | null
     if (!res.ok || !data || data.ok !== true) {
       return { ok: false, message: `중계 서버가 응답하지 않습니다 (${res.status}).` }
     }
     const version = data.version ? `v${data.version}` : ''
-    const knowsNews = !!data.actions && Object.prototype.hasOwnProperty.call(data.actions, 'news')
+    // 뉴스가 있다는 표시는 세 곳 중 하나로 온다: 뿌리 문서의 actions, health 의
+    // limits, 또는 1.2.0 이상이라는 판번호.
+    const knowsNews =
+      !!data.actions && Object.prototype.hasOwnProperty.call(data.actions, 'news')
+        ? true
+        : !!data.limits && Object.prototype.hasOwnProperty.call(data.limits, 'newsTtlSeconds')
+          ? true
+          : versionAtLeast(data.version, 1, 2, 0)
     return {
       ok: true,
       message: knowsNews

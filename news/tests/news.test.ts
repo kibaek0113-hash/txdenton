@@ -12,6 +12,7 @@ import {
   relayBase,
   summaryLines,
   ttsText,
+  versionAtLeast,
   viaLabel,
   isNewsCat,
 } from '../src/news'
@@ -205,12 +206,28 @@ describe('checkRelay', () => {
     expect(r.message).toContain('뉴스 사용 가능')
   })
 
+  it('health 의 limits 로도 뉴스를 알아본다', async () => {
+    const r = await checkRelay(DEFAULT_RELAY, async () =>
+      jsonResponse({ ok: true, version: 'garbage', limits: { newsTtlSeconds: 300 } }),
+    )
+    expect(r.message).toContain('뉴스 사용 가능')
+  })
+
   it('구버전이면 알려 준다', async () => {
     const r = await checkRelay(DEFAULT_RELAY, async () =>
-      jsonResponse({ ok: true, version: '1.1.2', actions: { quote: '…' } }),
+      jsonResponse({ ok: true, version: '1.1.2', actions: { quote: '…' }, limits: { quoteTtlSeconds: 60 } }),
     )
     expect(r.ok).toBe(true)
     expect(r.message).toContain('이 버전에는 뉴스가 없습니다')
+  })
+
+  it('판번호 비교', () => {
+    expect(versionAtLeast('1.2.0', 1, 2, 0)).toBe(true)
+    expect(versionAtLeast('v1.2.1', 1, 2, 0)).toBe(true)
+    expect(versionAtLeast('1.1.9', 1, 2, 0)).toBe(false)
+    expect(versionAtLeast('2.0.0', 1, 2, 0)).toBe(true)
+    expect(versionAtLeast(undefined, 1, 2, 0)).toBe(false)
+    expect(versionAtLeast('abc', 1, 2, 0)).toBe(false)
   })
 
   it('연결 실패는 ok:false', async () => {
