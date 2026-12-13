@@ -277,7 +277,11 @@ async function refreshQuotes(force = false): Promise<void> {
 async function refreshWeather(force = false): Promise<void> {
   if (!settings.dashOn) return
   if (!force && Date.now() - weatherAt < WEATHER_REFRESH_MS) return
-  weatherNow = await loadDashboardWeather(settings.dashCity || DEFAULT_DASH_CITY)
+  const next = await loadDashboardWeather(settings.dashCity || DEFAULT_DASH_CITY)
+  // A failed lookup is retried at the next dashboard refresh, not in ten
+  // minutes: the header keeps the clock either way.
+  if (!next) return
+  weatherNow = next
   weatherAt = Date.now()
   if (idleNow() && !popupTimer) await showDashboardLens()
 }
