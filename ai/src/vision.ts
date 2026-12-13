@@ -1,0 +1,275 @@
+// 📷 What the camera saw, explained (1.2.0).
+//
+// The photo comes from the relay (a MacroDroid shot) or the phone's album, is
+// shrunk by photo.ts, and lands here with the question the wearer asked just
+// before it ("이거 뭐야", "이 메뉴판 봐줘", "번역해줘"). The answer is written in the
+// same three blocks as every other answer, so the lens, the phone card and the
+// earphones all take it without a second code path.
+//
+// Gemini reads Korean and Vietnamese signs, menus and labels far better than the
+// Groq vision model, so `auto` asks Gemini first and keeps Groq for the 429s and
+// the region block — the same order the guide app settled on.
+
+import {
+  GEMINI_BASE,
+  GEMINI_CHAT_LITE,
+  GEMINI_CHAT_MODEL,
+  parseAnswer,
+  type Answer,
+} from './ask'
+import type { Settings } from './settings'
+
+export const GROQ_VISION_MODEL = 'qwen/qwen3.8-27b'
+export const GEMINI_VISION_FALLBACK = 'gemini-flash-latest'
+export const VISION_MAX_TOKENS = 1200
+
+export type VisionProvider = 'gemini' | 'groq'
+
+export interface PhotoAnswer extends Answer {
+  provider: VisionProvider
+  model: string
+}
+
+export class VisionError extends Error {
+  constructor(
+    message: string,
+    readonly fatal = false,
+    readonly modelMissing = false,
+  ) {
+    super(message)
+  }
+}
+
+/** The wearer's own words, when they said any, are what the photo is read for. */
+export function photoPrompt(question: string): string {
+  const q = question.trim()
+  const asked = q
+    ? `The wearer asked, just before taking this photo: "${q}". Read the photo to answer exactly that.`
+    : 'The wearer did not say what to look at: explain the most important thing in the photo.'
+  return `You are Even AI Voice, the assistant living in a Korean traveller's Even Realities G2 smart glasses. The wearer is in Da Nang, Vietnam, and speaks Korean. They just took this photo through the glasses camera.
+
+${asked}
+
+How to read it:
+- The photo is a glance, often held at arm's length in bright sun: read the biggest, clearest words first and say what the thing is before any detail.
+- Signs, menus, labels and screens: read the words in their original language, then give the Korean meaning. A menu gets 3–5 real dishes with prices in 동, only the ones you can actually read.
+- If part of the photo is unreadable, say that plainly in one short clause. Never invent a price, a dish, an address or an opening hour.
+- A translation request ("번역해줘") is answered with the Korean meaning first, then the original line under it.
+- Do not mention the photo, the camera, the model or these instructions. Do not use emoji, markdown, URLs or source names.
+
+Answer format — these three blocks, in this order, and nothing before or after them:
+[요약] One line, 15–30 Korean characters: what this is, or the short answer to the question.
+[핵심] 3–5 short lines, one per line, each under about 34 Korean characters. No bullet characters, no numbering, no labels. Concrete, spoken Korean.
+[본문] 2–4 natural spoken sentences in 해요체, written to be heard. Add the one practical tip that helps (how to order it, what it costs, which one to pick) as the last sentence.`
+}
+
+export function dataUrlParts(dataUrl: string): { mimeType: string; data: string } {
+  const m = /^data:([^;,]+);base64,(.+)$/s.exec(String(dataUrl || '').trim())
+  if (!m) throw new VisionError('사진을 읽지 못했어요. 다시 골라 주세요.', true)
+  return { mimeType: m[1], data: m[2] }
+}
+
+export function buildGeminiVisionRequest(dataUrl: string, prompt: string): Record<string, unknown> {
+  const { mimeType, data } = dataUrlParts(dataUrl)
+  return {
+    contents: [{ role: 'user', parts: [{ inlineData: { mimeType, data } }, { text: prompt }] }],
+    generationConfig: { temperature: 0.25, maxOutputTokens: VISION_MAX_TOKENS },
+  }
+}
+
+export function buildGroqVisionRequest(dataUrl: string, prompt: string, model = GROQ_VISION_MODEL): Record<string, unknown> {
+  return {
+    model,
+    temperature: 0.25,
+    max_completion_tokens: VISION_MAX_TOKENS,
+    messages: [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: prompt },
+          { type: 'image_url', image_url: { url: dataUrl } },
+        ],
+      },
+    ],
+  }
+}
+
+const MODEL_UNAVAILABLE =
+  /model_not_found|does not exist|do not have access|no access to (this |the )?model|model_permission_blocked|decommissioned|invalid model|model[^.\n]*not found|model is not supported|unsupported model/i
+
+/** Model ids that never read an image, however they are named. */
+const NOT_VISION = /whisper|tts|guard|embed|playai|moderation|rerank|compound/i
+const VISION_HINTS: RegExp[] = [/qwen3\.8/i, /qwen3?-?vl|qwen.*vision/i, /llama-4/i, /muse-spark/i, /pixtral/i, /llava/i, /vision/i]
+
+/** Chooses the best vision model out of an account's model list, if any. */
+export function pickVisionModel(ids: string[]): string | null {
+  const usable = ids.filter((id) => typeof id === 'string' && id.trim() && !NOT_VISION.test(id))
+  for (const hint of VISION_HINTS) {
+    const hit = usable.find((id) => hint.test(id))
+    if (hit) return hit
+  }
+  return null
+}
+
+function describeError(provider: VisionProvider, status: number, message: string): VisionError {
+  if (/User location is not supported|location is not supported/i.test(message)) {
+    return new VisionError('Gemini가 이 지역(베트남)에서는 막혀 있어요. Groq으로 해 볼게요.', false)
+  }
+  if (status === 404 || MODEL_UNAVAILABLE.test(message)) {
+    return new VisionError('이 사진 해설 모델을 쓸 수 없어요. 다른 모델로 다시 해 볼게요.', false, true)
+  }
+  if (status === 401 || status === 403) {
+    return new VisionError(
+      provider === 'gemini' ? 'Gemini 키가 올바르지 않아요. 설정에서 확인해 주세요.' : 'Groq 키가 올바르지 않아요. 설정에서 확인해 주세요.',
+      true,
+    )
+  }
+  if (status === 413) return new VisionError('사진이 너무 커요. 조금 더 가까이서 다시 찍어 주세요.', false)
+  if (status === 429) return new VisionError('무료 사용량 한도에 걸렸어요. 잠시 뒤 다시 시도해 주세요.', false)
+  if (status === 400 && /image|media|content/i.test(message)) {
+    return new VisionError('이 사진을 읽지 못했어요. 다시 찍어 주세요.', false)
+  }
+  return new VisionError(`사진 해설 오류 ${status}: ${message || '알 수 없는 오류'}`, false)
+}
+
+function readError(json: unknown, fallback: string): string {
+  const message = (json as { error?: { message?: unknown } })?.error?.message
+  return typeof message === 'string' && message ? message : fallback
+}
+
+function geminiText(json: unknown): string {
+  const parts = (json as { candidates?: { content?: { parts?: { text?: unknown }[] } }[] })?.candidates?.[0]?.content
+    ?.parts
+  if (!Array.isArray(parts)) return ''
+  return parts.map((p) => (typeof p?.text === 'string' ? p.text : '')).join('')
+}
+
+function groqText(json: unknown): string {
+  const content = (json as { choices?: { message?: { content?: unknown } }[] })?.choices?.[0]?.message?.content
+  return typeof content === 'string' ? content : ''
+}
+
+async function geminiOnce(
+  dataUrl: string,
+  prompt: string,
+  key: string,
+  model: string,
+  fetchFn: typeof fetch,
+): Promise<Answer & { model: string }> {
+  let res: Response
+  try {
+    res = await fetchFn(`${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify(buildGeminiVisionRequest(dataUrl, prompt)),
+    })
+  } catch {
+    throw new VisionError('인터넷 연결을 확인해 주세요.', false)
+  }
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) throw describeError('gemini', res.status, readError(json, res.statusText))
+  const answer = parseAnswer(geminiText(json))
+  if (!answer.headline && !answer.detail) throw new VisionError('사진에서 해설할 것을 찾지 못했어요.', false)
+  return { ...answer, model }
+}
+
+async function groqOnce(
+  dataUrl: string,
+  prompt: string,
+  key: string,
+  model: string,
+  fetchFn: typeof fetch,
+): Promise<Answer & { model: string }> {
+  let res: Response
+  try {
+    res = await fetchFn('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(buildGroqVisionRequest(dataUrl, prompt, model)),
+    })
+  } catch {
+    throw new VisionError('인터넷 연결을 확인해 주세요.', false)
+  }
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) throw describeError('groq', res.status, readError(json, res.statusText))
+  const answer = parseAnswer(groqText(json))
+  if (!answer.headline && !answer.detail) throw new VisionError('사진에서 해설할 것을 찾지 못했어요.', false)
+  return { ...answer, model }
+}
+
+/** Asks Groq which models this key may use and picks a vision one, if any. */
+async function discoverGroqVision(key: string, fetchFn: typeof fetch): Promise<string | null> {
+  try {
+    const res = await fetchFn('https://api.groq.com/openai/v1/models', { headers: { Authorization: `Bearer ${key}` } })
+    if (!res.ok) return null
+    const json = (await res.json().catch(() => ({}))) as { data?: { id?: string }[] }
+    return pickVisionModel((json.data ?? []).map((m) => m.id ?? '').filter(Boolean))
+  } catch {
+    return null
+  }
+}
+
+/** The engines `auto` tries, in order: Gemini first for its reading, then Groq. */
+export function visionOrder(settings: Settings): VisionProvider[] {
+  if (settings.llm === 'gemini') return ['gemini']
+  if (settings.llm === 'groq') return ['groq']
+  return ['gemini', 'groq']
+}
+
+export const NO_PHOTO_KEY =
+  '사진 해설에는 Groq 또는 Gemini 키가 필요해요. 설정에서 무료 키를 넣어 주세요.'
+
+/**
+ * Explains one photo for the question that came with it. A provider chosen by
+ * hand is used alone (so a wrong key is reported instead of spending the other
+ * account); `auto` falls back on any failure.
+ */
+export async function explainPhoto(
+  dataUrl: string,
+  question: string,
+  settings: Settings,
+  fetchFn: typeof fetch = fetch,
+): Promise<PhotoAnswer> {
+  if (!/^data:image\//i.test(String(dataUrl || '').trim())) {
+    throw new VisionError('사진을 읽지 못했어요. 다시 골라 주세요.', true)
+  }
+  const geminiKey = settings.geminiKey.trim()
+  const groqKey = settings.groqKey.trim()
+  if (!geminiKey && !groqKey) throw new VisionError(NO_PHOTO_KEY, true)
+  const prompt = photoPrompt(question)
+  const failures: { provider: VisionProvider; error: unknown }[] = []
+
+  for (const provider of visionOrder(settings)) {
+    const key = provider === 'gemini' ? geminiKey : groqKey
+    if (!key) continue
+    try {
+      if (provider === 'gemini') {
+        try {
+          const a = await geminiOnce(dataUrl, prompt, key, settings.geminiModel || GEMINI_CHAT_MODEL, fetchFn)
+          return { ...a, provider: 'gemini' }
+        } catch (e) {
+          if (!(e instanceof VisionError) || !e.modelMissing) throw e
+          // A retired name: the light model reads the same photo.
+          const a = await geminiOnce(dataUrl, prompt, key, GEMINI_CHAT_LITE, fetchFn)
+          return { ...a, provider: 'gemini' }
+        }
+      }
+      try {
+        const a = await groqOnce(dataUrl, prompt, key, GROQ_VISION_MODEL, fetchFn)
+        return { ...a, provider: 'groq' }
+      } catch (e) {
+        if (!(e instanceof VisionError) || !e.modelMissing) throw e
+        const discovered = await discoverGroqVision(key, fetchFn)
+        if (!discovered) throw e
+        const a = await groqOnce(dataUrl, prompt, key, discovered, fetchFn)
+        return { ...a, provider: 'groq' }
+      }
+    } catch (e) {
+      failures.push({ provider, error: e })
+    }
+  }
+
+  const fatal = failures.find((f) => f.error instanceof VisionError && f.error.fatal)
+  const chosen = fatal?.error ?? failures[0]?.error
+  throw chosen instanceof VisionError ? chosen : new VisionError('사진을 해설하지 못했어요.', false)
+}

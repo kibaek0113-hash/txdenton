@@ -5,6 +5,8 @@ import {
   askQuestion,
   checkGeminiKey,
   checkGroqKey,
+  looksLikePhoto,
+  looksLikeSound,
   looksLocal,
   narrationFor,
   type AskResult,
@@ -38,6 +40,32 @@ import {
   type LivePlayer,
 } from './live'
 import { currentLocation, isFresh as locationIsFresh, type GeoFix } from './location'
+import { isMode, modeFromCommand, nextMode, type Mode } from './modes'
+import {
+  catFromText,
+  fetchNews,
+  itemLines,
+  looksLikeNews,
+  newsArticleLens,
+  newsBrief,
+  newsListLens,
+  newsSpeech,
+  type NewsCat,
+  type NewsDigest,
+} from './news'
+import {
+  PHOTO_ARM_SECONDS,
+  PHOTO_POLL_MS,
+  armPhotoWait,
+  disarmPhotoWait,
+  fetchRelayPhoto,
+  isValidPhotoToken,
+  photoToDataUrl,
+  photoTokenOf,
+  pollPhotoRoom,
+} from './photo'
+import { explainPhoto } from './vision'
+import { NO_SOUND_KEY, SOUND_MIN_SECONDS, SOUND_SECONDS, recognizeSound } from './hear'
 import { parseNavPlaces } from './navigation'
 import {
   NOTIFY_POLL_MS,
@@ -243,6 +271,31 @@ let lastAnswer: AskResult | null = null
 let voiceTimer: ReturnType<typeof setInterval> | null = null
 let lastPcmAt = 0
 let micStartedAt = 0
+
+// ── 🗂️ 네 모드 (1.2.0) ────────────────────────────────────────────────────
+/** The tab that is open. It decides what a tap means and what an idle lens shows. */
+let mode: Mode = isMode(settings.mode) ? settings.mode : 'assistant'
+
+// 📷 The relay room, while a photo is awaited or explained.
+let photoTimer: ReturnType<typeof setInterval> | null = null
+let photoDeadline = 0
+let photoPolling = false
+let photoPollStartedAt = 0
+/** The question the waiting photo will be explained for. */
+let photoQuestion = ''
+/** A poll left hanging by a suspended WebView must not block the next one. */
+const PHOTO_POLL_STALE_MS = 6000
+
+// 🎵 One six-second listen to the room.
+let soundRecorder: Recorder | null = null
+let soundTimer: ReturnType<typeof setInterval> | null = null
+let soundDeadline = 0
+let soundQuestion = ''
+
+// 📰 The headlines the tab currently holds.
+let newsDigest: NewsDigest | null = null
+let newsIndex = 0
+let newsBusy = false
 
 // ── 🔴 Gemini 4 Live (1.1.4) ────────────────────────────────────────────────
 /** The open live session, while a question is being heard or answered. */
@@ -474,8 +527,9 @@ async function refreshDashboard(force = false): Promise<void> {
 
 /**
  * What belongs on the idle lens: a notification that was waiting, else the
- * dashboard, else the blank invitation. One place, so every way back to idle
- * (a countdown, 새 대화, a returning notification) lands on the same screen.
+ * open tab's own screen (the dashboard, the camera's invitation, the headlines,
+ * the ear's invitation), else the blank invitation. One place, so every way back
+ * to idle (a countdown, 새 대화, a returning notification) lands on the same screen.
  */
 async function restoreIdleLens(): Promise<void> {
   if (!idleNow()) return
@@ -484,6 +538,24 @@ async function restoreIdleLens(): Promise<void> {
     const item = pendingNotify
     pendingNotify = null
     await showNotification(item)
+    return
+  }
+  if (mode === 'photo') {
+    await paintPage('page', {
+      [STATUS_ID]: lensStatus(['사진', '톡: 대기']),
+      [BODY_ID]: '무엇이든 찍어 보세요.\n안경에 해설이 뜹니다.\n\n톡: 사진 대기 켜기',
+    })
+    return
+  }
+  if (mode === 'news') {
+    await paintNewsLens()
+    return
+  }
+  if (mode === 'sound') {
+    await paintPage('page', {
+      [STATUS_ID]: lensStatus(['소리', '톡: 6초 듣기']),
+      [BODY_ID]: '🎵 주변 소리를 6초 듣고\n무엇인지 알려 드려요.\n\n톡: 듣기 · 두 번 톡: 듣기',
+    })
     return
   }
   await showDashboardLens()
@@ -613,6 +685,554 @@ function answerHint(): string {
     ? '안경 다리 한 번 톡: 또 묻기 · 안경테를 위아래로 쓸기: 답 스크롤 · 두 번 톡: 답 접기(지난 답은 폰에 있어요)'
     : '안경 다리 한 번 톡: 또 묻기 · 안경테를 위아래로 쓸기: 답 스크롤 · 두 번 톡: 답 접기(다시 두 번: 다시 보기)'
 }
+
+// ── 🗂️ 네 모드 (1.2.0) ────────────────────────────────────────────────────
+/**
+ * Brings one tab forward, on the phone and in the glasses' behaviour. The lens
+ * follows only when nothing is on it to lose: an answer being read stays up.
+ */
+async function setMode(next: Mode, announce = false, opts: { load?: boolean } = {}): Promise<void> {
+  const changed = mode !== next
+  mode = next
+  if (changed) {
+    settings = { ...settings, mode: next }
+    persist(settings)
+    // Leaving 📷 closes the room: an armed room lets MacroDroid take a photo
+    // nobody is waiting for.
+    if (next !== 'photo') stopPhotoWait()
+  }
+  ui.setMode(next)
+  if (announce || changed) ui.setAskNote(ui.modeHint(next))
+  if (!changed) return
+  if (!idleNow()) return
+  if (next === 'news') {
+    // Entering the tab opens its own category; a caller that already knows the
+    // category asked for ("경제 뉴스 읽어 줘") loads that one instead.
+    if (opts.load !== false) await loadNews(settings.newsCat)
+    else await paintNewsLens()
+    return
+  }
+  await restoreIdleLens()
+}
+
+/** One temple tap (or one press of the R1 ring). */
+async function handleTap(): Promise<void> {
+  if (phase === 'listening') {
+    if (soundRecorder) {
+      await finishSoundCapture()
+      return
+    }
+    await finishListening()
+    return
+  }
+  if (phase === 'thinking') return
+  // While the room is open the phone may be in a pocket: a tap buys two
+  // minutes instead of starting something else.
+  if (photoTimer) {
+    await extendPhotoWait()
+    return
+  }
+  // A gesture the wearer chose by name wins in every tab; the default (음성 질문)
+  // leaves the tap to the tab, so 📷 takes a photo and 🎵 listens.
+  if (settings.tap === 'modes') {
+    await setMode(nextMode(mode), true)
+    return
+  }
+  if (settings.tap === 'photo') {
+    await startPhotoWait()
+    return
+  }
+  if (mode === 'photo') {
+    await startPhotoWait()
+    return
+  }
+  if (mode === 'sound') {
+    await startSoundCapture()
+    return
+  }
+  if (mode === 'news') {
+    await presentNews()
+    return
+  }
+  await startListening()
+}
+
+/** Two quick taps: 정지 first, then whatever zero, one or two of them mean here. */
+async function handleDoubleTap(): Promise<void> {
+  if (voiceSpeaking()) {
+    stopVoice()
+    return
+  }
+  if (soundRecorder) {
+    await finishSoundCapture()
+    return
+  }
+  if (photoTimer) {
+    await stopPhotoWait('사진 대기를 껐어요.')
+    return
+  }
+  // The named gesture wins; the default (대쉬보드 접기) leaves the double tap to
+  // the tab, which is what makes 📷·📰·🎵 usable without changing settings.
+  if (settings.doubleTap === 'sound') {
+    await startSoundCapture()
+    return
+  }
+  if (settings.doubleTap === 'photo') {
+    await startPhotoWait()
+    return
+  }
+  if (settings.doubleTap === 'news') {
+    await setMode('news', true, { load: false })
+    await loadNews(settings.newsCat, { speak: true })
+    return
+  }
+  if (mode === 'photo') {
+    await startPhotoWait()
+    return
+  }
+  if (mode === 'sound') {
+    await startSoundCapture()
+    return
+  }
+  if (mode === 'news') {
+    await presentNews()
+    return
+  }
+  // The default: an answer is put away, the idle dashboard folds and unfolds,
+  // and a dashboard that is off keeps 1.0.6's answer toggle (1.1.1).
+  if (phase === 'answer') {
+    await putAnswerAway(false)
+  } else if (phase === 'idle' && dashboardLive()) {
+    dashFolded = !dashFolded
+    await restoreIdleLens()
+  } else if (lastAnswer && (phase === 'idle' || phase === 'error')) {
+    await reopenAnswer()
+  }
+}
+
+// ── Answers that did not start as a typed question (1.2.0) ────────────────
+/**
+ * The one place an answer reaches the lens, the phone, the conversation and the
+ * earphones, whatever made it: a question, a photo, a song or the news.
+ */
+async function presentResult(
+  answer: AskResult,
+  opts: { speak?: boolean; here?: GeoFix | null; lens?: { status: string; body: string } } = {},
+): Promise<void> {
+  lastAnswer = answer
+  const meta = answerMeta(answer)
+  conversation.addAssistant(narrationFor(answer), Date.now(), meta)
+  saveHistory()
+  saveLastAnswer()
+  ui.renderLog(conversation.all())
+  ui.showAnswer(answer, meta, opts.here ?? hereFix)
+  ui.setAskNote(answerHint())
+  ui.setStatus('ok', meta)
+  setPhase('answer')
+  if (opts.lens) {
+    answerLensText = opts.lens.body
+    await paintPage('page', { [STATUS_ID]: opts.lens.status, [BODY_ID]: opts.lens.body })
+    if (phase === 'answer') armAutoClear()
+  } else {
+    answerLensText = buildFullLensText(buildAnswerDoc(answer), lensGeo)
+    await showAnswerLens()
+  }
+  if (opts.speak !== false && settings.ttsOn) speakAnswer(answer)
+  else ui.setTtsBusy(false)
+}
+
+// ── 📷 사진 ─────────────────────────────────────────────────────────────────
+// The wearer's visual question becomes a camera request: the room is opened, the
+// lens asks for the photo, and the answer is made for the question once the
+// photo lands. Nothing about the glasses changes — the camera is still the
+// phone's, through MacroDroid.
+function photoConfigured(): boolean {
+  return !!settings.relayUrl && isValidPhotoToken(photoTokenOf(settings))
+}
+
+/** What the lens says while the room is open. */
+async function paintPhotoWait(extra?: string): Promise<void> {
+  const sec = Math.max(0, Math.ceil((photoDeadline - Date.now()) / 1000))
+  const mm = Math.floor(sec / 60)
+  const ss = String(sec % 60).padStart(2, '0')
+  const lines = ['카메라로 찍어 주세요', '(대기 중)', '']
+  if (photoQuestion) lines.push(`질문: ${photoQuestion}`, '')
+  lines.push(`${mm}:${ss} 남음 · 톡: 2분 더`)
+  if (extra) lines.unshift(extra, '')
+  await paintPage('page', {
+    [STATUS_ID]: lensStatus(['사진', '대기 중', `${mm}:${ss}`]),
+    [BODY_ID]: lines.join('\n'),
+  })
+}
+
+/** Opens the room for two minutes, and watches it. */
+async function startPhotoWait(question?: string): Promise<void> {
+  if (question !== undefined) photoQuestion = question.trim()
+  if (photoTimer) {
+    await extendPhotoWait()
+    return
+  }
+  if (mode !== 'photo') await setMode('photo')
+  if (!photoConfigured()) {
+    ui.setPhotoWaiting(false, '중계 꺼짐')
+    ui.setPhotoNote('사진 중계를 쓸 수 없어요. 설정에서 중계 서버 주소와 사진 토큰을 확인해 주세요.', 'error')
+    ui.setAskNote('사진으로 답하려면 중계 서버 주소와 사진 토큰이 필요해요. 지금은 📷 사진 탭에서 앨범 사진을 골라 주세요.', 'error')
+    await paintPage('page', {
+      [STATUS_ID]: lensStatus(['사진', '중계 꺼짐']),
+      [BODY_ID]: '사진 중계가 꺼져 있어요.\n폰의 📷 사진 탭에서\n앨범 사진을 골라 주세요.',
+    })
+    return
+  }
+  stopVoice()
+  clearPopup()
+  const token = photoTokenOf(settings)
+  const armed = await armPhotoWait(settings.relayUrl, token, PHOTO_ARM_SECONDS)
+  if (!armed.ok) {
+    ui.setPhotoNote(armed.message ?? '사진 대기를 켜지 못했어요.', 'error')
+    await paintPage('page', {
+      [STATUS_ID]: lensStatus(['사진', '중계 실패']),
+      [BODY_ID]: '중계 서버에 연결하지 못했어요.\n인터넷을 확인해 주세요.',
+    })
+    return
+  }
+  photoDeadline = Date.now() + PHOTO_ARM_SECONDS * 1000
+  photoPolling = false
+  ui.setPhotoWaiting(true, '사진 대기 중…')
+  await paintPhotoWait()
+  if (photoTimer) clearInterval(photoTimer)
+  photoTimer = setInterval(() => void pollPhotoOnce(), PHOTO_POLL_MS)
+  void pollPhotoOnce()
+}
+
+/** A tap while the room is open buys another two minutes. */
+async function extendPhotoWait(): Promise<void> {
+  const armed = await armPhotoWait(settings.relayUrl, photoTokenOf(settings), PHOTO_ARM_SECONDS)
+  if (!armed.ok) {
+    await stopPhotoWait('사진 대기를 이어 가지 못했어요. 인터넷을 확인해 주세요.')
+    return
+  }
+  photoDeadline = Date.now() + PHOTO_ARM_SECONDS * 1000
+  await paintPhotoWait('2분 더 기다립니다')
+}
+
+/** Closes the room (and says why, when there is something to say). */
+async function stopPhotoWait(note?: string): Promise<void> {
+  const wasOpen = photoTimer !== null
+  if (photoTimer) clearInterval(photoTimer)
+  photoTimer = null
+  photoDeadline = 0
+  photoPolling = false
+  ui.setPhotoWaiting(false)
+  if (wasOpen) void disarmPhotoWait(settings.relayUrl, photoTokenOf(settings))
+  if (note) {
+    ui.setPhotoNote(note, 'ok')
+    ui.setAskNote(note)
+  }
+  if (idleNow() && phase === 'idle') await restoreIdleLens()
+}
+
+/** One look at the room: is a photo waiting, and is the window still open? */
+async function pollPhotoOnce(): Promise<void> {
+  if (!photoTimer || busy || phase !== 'idle') return
+  if (photoPolling && Date.now() - photoPollStartedAt < PHOTO_POLL_STALE_MS) return
+  photoPolling = true
+  photoPollStartedAt = Date.now()
+  try {
+    const token = photoTokenOf(settings)
+    const status = await pollPhotoRoom(settings.relayUrl, token)
+    if (!status.ok) {
+      // One lost poll is not the end: a phone can blink offline for a moment.
+      if (Date.now() >= photoDeadline) await stopPhotoWait('사진 대기 시간이 끝났어요. 다시 물어봐 주세요.')
+      return
+    }
+    if (status.hasPhoto) {
+      const photo = await fetchRelayPhoto(settings.relayUrl, token)
+      if (!photo.ok) {
+        // The upload may still be finishing: the window stays open.
+        return
+      }
+      await stopPhotoWait()
+      let dataUrl = photo.dataUrl ?? ''
+      if (!dataUrl && photo.blob) {
+        try {
+          dataUrl = await photoToDataUrl(photo.blob)
+        } catch {
+          dataUrl = ''
+        }
+      }
+      if (!dataUrl) {
+        ui.setPhotoNote('사진이 왔지만 열지 못했어요. 다시 찍어 주세요.', 'error')
+        return
+      }
+      await explainPhotoWith(dataUrl)
+      return
+    }
+    if (!status.armed && Date.now() >= photoDeadline) {
+      await stopPhotoWait('시간 안에 사진이 오지 않았어요. 다시 물어보면 2분 더 기다려요.')
+      return
+    }
+    await paintPhotoWait()
+  } finally {
+    photoPolling = false
+  }
+}
+
+/** Reads one photo for the question that came with it, and answers it. */
+async function explainPhotoWith(dataUrl: string): Promise<void> {
+  const question = photoQuestion
+  busy = true
+  setPhase('thinking')
+  ui.setStatus('busy', '사진을 보고 있어요…')
+  ui.setPhotoNote('사진을 해설하는 중…')
+  await paintPage('page', {
+    [STATUS_ID]: lensStatus(['사진', '해설 중']),
+    [BODY_ID]: '사진을 보고 있어요…',
+  })
+  try {
+    ui.showPhotoPreview(dataUrl)
+    const a = await explainPhoto(dataUrl, question, settings)
+    const result: AskResult = {
+      headline: a.headline,
+      lines: a.lines,
+      detail: a.detail,
+      provider: a.provider,
+      model: a.model,
+    }
+    if (question) {
+      conversation.addUser(question)
+      ui.setHeard(question)
+    }
+    // The question is answered; the next photo starts from a clean slate.
+    photoQuestion = ''
+    ui.setPhotoNote(`사진을 해설했어요 · ${a.provider === 'gemini' ? 'Gemini' : 'Groq'}`, 'ok')
+    await presentResult(result)
+  } catch (e) {
+    await fail(e instanceof Error ? e.message : '사진을 해설하지 못했어요.')
+    ui.setPhotoNote(e instanceof Error ? e.message : '사진을 해설하지 못했어요.', 'error')
+  } finally {
+    busy = false
+  }
+}
+
+/** A photo picked from the phone's own album. */
+async function explainAlbumPhoto(file: File): Promise<void> {
+  if (mode !== 'photo') await setMode('photo')
+  ui.setPhotoNote('사진을 준비하는 중…')
+  try {
+    const dataUrl = await photoToDataUrl(file)
+    await explainPhotoWith(dataUrl)
+  } catch (e) {
+    ui.setPhotoNote(e instanceof Error ? e.message : '사진을 열지 못했어요.', 'error')
+  }
+}
+
+/**
+ * A spoken question that only the camera can answer: "이거 뭐야", "이 메뉴판 봐줘",
+ * "번역해줘". The question is kept for the photo instead of being sent to a model
+ * that cannot see anything.
+ */
+async function askWithPhoto(question: string): Promise<void> {
+  busy = false
+  if (!hasAnswerKey(settings)) {
+    requireAnswerKey()
+    return
+  }
+  if (!photoConfigured()) {
+    await setMode('photo')
+    ui.setPhotoNote('사진 중계를 쓸 수 없어요. MacroDroid 없이도 앨범 사진으로 해설할 수 있어요.', 'error')
+    ui.setAskNote('사진으로 답하려면 설정의 중계 서버 주소와 사진 토큰이 필요해요. 폰의 📷 사진 탭에서 앨범 사진을 골라도 돼요.', 'error')
+    await paintPage('page', {
+      [STATUS_ID]: lensStatus(['사진', '중계 꺼짐']),
+      [BODY_ID]: '안경 카메라로 찍으려면\n사진 중계가 필요해요.\n\n폰에서 앨범 사진을\n골라도 해설해 드려요.',
+    })
+    return
+  }
+  await startPhotoWait(question)
+}
+
+// ── 🎵 소리 ─────────────────────────────────────────────────────────────────
+/** Six seconds of the room, then what it was. */
+async function startSoundCapture(question = ''): Promise<void> {
+  if (busy || listening()) return
+  stopVoice()
+  stopPhotoWait()
+  clearPopup()
+  if (!settings.groqKey && !settings.geminiKey) {
+    ui.setSoundNote('키가 필요해요', 'error')
+    ui.setAskNote(NO_SOUND_KEY, 'error')
+    ui.openSettings()
+    return
+  }
+  if (mode !== 'sound') await setMode('sound')
+  soundQuestion = question.trim()
+  soundRecorder = new Recorder({ autoStop: false, maxMs: SOUND_SECONDS * 1000 })
+  soundDeadline = Date.now() + SOUND_SECONDS * 1000
+  ui.setSoundState('listening', SOUND_SECONDS)
+  ui.setSoundNote('듣는 중…')
+  ui.setMicLevel(0)
+  setPhase('listening')
+  ui.setStatus('busy', '주변 소리를 듣고 있어요')
+  await paintPage('page', {
+    [STATUS_ID]: lensStatus(['소리', '듣는 중', `${SOUND_SECONDS}초`]),
+    [BODY_ID]: '주변 소리를 듣고 있어요…\n노래나 말소리를 6초 듣습니다.',
+  })
+  if (soundTimer) clearInterval(soundTimer)
+  soundTimer = setInterval(() => {
+    const left = Math.max(0, Math.ceil((soundDeadline - Date.now()) / 1000))
+    ui.setSoundState('listening', left)
+    if (left <= 0) void finishSoundCapture()
+  }, 500)
+  const r = await glasses.startMic(settings.micSource)
+  if (!listening()) {
+    await glasses.stopMic()
+    return
+  }
+  if (!r.ok) {
+    soundRecorder = null
+    if (soundTimer) clearInterval(soundTimer)
+    soundTimer = null
+    ui.setSoundState('idle')
+    await fail(r.error ?? '마이크를 열지 못했어요.')
+  }
+}
+
+/** Ends the listen and asks what it was. */
+async function finishSoundCapture(): Promise<void> {
+  const rec = soundRecorder
+  if (!rec || phase !== 'listening') return
+  soundRecorder = null
+  if (soundTimer) clearInterval(soundTimer)
+  soundTimer = null
+  busy = true
+  ui.setMicLevel(0)
+  setPhase('thinking')
+  ui.setSoundState('thinking')
+  ui.setStatus('busy', '무엇인지 알아보는 중…')
+  await glasses.stopMic()
+  const pcm = rec.finish()
+  if (pcmSeconds(pcm) < SOUND_MIN_SECONDS) {
+    busy = false
+    ui.setSoundState('idle')
+    ui.setSoundNote('너무 짧았어요', 'error')
+    ui.setAskNote(`소리를 ${SOUND_MIN_SECONDS}초 넘게 들어야 알 수 있어요. 다시 들어 볼게요.`, 'error')
+    setPhase('idle')
+    await restoreIdleLens()
+    return
+  }
+  await paintPage('page', {
+    [STATUS_ID]: lensStatus(['소리', '알아보는 중']),
+    [BODY_ID]: '무엇인지 알아보고 있어요…',
+  })
+  try {
+    const a = await recognizeSound(toWav(pcm), settings, soundQuestion)
+    const result: AskResult = {
+      headline: a.headline,
+      lines: a.lines,
+      detail: a.detail,
+      provider: a.provider,
+      model: a.model,
+    }
+    if (soundQuestion) {
+      conversation.addUser(soundQuestion)
+      ui.setHeard(soundQuestion)
+    }
+    soundQuestion = ''
+    ui.setSoundState('idle')
+    ui.setSoundNote(`알아냈어요 · ${a.provider === 'gemini' ? 'Gemini 오디오' : 'Groq Whisper'}`, 'ok')
+    ui.setSoundResult([a.headline, ...a.lines].filter(Boolean).join('\n'))
+    await presentResult(result)
+  } catch (e) {
+    ui.setSoundState('idle')
+    ui.setSoundNote('알아내지 못했어요', 'error')
+    await fail(e instanceof Error ? e.message : '소리를 알아듣지 못했어요.')
+  } finally {
+    busy = false
+  }
+}
+
+// ── 📰 뉴스 ─────────────────────────────────────────────────────────────────
+/** The list on the lens, from what this tab already holds. */
+async function paintNewsLens(): Promise<void> {
+  if (!newsDigest || !newsDigest.items.length) {
+    await paintPage('page', {
+      [STATUS_ID]: lensStatus(['뉴스', newsDigest ? '비어 있음' : '고르면 떠요']),
+      [BODY_ID]: newsDigest?.message ?? '📰 뉴스를 고르면\n안경에 헤드라인이 떠요.\n\n한 번 톡: 읽어 주기',
+    })
+    return
+  }
+  const lens = newsListLens(newsDigest, lensGeo)
+  answerLensText = lens.body
+  await paintPage('page', { [STATUS_ID]: lens.status, [BODY_ID]: lens.body })
+}
+
+/** Loads one category from the relay and shows it on the phone and the lens. */
+async function loadNews(
+  cat: NewsCat,
+  opts: { speak?: boolean; nocache?: boolean; question?: string } = {},
+): Promise<void> {
+  if (newsBusy) return
+  newsBusy = true
+  settings = { ...settings, newsCat: cat }
+  persist(settings)
+  ui.setNewsCat(cat)
+  ui.setNewsNote('불러오는 중…')
+  ui.showNewsList([], { busy: true })
+  try {
+    const digest = await fetchNews(settings.relayUrl, cat, { limit: 5, nocache: opts.nocache })
+    newsDigest = digest
+    if (!digest.ok || !digest.items.length) {
+      ui.setNewsNote(digest.message ?? '뉴스를 받지 못했어요.', 'error')
+      ui.showNewsList([])
+      await paintNewsLens()
+      ui.setAskNote(digest.message ?? '뉴스를 받지 못했어요. 잠시 뒤 다시 볼게요.', 'error')
+      return
+    }
+    newsIndex = 0
+    ui.setNewsNote(`${digest.label} · ${digest.items.length}개${digest.stale ? ' (지난 목록)' : ''}`, 'ok')
+    ui.showNewsList(digest.items)
+    if (opts.question) conversation.addUser(opts.question)
+    if (opts.speak) await presentNews()
+    else if (idleNow()) await paintNewsLens()
+  } finally {
+    newsBusy = false
+  }
+}
+
+/** Puts the headlines on the lens with no answer attached (👓 안경에 띄우기). */
+async function showNewsOnLens(): Promise<void> {
+  if (!newsDigest || !newsDigest.items.length) {
+    await loadNews(settings.newsCat)
+    return
+  }
+  await paintNewsLens()
+  ui.setAskNote('안경에 헤드라인을 띄웠어요. 한 번 톡이면 이어폰으로 읽어 드려요.')
+}
+
+/** The briefing (or one article) as an answer, read aloud. */
+async function presentNews(index?: number): Promise<void> {
+  const digest = newsDigest
+  if (!digest || !digest.items.length) {
+    await loadNews(settings.newsCat, { speak: true })
+    return
+  }
+  if (index !== undefined) {
+    newsIndex = Math.max(0, Math.min(digest.items.length - 1, index))
+    const item = digest.items[newsIndex]
+    const result: AskResult = {
+      headline: item.title,
+      lines: itemLines(item).length ? itemLines(item) : [`${digest.label} ${newsIndex + 1}번째 소식`],
+      detail: newsSpeech(digest, newsIndex),
+      provider: 'news',
+      model: 'relay',
+    }
+    await presentResult(result, { lens: newsArticleLens(digest, newsIndex, lensGeo) })
+    return
+  }
+  const brief = newsBrief(digest)
+  const result: AskResult = { ...brief, provider: 'news', model: 'relay' }
+  await presentResult(result, { lens: newsListLens(digest, lensGeo) })
+}
+
 
 // ── Voice out ───────────────────────────────────────────────────────────────
 function watchVoice(): void {
@@ -1200,6 +1820,34 @@ async function transcribeAndAsk(pcm: Int16Array): Promise<void> {
 async function ask(text: string, viaVoice: boolean): Promise<void> {
   const question = text.trim()
   if (!question) return
+
+  // ── 1.2.0: one question can belong to another tab ───────────────────────
+  // A spoken tab command switches instead of asking ("사진 모드", "뉴스").
+  const command = modeFromCommand(question)
+  if (command) {
+    stopVoice()
+    await setMode(command, true)
+    return
+  }
+  // The news first: it is an explicit subject, and "뉴스 읽어 줘" would
+  // otherwise look like a request to read something through the camera.
+  if (looksLikeNews(question)) {
+    await setMode('news', true, { load: false })
+    await loadNews(catFromText(question), { speak: true, question })
+    return
+  }
+  // Something heard: the song, the language at the next table.
+  if (looksLikeSound(question)) {
+    await startSoundCapture(question)
+    return
+  }
+  // Something seen: a sign, a menu, the thing in front of the wearer. The
+  // question is not sent to a model that cannot see — it waits for the photo.
+  if (looksLikePhoto(question)) {
+    await askWithPhoto(question)
+    return
+  }
+
   // No busy guard here: a recognised question arrives with `busy` already set
   // (the mic has stopped and the lens says 알아듣는 중). Double taps and a
   // second submission are stopped at the entry points instead.
@@ -1227,22 +1875,7 @@ async function ask(text: string, viaVoice: boolean): Promise<void> {
     // Where they are standing, when the question is about a place around them.
     const here = await locationFor(question)
     const answer = await askQuestion(question, turns, settings, undefined, undefined, here)
-    lastAnswer = answer
-    // "웹 검색" is shown only when the answer really came from a live search;
-    // weather says so in its own line (무료 날씨 · Open-Meteo).
-    const meta = answerMeta(answer)
-    conversation.addAssistant(narrationFor(answer), Date.now(), meta)
-    saveHistory()
-    saveLastAnswer()
-    ui.renderLog(conversation.all())
-    answerLensText = buildFullLensText(buildAnswerDoc(answer), lensGeo)
-    ui.showAnswer(answer, meta, here)
-    ui.setAskNote(answerHint())
-    ui.setStatus('ok', meta)
-    setPhase('answer')
-    await showAnswerLens()
-    if (settings.ttsOn) speakAnswer(answer)
-    else ui.setTtsBusy(false)
+    await presentResult(answer, { here })
   } catch (e) {
     await fail(e instanceof Error ? e.message : '답변을 만들지 못했어요.')
   } finally {
@@ -1253,6 +1886,13 @@ async function ask(text: string, viaVoice: boolean): Promise<void> {
 // ── Mic input ───────────────────────────────────────────────────────────────
 glasses.onAudio((pcm) => {
   if (phase !== 'listening') return
+  // 🎵 The six-second listen has its own recorder: the chunk is only collected.
+  if (soundRecorder) {
+    const done = soundRecorder.push(pcm)
+    ui.setMicLevel(soundRecorder.level)
+    if (done || Date.now() >= soundDeadline) void finishSoundCapture()
+    return
+  }
   // Gemini 4 Live: the same chunk goes to the model as it is spoken, and to the
   // recorder only for the level bar and the pause that ends the question.
   if (live) {
@@ -1282,33 +1922,14 @@ setInterval(() => {
 }, 1200)
 
 // ── Glasses input ───────────────────────────────────────────────────────────
+// One tap and two taps mean what the open tab and the wearer's own settings say
+// (1.2.0); the Even R1 ring sends the same events as the G2's temple, so nothing
+// here is specific to one of them.
 glasses.onInput((input) => {
   if (input === 'tap') {
-    if (phase === 'listening') void finishListening()
-    else if (phase === 'thinking') return
-    // On an answer one tap starts the next question (1.0.8): the answer is a
-    // single scrollable body now, so there is no page left to turn.
-    else void startListening()
+    void handleTap()
   } else if (input === 'doubleTap') {
-    // A double tap is 정지 while the answer is in the earphone (1.0.3): the phone
-    // is out of reach, so one gesture cuts it — here, or by posting __STOP__ to
-    // MacroDroid in the Even app. With nothing being read it acts on the lens:
-    // an answer is put away (1.0.6), and on the idle dashboard it folds the
-    // dashboard to a clear lens and unfolds it again (1.1.1). A dashboard that
-    // is off keeps 1.0.6's answer toggle. A single tap is still the temple's
-    // own event, so the two gestures never eat each other.
-    if (voiceSpeaking()) {
-      stopVoice()
-      return
-    }
-    if (phase === 'answer') {
-      void putAnswerAway(false)
-    } else if (phase === 'idle' && dashboardLive()) {
-      dashFolded = !dashFolded
-      void restoreIdleLens()
-    } else if (lastAnswer && (phase === 'idle' || phase === 'error')) {
-      void reopenAnswer()
-    }
+    void handleDoubleTap()
   } else if (input === 'scrollUp' || input === 'scrollDown') {
     // A temple swipe (or the R1 ring) scrolls the overflowing body inside the
     // glasses firmware (1.0.8); the state is already on screen. The event only
@@ -1317,15 +1938,23 @@ glasses.onInput((input) => {
     if (phase === 'answer') armAutoClear()
   } else if (input === 'foregroundExit') {
     void cancelListening()
+    // The room must survive the screen going away: that is exactly when
+    // MacroDroid has to find it open (the guide app's 1.0.2 lesson).
+    if (soundRecorder) {
+      soundRecorder = null
+      if (soundTimer) clearInterval(soundTimer)
+      soundTimer = null
+      ui.setSoundState('idle')
+    }
     // MacroDroid speaks through the phone itself, so a locked screen does not
     // cut its line: the wearer is listening with the phone in a pocket.
     stopVoice(true)
   } else if (input === 'foregroundEnter') {
-    // Back on screen: prices may be minutes old and a notification may be
-    // waiting, so both are asked for now rather than at the next tick. The
-    // location card does the same when it has nothing to show yet.
+    // Back on screen: prices may be minutes old, a photo may have landed and a
+    // notification may be waiting, so all three are asked for now.
     clearPopup()
-    if (idleNow()) void restoreIdleLens()
+    if (photoTimer) void pollPhotoOnce()
+    else if (idleNow()) void restoreIdleLens()
     void refreshDashboard(true)
     void pollNotifyNow()
     if (!hereFix) void refreshLocationCard()
@@ -1334,11 +1963,9 @@ glasses.onInput((input) => {
 
 // ── Phone UI ────────────────────────────────────────────────────────────────
 ui.mountUi(settings, glasses.isReal, {
-  onMic: () => {
-    if (phase === 'listening') void finishListening()
-    else if (phase === 'thinking') return
-    else void startListening()
-  },
+  // The big button does what the open tab and the gesture setting do, so the
+  // phone and the glasses never disagree about what "one tap" means.
+  onMic: () => void handleTap(),
   onAsk: (text) => {
     if (busy || phase === 'thinking') return
     void (async () => {
@@ -1403,6 +2030,16 @@ ui.mountUi(settings, glasses.isReal, {
     ui.setStatus('idle', readyStatus())
     ui.setAskNote(HINT)
   },
+  // ── 🗂️ 1.2.0: the four tabs, the camera, the news and the ear ───────────
+  onMode: (next) => void setMode(next, true),
+  onPhotoWait: () => void startPhotoWait(),
+  onPhotoCancel: () => void stopPhotoWait('사진 대기를 껐어요.'),
+  onPhotoFile: (file) => void explainAlbumPhoto(file),
+  onNews: (cat, opts) => void loadNews(cat, { nocache: opts?.nocache === true }),
+  onNewsShow: () => void showNewsOnLens(),
+  onNewsRead: (index) => void presentNews(index),
+  onNewsPick: (index) => void presentNews(index),
+  onSound: () => void startSoundCapture(),
   onCheckKey: (provider, key) => {
     if (!key) {
       ui.showKeyCheck(provider, '키를 입력해 주세요.', 'error')
@@ -1527,8 +2164,19 @@ if (!hasAnswerKey(settings)) {
   ui.setStatus('idle', readyStatus())
 }
 
-// The idle screen: the dashboard when it is on, else the invitation.
+// The tab the wearer left open last time comes back first (1.2.0), so the lens
+// and the phone agree from the very first frame.
+ui.setMode(mode)
+ui.showPhotoPreview(null)
+ui.setSoundState('idle')
+ui.setNewsNote('“📰 뉴스” 탭에서 분류를 고르면 불러와요.')
+
+// The idle screen: the open tab's own screen (the dashboard, the camera's
+// invitation, the headlines, the ear's invitation).
 void restoreIdleLens()
+// The news tab opens its own category once, so the wearer sees headlines without
+// pressing anything else.
+if (mode === 'news') void loadNews(settings.newsCat)
 ui.showNotifyList(recentNotifies)
 syncNotifyLoop()
 ui.showLocationHere(null)
@@ -1547,4 +2195,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') return
   void refreshDashboard()
   void pollNotifyNow()
+  // A photo may have landed while the phone was away (the relay room survives
+  // the screen being locked — that is the point of it).
+  if (photoTimer) void pollPhotoOnce()
 })

@@ -2,17 +2,17 @@
   "package_id": "com.gyeongmindamu.evenaivoice",
   "edition": "202601",
   "name": "Even AI Voice",
-  "version": "1.1.4",
+  "version": "1.2.0",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [
     {
       "name": "g2-microphone",
-      "desc": "Listens through the glasses microphone when the wearer taps the temple to ask a question."
+      "desc": "Listens through the glasses microphone when the wearer taps the temple to ask a question, and for the six-second listen of the 🎵 sound tab."
     },
     {
       "name": "phone-microphone",
-      "desc": "Default: records the question through the phone microphone, which hears the wearer better in a noisy street."
+      "desc": "Default: records the question through the phone microphone, which hears the wearer better in a noisy street. The 🎵 sound tab records six seconds of the room the same way."
     },
     {
       "name": "location",
@@ -20,7 +20,7 @@
     },
     {
       "name": "network",
-      "desc": "Sends the question to Gemini 4 Live over a WebSocket, or to Groq, Deepgram and Gemini for a recorded one. Weather is free from Open-Meteo; prices, the last location and notifications come from the wearer's relay.",
+      "desc": "Sends the question to Gemini 4 Live, Groq, Deepgram and Gemini; a photo to Gemini or Groq for its explanation; six seconds of sound to Gemini's audio model. Weather is free from Open-Meteo; prices, news, the photo relay room, the last location and notifications come from the wearer's relay.",
       "whitelist": [
         "https://api.groq.com",
         "https://api.deepgram.com",

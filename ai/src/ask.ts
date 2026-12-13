@@ -31,6 +31,7 @@ import {
   type NavPlace,
   navPlaces,
 } from './navigation'
+import { catFromText, fetchNews, looksLikeNews, newsBrief } from './news'
 import type { Settings } from './settings'
 import { listGroqModels, rankSttModels } from './stt'
 import { lookupWeather, parseWeatherQuery, weatherAnswer, type WeatherNow } from './weather'
@@ -95,6 +96,72 @@ export function looksLocal(question: string): boolean {
   return LOCAL_WORDS.test(question)
 }
 
+/**
+ * A question only the eyes can answer (1.2.0): the thing in front of the wearer,
+ * a menu, a sign, a label, or a request to translate or read something. These
+ * turn the next question into a camera request instead of a guess.
+ *
+ * The deictic needs its question word ("이거 뭐야", "이게 뭐지"), so "이거 어떻게
+ * 해" stays a how-to; a named object (메뉴판, 간판, 영수증) is enough on its own.
+ */
+const PHOTO_WORDS =
+  /((이거|이게|이건|저거|저게|저건|여기)\s*(뭐|뭔|무슨|어떤|누구)|메뉴판|간판|표지판|가격표|라벨|영수증|포장지|설명서|안내문|무슨\s*글|무슨\s*내용|번역|읽어\s*(줘|주세요)|찍어\s*(줘|주세요|볼게)|찍을게|봐\s*(줘|주세요)|보여\s*(줘|주세요)|어떻게\s*생겼|몇\s*층|이\s*사람|저\s*사람|이\s*물건|저\s*물건)/i
+
+/** True when the answer needs a photo of what the wearer is looking at. */
+export function looksLikePhoto(question: string): boolean {
+  return PHOTO_WORDS.test(question)
+}
+
+/**
+ * A question about something heard (1.2.0): the song in a café, a language at the
+ * next table. "무슨 소리" is needed for 소리, so "소리 좀 줄여" is not a question
+ * about a sound.
+ */
+const SOUND_WORDS =
+  /(노래|음악|곡명|가수|BGM|멜로디|가사|목소리|연주|악기|(무슨|어떤|이|그|저)\s*소리|소리가\s*(뭐|무슨)|무슨\s*(말|언어|나라\s*말)|어떤\s*(말|언어)|무슨\s*(노래|곡))/i
+
+/** True when the answer needs a few seconds of what is playing or being said. */
+export function looksLikeSound(question: string): boolean {
+  return SOUND_WORDS.test(question)
+}
+
+/**
+ * A question that wants a looked-up fact rather than an opinion (누가·언제·얼마·
+ * 어때·추천). 1.2.0 lets these start on Gemini's Google Search too, so the answer
+ * carries today's numbers instead of last year's.
+ */
+const LOOKUP_WORDS =
+  /(누가|누구|언제|어디|얼마|몇\s*(개|명|시|년|월|일)|어때|어떻게|알려|추천|비교|뜻|의미|차이|방법|순위|일정|출시|최신|요즘|새로|가격|가능해|맞아)/i
+
+/** True when the question is a request for a fact the model should check. */
+export function wantsLookup(question: string): boolean {
+  return LOOKUP_WORDS.test(question)
+}
+
+/**
+ * What kind of question this is, in the order the routes care about it. The
+ * answer decides which service is asked first: the free weather lookup, the
+ * relay's news, a search model, or plain chat.
+ */
+export type AskIntent = 'weather' | 'place' | 'stock' | 'fx' | 'news' | 'realtime' | 'lookup' | 'chat'
+
+export function classifyIntent(question: string): AskIntent {
+  const q = question
+  if (/(날씨|기온|강수|비\s*(가|와|오)|우산|태풍|미세먼지|초미세먼지|황사|습도|바람)/.test(q)) return 'weather'
+  if (/(환율|환전|달러|엔화|동\s*(시세|환율)|100동)/.test(q)) return 'fx'
+  if (/(주가|시세|코스피|코스닥|종목|주식|비트코인|코인)/.test(q)) return 'stock'
+  if (looksLikeNews(q)) return 'news'
+  if (looksLocal(q)) return 'place'
+  if (looksRealTime(q)) return 'realtime'
+  if (wantsLookup(q)) return 'lookup'
+  return 'chat'
+}
+
+/** True when answering needs something from outside the model's memory. */
+export function wantsSearch(question: string): boolean {
+  return classifyIntent(question) !== 'chat'
+}
+
 /** Room for a reasoning block plus a short formatted answer. */
 export const MAX_ANSWER_TOKENS = 1000
 export const MAX_QUESTION_CHARS = 1000
@@ -131,7 +198,8 @@ export interface Answer {
 }
 
 export interface AskResult extends Answer {
-  provider: 'groq' | 'gemini' | 'open-meteo'
+  /** `news` is the relay's own headlines (1.2.0), made without a model. */
+  provider: 'groq' | 'gemini' | 'open-meteo' | 'news'
   model: string
   /** Gemini answered with Google Search grounding (the 실시간 검색 switch was on). */
   searched?: boolean
@@ -143,6 +211,7 @@ export interface AskResult extends Answer {
  */
 export function answerMeta(a: AskResult): string {
   if (a.provider === 'open-meteo') return '무료 날씨 · Open-Meteo'
+  if (a.provider === 'news') return '새 소식 · 중계 서버'
   const engine = a.provider === 'groq' ? 'Groq' : 'Gemini'
   return `${engine} · ${a.model}${a.searched ? ' · 웹 검색' : ''}`
 }
@@ -885,7 +954,12 @@ export async function askQuestion(
 
   // The Google Search tool lives on Gemini. With no Gemini key the order is
   // exactly what it always was, so a Groq-only phone behaves the same.
-  const realTime = looksRealTime(q)
+  //
+  // 1.2.0 asks the intent first: a looked-up fact (누가·얼마·어때·추천) is searched
+  // as readily as the weather is, because a model's memory is a year old and the
+  // wearer is asking about today.
+  const intent = classifyIntent(q)
+  const realTime = intent !== 'chat'
   const geminiSearch = liveOn && !!geminiKey
   const groqSearch = liveOn && !!groqKey && realTime
   const geminiFirst = settings.llm !== 'groq' && geminiSearch && realTime
@@ -948,6 +1022,20 @@ export async function askQuestion(
     )
   }
   const error = chosen?.error
+  // A news question that every model route refused is still answerable: the
+  // relay already holds today's headlines, and they are facts rather than a
+  // generation. This is the last thing tried, so a working model always wins.
+  if (intent === 'news') {
+    try {
+      const digest = await fetchNews(settings.relayUrl, catFromText(q), { limit: 5, fetchFn })
+      if (digest.ok && digest.items.length) {
+        const brief = newsBrief(digest)
+        return { ...brief, provider: 'news', model: 'relay' }
+      }
+    } catch {
+      /* fall through to the model's own error */
+    }
+  }
   throw error instanceof AskError ? error : new AskError('답변을 만들지 못했어요.', false)
 }
 

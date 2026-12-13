@@ -328,6 +328,43 @@ function classify(eventType: OsEventTypeList | undefined, present: boolean): Gla
  */
 export const classifyInput = classify
 
+/** The three envelopes the host can put an event in (1.2.0). */
+export interface GlassesEventLike {
+  textEvent?: { eventType?: OsEventTypeList }
+  listEvent?: { eventType?: OsEventTypeList }
+  sysEvent?: { eventType?: OsEventTypeList }
+}
+
+/**
+ * Reads one host event from whichever envelope carries it (1.2.0).
+ *
+ * The G2's temple, the G2's left temple and the Even R1 ring all arrive as a
+ * `sysEvent` (with `eventSource` saying which), while a tap on a text container
+ * can arrive as a `textEvent` and a list selection as a `listEvent`. Every one of
+ * them can carry CLICK, DOUBLE_CLICK, SCROLL_TOP and SCROLL_BOTTOM, so all four
+ * are read from all three envelopes instead of trusting the first one present —
+ * a host that sends a click in `textEvent` next to an IMU `sysEvent` used to lose
+ * the click entirely.
+ */
+export function classifyEvent(event: GlassesEventLike | null | undefined): GlassesInput | null {
+  if (!event) return null
+  let tap: GlassesInput | null = null
+  for (const key of ['sysEvent', 'textEvent', 'listEvent'] as const) {
+    const payload = event[key]
+    if (!payload) continue
+    const input = classify(payload.eventType, true)
+    if (!input) continue
+    // A double tap is never swallowed by another envelope's plain tap.
+    if (input === 'doubleTap') return 'doubleTap'
+    if (input === 'tap') {
+      tap ??= input
+      continue
+    }
+    return input
+  }
+  return tap
+}
+
 /**
  * One page per swipe. The firmware can repeat a scroll event in a burst at the
  * start or end of a page, and one long swipe can arrive as two events; without
@@ -371,10 +408,7 @@ export class RealGlasses implements Glasses {
         for (const cb of this.audioCbs) cb(pcm)
         return
       }
-      const input =
-        classify(event.textEvent?.eventType, !!event.textEvent) ??
-        classify(event.sysEvent?.eventType, !!event.sysEvent) ??
-        classify(event.listEvent?.eventType, !!event.listEvent)
+      const input = classifyEvent(event)
       if (!input) return
       if ((input === 'scrollUp' || input === 'scrollDown') && !this.allowScroll()) return
       for (const cb of this.inputCbs) cb(input)

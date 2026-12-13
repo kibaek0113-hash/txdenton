@@ -87,6 +87,15 @@ function mount(overrides: Partial<Settings> = {}) {
     onDashRefresh: vi.fn(),
     onNewNotifyToken: vi.fn(),
     onLocRefresh: vi.fn(),
+    onMode: vi.fn(),
+    onPhotoWait: vi.fn(),
+    onPhotoCancel: vi.fn(),
+    onPhotoFile: vi.fn(),
+    onNews: vi.fn(),
+    onNewsShow: vi.fn(),
+    onNewsRead: vi.fn(),
+    onNewsPick: vi.fn(),
+    onSound: vi.fn(),
   }
   mountUi(settings, true, handlers)
   return { settings, handlers }

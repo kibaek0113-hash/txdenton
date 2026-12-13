@@ -1,6 +1,15 @@
 import { GEMINI_CHAT_MODEL, GROQ_CHAT_MODEL } from './ask'
 import { DEFAULT_AUTO_CLEAR_SEC, clampAutoClearSec } from './autoclear'
+import {
+  DEFAULT_DOUBLE_TAP_ACTION,
+  DEFAULT_TAP_ACTION,
+  isDoubleTapAction,
+  isTapAction,
+  type DoubleTapAction,
+  type TapAction,
+} from './gestures'
 import { DEFAULT_LIVE_VOICE } from './live'
+import { DEFAULT_NEWS_CAT, isNewsCat, type NewsCat } from './news'
 import { DEFAULT_NOTIFY_SEC, clampNotifySec } from './notify'
 import {
   DEFAULT_DASH_CITY,
@@ -84,6 +93,20 @@ export interface Settings {
   notifySec: number
   /** The relay that serves quotes and notifications. '' = dashboard and popups off. */
   relayUrl: string
+  // ── 1.2.0: one app, four tabs ──────────────────────────────────────────
+  /** The tab that was open last (assistant · photo · news · sound). */
+  mode: string
+  /** What one temple tap (or R1 ring tap) does: ask, cycle the tabs, or wait for a photo. */
+  tap: TapAction
+  /** What two quick taps do — 정지 first while a voice is reading. */
+  doubleTap: DoubleTapAction
+  /**
+   * The room name the photo relay is armed under. Empty means this device's own
+   * notification secret is used, so nobody has to type anything to get photos.
+   */
+  photoToken: string
+  /** The news category the 📰 tab opens on. */
+  newsCat: NewsCat
 }
 
 export const SETTINGS_KEY = 'even-ai-voice.settings.v1'
@@ -128,6 +151,12 @@ export const DEFAULT_SETTINGS: Settings = {
   notifyToken: '',
   notifySec: DEFAULT_NOTIFY_SEC,
   relayUrl: DEFAULT_RELAY_URL,
+  mode: 'assistant',
+  tap: DEFAULT_TAP_ACTION,
+  doubleTap: DEFAULT_DOUBLE_TAP_ACTION,
+  // Empty: the photo room uses this device's notification secret (see photo.ts).
+  photoToken: '',
+  newsCat: DEFAULT_NEWS_CAT,
 }
 
 /**
@@ -211,6 +240,12 @@ export function parseSettings(raw: string | null | undefined): Settings {
     s.notifyToken = text(obj.notifyToken)
     s.notifySec = clampNotifySec(obj.notifySec ?? DEFAULT_NOTIFY_SEC)
     s.relayUrl = obj.relayUrl === undefined ? DEFAULT_RELAY_URL : normalizeRelayUrl(obj.relayUrl)
+    // 1.2.0. A value saved by a newer or a broken build never wins over the default.
+    s.mode = ['assistant', 'photo', 'news', 'sound'].includes(String(obj.mode)) ? String(obj.mode) : 'assistant'
+    s.tap = isTapAction(obj.tap) ? obj.tap : DEFAULT_TAP_ACTION
+    s.doubleTap = isDoubleTapAction(obj.doubleTap) ? obj.doubleTap : DEFAULT_DOUBLE_TAP_ACTION
+    s.photoToken = text(obj.photoToken)
+    s.newsCat = isNewsCat(obj.newsCat) ? obj.newsCat : DEFAULT_NEWS_CAT
     return s
   } catch {
     return { ...DEFAULT_SETTINGS }

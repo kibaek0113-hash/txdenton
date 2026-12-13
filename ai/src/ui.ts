@@ -14,6 +14,17 @@ import {
 import { pageTag } from './lens'
 import { locationLine, macroLocationUrl, type GeoFix } from './location'
 import { directionsUrl, navButtonLabel, navPlaces, type NavHere, type NavPlace } from './navigation'
+import {
+  DOUBLE_TAP_ACTIONS,
+  TAP_ACTIONS,
+  isDoubleTapAction,
+  isTapAction,
+  type DoubleTapAction,
+  type TapAction,
+} from './gestures'
+import { MODE_INFO, isMode, modeInfo, type Mode } from './modes'
+import { NEWS_CATS, formatWhen, itemLines, isNewsCat, type NewsCat, type NewsItem } from './news'
+import { photoTokenOf, pollUrl as photoPollUrl } from './photo'
 import { firstLine, notifySummary, notifyUrl, type NotifyItem } from './notify'
 import {
   DASHBOARD_MODES,
@@ -69,6 +80,21 @@ export interface UiHandlers {
   onNewNotifyToken: () => void
   /** 📍 지금 위치 확인: ask the phone's GPS and the relay once, now. */
   onLocRefresh: () => void
+  /** 🗂️ A tab pressed on the phone. */
+  onMode: (mode: Mode) => void
+  /** 📷 사진 대기 켜기 (and 끄기). */
+  onPhotoWait: () => void
+  onPhotoCancel: () => void
+  /** 📷 A photo chosen from the album. */
+  onPhotoFile: (file: File) => void
+  /** 📰 A category chosen, a headline tapped, the list shown, or read aloud. */
+  onNews: (cat: NewsCat, opts?: { nocache?: boolean }) => void
+  onNewsShow: () => void
+  /** Read the list aloud, or one headline when an index is given. */
+  onNewsRead: (index?: number) => void
+  onNewsPick: (index: number) => void
+  /** 🎵 Listen to the room for six seconds. */
+  onSound: () => void
 }
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T
@@ -97,6 +123,8 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
   // The picker's options come from the same table the lens uses, before the form
   // is filled (a value with no option would silently become the first one).
   fillModeOptions()
+  fillGestureOptions()
+  fillNewsCats()
   fillForm(settings)
   syncSettings(settings)
   // The two new cards have something to say before the first refresh.
@@ -203,6 +231,45 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
   $('#tts-test-btn').addEventListener('click', () => handlers.onTtsTest())
   $('#clear-btn').addEventListener('click', () => handlers.onClear())
 
+  // ── 🗂️ 네 모드 탭 (1.2.0) ─────────────────────────────────────────────
+  document.querySelectorAll<HTMLButtonElement>('#mode-tabs .tab').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.mode
+      if (isMode(mode)) handlers.onMode(mode)
+    }),
+  )
+
+  // 📷 사진
+  $('#photo-wait-btn').addEventListener('click', () => handlers.onPhotoWait())
+  $('#photo-cancel-btn').addEventListener('click', () => handlers.onPhotoCancel())
+  $('#photo-file').addEventListener('change', (e) => {
+    const input = e.target as HTMLInputElement
+    const file = input.files?.[0]
+    input.value = ''
+    if (file) handlers.onPhotoFile(file)
+  })
+  $('#photo-copy-btn').addEventListener('click', () => void copyInput('#photo-url', setPhotoNote))
+
+  // 📰 뉴스
+  document.querySelectorAll<HTMLButtonElement>('#news-cats button').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const cat = btn.dataset.cat
+      if (isNewsCat(cat)) {
+        setNewsCat(cat)
+        handlers.onNews(cat)
+      }
+    }),
+  )
+  $('#news-lens-btn').addEventListener('click', () => handlers.onNewsShow())
+  $('#news-read-btn').addEventListener('click', () => handlers.onNewsRead())
+  $('#news-refresh-btn').addEventListener('click', () => {
+    const cat = current.newsCat
+    handlers.onNews(cat, { nocache: true })
+  })
+
+  // 🎵 소리
+  $('#sound-btn').addEventListener('click', () => handlers.onSound())
+
   document.querySelectorAll<HTMLButtonElement>('.key-toggle').forEach((btn) =>
     btn.addEventListener('click', () => {
       const input = document.getElementById(btn.dataset.for ?? '') as HTMLInputElement | null
@@ -248,6 +315,14 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
       // An address that cannot be a trigger is not saved as if it were.
       ttsWebhookUrl: normalizeWebhookUrl($<HTMLInputElement>('#set-tts-webhook').value),
       relayUrl: normalizeRelayUrl($<HTMLInputElement>('#set-relay').value) || DEFAULT_SETTINGS.relayUrl,
+      // 1.2.0: the gestures the wearer chose, and the photo room's own token.
+      tap: (isTapAction($<HTMLSelectElement>('#set-tap').value)
+        ? $<HTMLSelectElement>('#set-tap').value
+        : DEFAULT_SETTINGS.tap) as TapAction,
+      doubleTap: (isDoubleTapAction($<HTMLSelectElement>('#set-double-tap').value)
+        ? $<HTMLSelectElement>('#set-double-tap').value
+        : DEFAULT_SETTINGS.doubleTap) as DoubleTapAction,
+      photoToken: $<HTMLInputElement>('#set-photo-token').value.trim(),
     }
     current = next
     handlers.onSave(next)
@@ -263,9 +338,58 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
   setPhase('idle')
   setMicLevel(0)
   setHeard(null)
+  // 1.2.0: the camera room starts closed, the sound button ready, and no photo
+  // from the last session is left on screen.
+  setPhotoWaiting(false)
+  showPhotoPreview(null)
+  setSoundState('idle')
 }
 
 /** The dashboard shapes, in the order the wearer reads them. */
+function fillGestureOptions(): void {
+  const tap = document.getElementById('set-tap') as HTMLSelectElement | null
+  if (tap) {
+    tap.replaceChildren(
+      ...TAP_ACTIONS.map((a) => {
+        const option = document.createElement('option')
+        option.value = a.id
+        option.textContent = a.label
+        option.title = a.hint
+        return option
+      }),
+    )
+  }
+  const double = document.getElementById('set-double-tap') as HTMLSelectElement | null
+  if (double) {
+    double.replaceChildren(
+      ...DOUBLE_TAP_ACTIONS.map((a) => {
+        const option = document.createElement('option')
+        option.value = a.id
+        option.textContent = a.label
+        option.title = a.hint
+        return option
+      }),
+    )
+  }
+}
+
+/** The four news categories, once, from the same table the lens uses. */
+function fillNewsCats(): void {
+  const box = document.getElementById('news-cats')
+  if (!box) return
+  box.replaceChildren(
+    ...NEWS_CATS.map((cat) => {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.dataset.cat = cat.id
+      btn.setAttribute('aria-pressed', 'false')
+      btn.title = cat.hint
+      btn.textContent = cat.label
+      return btn
+    }),
+  )
+}
+
 function fillModeOptions(): void {
   const select = document.getElementById('set-dash-mode') as HTMLSelectElement | null
   if (!select) return
@@ -313,6 +437,11 @@ function fillForm(s: Settings): void {
   $<HTMLInputElement>('#set-relay').value = s.relayUrl
   syncNotifySecret(s)
   syncLocationSecret(s)
+  $<HTMLSelectElement>('#set-tap').value = s.tap
+  $<HTMLSelectElement>('#set-double-tap').value = s.doubleTap
+  $<HTMLInputElement>('#set-photo-token').value = s.photoToken
+  syncPhotoSecret(s)
+  setNewsCat(s.newsCat)
   setDashNote(s.dashMode === 'off' ? '대기 화면을 비워 둬요.' : '')
 }
 
@@ -972,4 +1101,204 @@ async function copyLocationUrl(): Promise<void> {
     input?.select()
     setLocationNote('주소를 길게 눌러 복사해 주세요.', 'error')
   }
+}
+
+// ── 🗂️ 네 모드 탭 (1.2.0) ──────────────────────────────────────────────────
+
+/**
+ * Brings one tab to the front: its panel is shown, the others are hidden, and
+ * the line under the row says what the tab is for. The glasses keep their own
+ * screen — the tab decides what an idle lens shows and what a tap means.
+ */
+export function setMode(mode: Mode): void {
+  const info = MODE_INFO[mode] ?? MODE_INFO.assistant
+  document.querySelectorAll<HTMLButtonElement>('#mode-tabs .tab').forEach((btn) => {
+    btn.setAttribute('aria-selected', btn.dataset.mode === mode ? 'true' : 'false')
+  })
+  document.querySelectorAll<HTMLElement>('.panel').forEach((panel) => {
+    panel.hidden = panel.dataset.mode !== mode
+  })
+  const hint = document.getElementById('mode-hint')
+  if (hint) hint.textContent = info.hint
+  current = { ...current, mode }
+}
+
+/** The tab a settings value names, for a restored session. */
+export function restoredMode(value: unknown): Mode {
+  return isMode(value) ? value : 'assistant'
+}
+
+// ── 📷 사진 ─────────────────────────────────────────────────────────────────
+
+/** The line beside the photo card's title. */
+export function setPhotoNote(text: string, kind?: 'ok' | 'error'): void {
+  const el = document.getElementById('photo-note')
+  if (!el) return
+  el.textContent = text
+  el.dataset.kind = kind ?? ''
+}
+
+/** The buttons and the hint while the room is open (or closed). */
+export function setPhotoWaiting(on: boolean, note?: string): void {
+  const wait = document.getElementById('photo-wait-btn') as HTMLButtonElement | null
+  const cancel = document.getElementById('photo-cancel-btn') as HTMLButtonElement | null
+  if (wait) wait.disabled = on
+  if (cancel) cancel.disabled = !on
+  setPhotoNote(note ?? (on ? '대기 중…' : '대기 꺼짐'))
+}
+
+/** Shows the photo that was explained (or clears it). */
+export function showPhotoPreview(dataUrl: string | null): void {
+  const box = document.getElementById('photo-preview-box')
+  const img = document.getElementById('photo-preview') as HTMLImageElement | null
+  if (!box || !img) return
+  if (dataUrl) {
+    img.src = dataUrl
+    box.hidden = false
+  } else {
+    img.removeAttribute('src')
+    box.hidden = true
+  }
+}
+
+/** Fills the copyable MacroDroid poll URL from the relay address and token. */
+export function syncPhotoSecret(s: Settings): void {
+  const input = document.getElementById('photo-url') as HTMLInputElement | null
+  const button = document.getElementById('photo-copy-btn') as HTMLButtonElement | null
+  const url = photoPollUrl(s.relayUrl, photoTokenOf(s))
+  if (input) input.value = url
+  if (button) button.disabled = !url
+  const help = document.getElementById('photo-help')
+  if (help) {
+    help.textContent = s.photoToken
+      ? '사진 토큰을 직접 정했어요. MacroDroid 매크로의 poll·photo 주소에도 같은 토큰을 써 주세요.'
+      : '토큰을 비워 두어 이 기기의 알림 토큰을 씁니다. MacroDroid에 위 주소를 그대로 넣으면 돼요.'
+  }
+}
+
+// ── 📰 뉴스 ─────────────────────────────────────────────────────────────────
+
+/** Marks the category that is showing. */
+export function setNewsCat(cat: NewsCat): void {
+  current = { ...current, newsCat: cat }
+  document.querySelectorAll<HTMLButtonElement>('#news-cats button').forEach((btn) => {
+    btn.setAttribute('aria-pressed', btn.dataset.cat === cat ? 'true' : 'false')
+  })
+}
+
+/** The line beside the news card's title. */
+export function setNewsNote(text: string, kind?: 'ok' | 'error'): void {
+  const el = document.getElementById('news-note')
+  if (!el) return
+  el.textContent = text
+  el.dataset.kind = kind ?? ''
+}
+
+/**
+ * The five headlines, each a real link with the time it was published and two
+ * buttons: put it on the lens, or read it in the earphones. A headline with no
+ * link is not drawn — the lens and the phone stay in step.
+ */
+export function showNewsList(items: readonly NewsItem[], opts: { now?: Date; busy?: boolean } = {}): void {
+  const box = document.getElementById('news-list')
+  if (!box) return
+  if (!items.length) {
+    box.replaceChildren(paragraph(opts.busy ? '뉴스를 불러오는 중…' : '뉴스가 아직 없어요. “🔄 새로고침”을 눌러 주세요.'))
+    return
+  }
+  const now = opts.now ?? new Date()
+  const frag = document.createDocumentFragment()
+  items.forEach((item, i) => {
+    const row = document.createElement('div')
+    row.className = 'news-row'
+    const a = document.createElement('a')
+    a.href = item.link
+    a.target = '_blank'
+    a.rel = 'noopener noreferrer'
+    a.textContent = `${i + 1}. ${item.title}`
+    const meta = document.createElement('small')
+    meta.textContent = [item.source, formatWhen(item.publishedAt, now)].filter(Boolean).join(' · ')
+    const line = itemLines(item, 1)[0]
+    const actions = document.createElement('div')
+    actions.className = 'news-actions'
+    const show = document.createElement('button')
+    show.type = 'button'
+    show.className = 'ghost'
+    show.textContent = '👓 안경에'
+    show.addEventListener('click', () => handlers.onNewsPick(i))
+    const read = document.createElement('button')
+    read.type = 'button'
+    read.className = 'ghost'
+    read.textContent = '🔊 읽기'
+    read.addEventListener('click', () => handlers.onNewsRead(i))
+    actions.append(show, read)
+    row.append(a, meta)
+    if (line && line !== item.title) {
+      const summary = document.createElement('small')
+      summary.textContent = line
+      row.append(summary)
+    }
+    row.append(actions)
+    frag.append(row)
+  })
+  box.replaceChildren(frag)
+}
+
+// ── 🎵 소리 ─────────────────────────────────────────────────────────────────
+
+/** The line beside the sound card's title. */
+export function setSoundNote(text: string, kind?: 'ok' | 'error'): void {
+  const el = document.getElementById('sound-note')
+  if (!el) return
+  el.textContent = text
+  el.dataset.kind = kind ?? ''
+}
+
+/** The big button's three states: ready, hearing, and thinking it over. */
+export function setSoundState(state: 'idle' | 'listening' | 'thinking', seconds?: number): void {
+  const btn = document.getElementById('sound-btn') as HTMLButtonElement | null
+  const label = document.getElementById('sound-label')
+  const sub = document.getElementById('sound-sub')
+  if (!btn || !label || !sub) return
+  btn.dataset.state = state
+  btn.disabled = state === 'thinking'
+  if (state === 'listening') {
+    label.textContent = seconds ? `듣는 중… ${seconds}초` : '듣는 중…'
+    sub.textContent = '주변 소리 쪽으로 향해 주세요 · 다시 누르면 바로'
+  } else if (state === 'thinking') {
+    label.textContent = '무엇인지 알아보는 중…'
+    sub.textContent = '잠시만요'
+  } else {
+    label.textContent = '6초 듣기'
+    sub.textContent = '지금 나오는 노래·외국어를 알아봐요'
+  }
+}
+
+/** The recognised sound on the button's card, kept after the answer appears. */
+export function setSoundResult(text: string): void {
+  const el = document.getElementById('sound-result')
+  if (el) el.textContent = text
+}
+
+/** Copies a read-only field, and says so in the card's own note. */
+async function copyInput(selector: string, note: (text: string, kind?: 'ok' | 'error') => void): Promise<void> {
+  const input = document.querySelector(selector) as HTMLInputElement | null
+  if (!input || !input.value) {
+    note('중계 서버 주소와 토큰이 있어야 해요.', 'error')
+    return
+  }
+  try {
+    await navigator.clipboard.writeText(input.value)
+    note('복사했어요. MacroDroid HTTP 요청에 붙여 주세요.', 'ok')
+  } catch {
+    input.focus()
+    input.select()
+    note('주소를 길게 눌러 복사해 주세요.', 'error')
+  }
+}
+
+/** The hint after a tab switch, for the note under the answer. */
+export function modeHint(mode: Mode): string {
+  const info = modeInfo(mode)
+  return `${info.tab} · ${info.hint}`
 }

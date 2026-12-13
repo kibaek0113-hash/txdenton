@@ -8,7 +8,7 @@
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e1110'/%3E%3Cg fill='none' stroke='%235fe08a' stroke-width='2.5'%3E%3Ccircle cx='11' cy='17' r='5'/%3E%3Ccircle cx='21' cy='17' r='5'/%3E%3Cpath d='M16 17h0M6 15l2-4h16l2 4'/%3E%3C/g%3E%3C/svg%3E"
     />
-    <title>Even AI Voice · 음성 AI 비서</title>
+    <title>Even AI Voice · 올인원 비서</title>
   </head>
   <body>
     <header class="top">
@@ -18,36 +18,19 @@
       </div>
     </header>
 
+    <nav id="mode-tabs" class="tabs" role="tablist" aria-label="모드">
+      <button class="tab" type="button" role="tab" data-mode="assistant" aria-selected="true">🎙️ 비서</button>
+      <button class="tab" type="button" role="tab" data-mode="photo" aria-selected="false">📷 사진</button>
+      <button class="tab" type="button" role="tab" data-mode="news" aria-selected="false">📰 뉴스</button>
+      <button class="tab" type="button" role="tab" data-mode="sound" aria-selected="false">🎵 소리</button>
+    </nav>
+    <p id="mode-hint" class="note inline">말로 묻고 답을 듣기</p>
+
     <p id="preview-note" class="note" hidden>
       브라우저 미리보기예요. 실제 안경 대신 아래 “렌즈 미리보기”에 답이 나오고, 이 기기의 마이크를 씁니다.
       미리보기를 한 번 누르면 안경 다리 탭(또 묻기), 두 번 누르면 두 번 탭(답 접기·대쉬보드 접기), 휠을 굴리면
       안경테 쓸기(위아래 스크롤)와 같아요.
     </p>
-
-    <section class="card talk">
-      <button id="mic-btn" class="mic-btn" type="button" data-phase="idle" aria-label="질문 말하기">
-        <span class="mic-glyph" aria-hidden="true">🎙</span>
-        <b id="mic-label">눌러서 말하기</b>
-        <small id="mic-sub">안경 다리를 톡 눌러도 돼요</small>
-      </button>
-      <div class="meter" aria-hidden="true"><div id="meter-fill"></div></div>
-      <p id="heard" class="heard" hidden></p>
-
-      <form id="ask-form" class="ask">
-        <input
-          id="ask-input"
-          type="text"
-          autocomplete="off"
-          spellcheck="false"
-          placeholder="말하기 어려우면 여기에 적어도 돼요"
-          aria-label="질문 입력"
-        />
-        <button id="ask-btn" class="ghost" type="submit">보내기</button>
-      </form>
-      <p id="ask-note" class="note">
-        안경 다리 한 번 톡: 말하기 · 답이 뜼 뒤 한 번 톡: 또 묻기 · 안경테를 위아래로 쓸면 스크롤 · 두 번 톡: 답 접기(읽는 중엔 정지).
-      </p>
-    </section>
 
     <section id="answer-card" class="card answer" hidden>
       <div class="row between">
@@ -65,162 +48,267 @@
       <p id="answer-note" class="note"></p>
     </section>
 
-    <section class="card lens-card">
-      <div class="row between">
-        <h2>안경 화면</h2>
-        <span id="auto-clear-note" class="note inline"></span>
-      </div>
-      <label>
-        안경 화면 자동 비우기
-        <select id="set-auto-clear">
-          <option value="0">끄기</option>
-          <option value="15">15초</option>
-          <option value="30">30초 (기본)</option>
-          <option value="60">1분</option>
-        </select>
-        <small>
-          답이 안경에 뜬 뒤 이 시간이 지나면 안경 화면을 비웁니다. 폰의 답변과 대화는 그대로 남아요. 대쉬보드를
-          끄면 안경 다리를 두 번 톡 해서 이 답을 다시 볼 수 있고, 켜져 있으면 두 번 톡은 대쉬보드를 접고 폅니다.
-          넘겨 보는 동안에는 시간이 다시 시작됩니다.
-        </small>
-      </label>
-      <div class="row">
-        <button id="clear-lens-btn" class="ghost" type="button">🧹 지금 안경 비우기</button>
-      </div>
-    </section>
+    <!-- ── 🎙️ 비서 ─────────────────────────────────────────────────────── -->
+    <div id="panel-assistant" class="panel" data-mode="assistant">
+      <section class="card talk">
+        <button id="mic-btn" class="mic-btn" type="button" data-phase="idle" aria-label="질문 말하기">
+          <span class="mic-glyph" aria-hidden="true">🎙</span>
+          <b id="mic-label">눌러서 말하기</b>
+          <small id="mic-sub">안경 다리를 톡 눌러도 돼요</small>
+        </button>
+        <div class="meter" aria-hidden="true"><div id="meter-fill"></div></div>
+        <p id="heard" class="heard" hidden></p>
 
-    <section class="card dash">
-      <div class="row between">
-        <h2>📈 주식 · 환율 대쉬보드</h2>
-        <span id="dash-note" class="note inline"></span>
-      </div>
-      <label>
-        대쉬보드 모양
-        <select id="set-dash-mode">
-          <option value="cols2">좌우 2칸 (시계·환율 | 종목)</option>
-        </select>
-        <small>
-          <b>좌우 2칸</b>은 왼쪽에 시각·날짜·날씨·환율, 오른쪽에 종목이 떠요. <b>슬림 3줄</b>은 시각·날씨·환율과
-          종목 두 줄만 위(또는 아래)에 띄워 시야를 거의 가리지 않아요. 대기 화면에서 안경 다리를 <b>두 번 톡</b>하면
-          잠깐 완전히 접을 수 있어요.
-        </small>
-      </label>
-      <div class="stock-editor">
-        <div class="stock-head">
-          <span>내 종목</span>
-          <small>이름이나 코드만 넣으면 알아서 찾아요 (삼성전자 · 005930 · NVDA)</small>
+        <form id="ask-form" class="ask">
+          <input
+            id="ask-input"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="말하기 어려우면 여기에 적어도 돼요"
+            aria-label="질문 입력"
+          />
+          <button id="ask-btn" class="ghost" type="submit">보내기</button>
+        </form>
+        <p id="ask-note" class="note">
+          안경 다리 한 번 톡: 말하기 · 답이 뜬 뒤 한 번 톡: 또 묻기 · 안경테를 위아래로 쓸면 스크롤 · 두 번 톡: 답 접기(읽는 중엔 정지).
+        </p>
+      </section>
+
+      <section class="card lens-card">
+        <div class="row between">
+          <h2>안경 화면</h2>
+          <span id="auto-clear-note" class="note inline"></span>
         </div>
-        <div id="stock-rows" class="stock-rows"></div>
-        <button id="stock-add-btn" class="ghost" type="button">＋ 종목 추가</button>
-        <small>
-          줄마다 <b>이름 · 평단가</b>를 넣고, 필요 없으면 ✕로 지워요. <b>평단가</b>를 넣으면 내 수익률도 함께 떠요
-          (한국 주식은 원, 미국 주식은 달러). 평단은 <b>이 기기에만</b> 저장되고 중계 서버로 가지 않아요 — 종목 이름만 보내요.
-        </small>
-      </div>
-      <label>
-        대쉬보드 날씨 도시
-        <input id="set-dash-city" type="text" autocomplete="off" placeholder="다낭" />
-        <small>무료 Open-Meteo로 지금 날씨를 한 줄에 보여 줘요. 비우면 다낭이에요.</small>
-      </label>
-      <div class="row">
-        <button id="dash-refresh-btn" class="ghost" type="button">🔄 지금 새로고침</button>
-      </div>
-      <div id="dash-list" class="dash-list"></div>
-    </section>
+        <label>
+          안경 화면 자동 비우기
+          <select id="set-auto-clear">
+            <option value="0">끄기</option>
+            <option value="15">15초</option>
+            <option value="30">30초 (기본)</option>
+            <option value="60">1분</option>
+          </select>
+          <small>
+            답이 안경에 뜬 뒤 이 시간이 지나면 안경 화면을 비웁니다. 폰의 답변과 대화는 그대로 남아요. 대쉬보드를
+            끄면 안경 다리를 두 번 톡 해서 이 답을 다시 볼 수 있고, 켜져 있으면 두 번 톡은 대쉬보드를 접고 폅니다.
+            넘겨 보는 동안에는 시간이 다시 시작됩니다.
+          </small>
+        </label>
+        <div class="row">
+          <button id="clear-lens-btn" class="ghost" type="button">🧹 지금 안경 비우기</button>
+        </div>
+      </section>
 
-    <section class="card notify">
-      <div class="row between">
-        <h2>💬 중요 알림 받기</h2>
-        <span id="notify-note" class="note inline"></span>
-      </div>
-      <label class="check">
-        <input id="set-notify" type="checkbox" /> <span>MacroDroid 알림을 안경에 띄우기</span>
-      </label>
-      <label>
-        알림 토큰 (이 기기만의 비밀)
-        <span class="field">
-          <input id="notify-token" type="text" readonly autocomplete="off" spellcheck="false" />
-          <button id="notify-copy-btn" class="link" type="button">URL 복사</button>
-        </span>
-        <small>
-          이 토큰을 아는 사람만 이 안경에 알림을 보낼 수 있어요. 길고 무작위로 만들어지며, 밖에 보였다면 <b>새 토큰 만들기</b>로
-          바꿔 주세요(예전 주소는 바로 멈춰요).
-        </small>
-      </label>
-      <label>
-        MacroDroid에 넣을 주소
-        <input id="notify-url" type="text" readonly autocomplete="off" spellcheck="false" />
-        <small>
-          MacroDroid의 <b>HTTP 요청</b>에 이 주소를 넣고 <code>&amp;title=제목&amp;text=내용&amp;app=카카오톡</code>을 더하거나,
-          본문(JSON <code>{ "title", "text", "app" }</code>)으로 보내면 돼요. 이 화면이 켜져 있는 동안만 확인하고,
-          알림이 오면 안경에 잠깐 떴다가 대쉬보드로 돌아가요.
-        </small>
-      </label>
-      <label>
-        안경에 보이는 시간
-        <select id="set-notify-sec">
-          <option value="5">5초 (기본)</option>
-          <option value="8">8초</option>
-          <option value="12">12초</option>
-        </select>
-      </label>
-      <div class="row">
-        <button id="notify-new-token-btn" class="ghost" type="button">🔑 새 토큰 만들기</button>
-      </div>
-      <div id="notify-list" class="notify-list"></div>
-    </section>
+      <section class="card dash">
+        <div class="row between">
+          <h2>📈 주식 · 환율 대쉬보드</h2>
+          <span id="dash-note" class="note inline"></span>
+        </div>
+        <label>
+          대쉬보드 모양
+          <select id="set-dash-mode">
+            <option value="cols2">좌우 2칸 (시계·환율 | 종목)</option>
+          </select>
+          <small>
+            <b>좌우 2칸</b>은 왼쪽에 시각·날짜·날씨·환율, 오른쪽에 종목이 떠요. <b>슬림 3줄</b>은 시각·날씨·환율과
+            종목 두 줄만 위(또는 아래)에 띄워 시야를 거의 가리지 않아요. 대기 화면에서 안경 다리를 <b>두 번 톡</b>하면
+            잠깐 완전히 접을 수 있어요.
+          </small>
+        </label>
+        <div class="stock-editor">
+          <div class="stock-head">
+            <span>내 종목</span>
+            <small>이름이나 코드만 넣으면 알아서 찾아요 (삼성전자 · 005930 · NVDA)</small>
+          </div>
+          <div id="stock-rows" class="stock-rows"></div>
+          <button id="stock-add-btn" class="ghost" type="button">＋ 종목 추가</button>
+          <small>
+            줄마다 <b>이름 · 평단가</b>를 넣고, 필요 없으면 ✕로 지워요. <b>평단가</b>를 넣으면 내 수익률도 함께 떠요
+            (한국 주식은 원, 미국 주식은 달러). 평단은 <b>이 기기에만</b> 저장되고 중계 서버로 가지 않아요 — 종목 이름만 보내요.
+          </small>
+        </div>
+        <label>
+          대쉬보드 날씨 도시
+          <input id="set-dash-city" type="text" autocomplete="off" placeholder="다낭" />
+          <small>무료 Open-Meteo로 지금 날씨를 한 줄에 보여 줘요. 비우면 다낭이에요.</small>
+        </label>
+        <div class="row">
+          <button id="dash-refresh-btn" class="ghost" type="button">🔄 지금 새로고침</button>
+        </div>
+        <div id="dash-list" class="dash-list"></div>
+      </section>
 
-    <section class="card location">
-      <div class="row between">
-        <h2>📍 지금 있는 곳</h2>
-        <span id="loc-note" class="note inline">위치 미연결</span>
-      </div>
-      <label>
-        MacroDroid에 넣을 위치 주소 (선택)
-        <span class="field">
-          <input id="loc-url" type="text" readonly autocomplete="off" spellcheck="false" />
-          <button id="loc-copy-btn" class="link" type="button">URL 복사</button>
-        </span>
+      <section class="card notify">
+        <div class="row between">
+          <h2>💬 중요 알림 받기</h2>
+          <span id="notify-note" class="note inline"></span>
+        </div>
+        <label class="check">
+          <input id="set-notify" type="checkbox" /> <span>MacroDroid 알림을 안경에 띄우기</span>
+        </label>
+        <label>
+          알림 토큰 (이 기기만의 비밀)
+          <span class="field">
+            <input id="notify-token" type="text" readonly autocomplete="off" spellcheck="false" />
+            <button id="notify-copy-btn" class="link" type="button">URL 복사</button>
+          </span>
+          <small>
+            이 토큰을 아는 사람만 이 안경에 알림을 보낼 수 있어요. 길고 무작위로 만들어지며, 밖에 보였다면 <b>새 토큰 만들기</b>로
+            바꿔 주세요(예전 주소는 바로 멈춰요). 사진 중계도 같은 토큰을 써요(아래 📷 사진 탭).
+          </small>
+        </label>
+        <label>
+          MacroDroid에 넣을 주소
+          <input id="notify-url" type="text" readonly autocomplete="off" spellcheck="false" />
+          <small>
+            MacroDroid의 <b>HTTP 요청</b>에 이 주소를 넣고 <code>&amp;title=제목&amp;text=내용&amp;app=카카오톡</code>을 더하거나,
+            본문(JSON <code>{ "title", "text", "app" }</code>)으로 보내면 돼요. 이 화면이 켜져 있는 동안만 확인하고,
+            알림이 오면 안경에 잠깐 떴다가 대쉬보드로 돌아가요.
+          </small>
+        </label>
+        <label>
+          안경에 보이는 시간
+          <select id="set-notify-sec">
+            <option value="5">5초 (기본)</option>
+            <option value="8">8초</option>
+            <option value="12">12초</option>
+          </select>
+        </label>
+        <div class="row">
+          <button id="notify-new-token-btn" class="ghost" type="button">🔑 새 토큰 만들기</button>
+        </div>
+        <div id="notify-list" class="notify-list"></div>
+      </section>
+
+      <section class="card location">
+        <div class="row between">
+          <h2>📍 지금 있는 곳</h2>
+          <span id="loc-note" class="note inline">위치 미연결</span>
+        </div>
+        <label>
+          MacroDroid에 넣을 위치 주소 (선택)
+          <span class="field">
+            <input id="loc-url" type="text" readonly autocomplete="off" spellcheck="false" />
+            <button id="loc-copy-btn" class="link" type="button">URL 복사</button>
+          </span>
+          <small>
+            “근처 쌀국수 맛집”, “여기 날씨”처럼 물으면 이 위치로 답해요. 폰 GPS는 되면 그대로 쓰고, Even 앱에서는
+            MacroDroid가 보낸 위치를 씁니다. MacroDroid <b>HTTP 요청</b>에 위 주소를 그대로 넣고 하루에 몇 번
+            (예: 화면 켜질 때·30분마다) 실행하면 돼요. <code>[last_loc_lat]</code>·<code>[last_loc_long]</code>은
+            MacroDroid가 채우는 위치 값이에요. 설정하지 않아도 동네 이름을 말하면(“미케비치 근처”) 알아들어요.
+          </small>
+        </label>
+        <div class="row">
+          <button id="loc-refresh-btn" class="ghost" type="button">🔄 지금 위치 확인</button>
+        </div>
+        <small>보낸 좌표는 중계 서버에 24시간만 보관되고, 답을 만들 때만 쓰여요. 동네 이름은 OpenStreetMap에서 한 번만 찾습니다.</small>
+      </section>
+
+      <section class="card voice">
+        <h2>이어폰으로 듣기</h2>
+        <label class="check">
+          <input id="set-tts" type="checkbox" checked /> <span>답변을 이어폰으로 읽어 주기</span>
+        </label>
+        <label class="rate">
+          읽기 속도
+          <input id="set-tts-rate" type="range" min="0.6" max="1.5" step="0.05" />
+        </label>
+        <div class="row">
+          <button id="tts-test-btn" class="ghost" type="button">🔊 소리 테스트</button>
+        </div>
+        <p id="tts-note" class="note"></p>
         <small>
-          “근처 쌀국수 맛집”, “여기 날씨”처럼 물으면 이 위치로 답해요. 폰 GPS는 되면 그대로 쓰고, Even 앱에서는
-          MacroDroid가 보낸 위치를 씁니다. MacroDroid <b>HTTP 요청</b>에 위 주소를 그대로 넣고 하루에 몇 번
-          (예: 화면 켜질 때·30분마다) 실행하면 돼요. <code>[last_loc_lat]</code>·<code>[last_loc_long]</code>은
-          MacroDroid가 채우는 위치 값이에요. 설정하지 않아도 동네 이름을 말하면(“미케비치 근처”) 알아들어요.
+          Even 앱 화면에는 음성 엔진이 없어, 아래 <b>MacroDroid 이어폰 읽기 웹훅</b> 주소를 넣으면 폰의 음성으로
+          답을 읽어요. 안경(또는 R1 링)을 <b>두 번</b> 톡 누르면 이어폰 답변이 멈춥니다.
         </small>
-      </label>
-      <div class="row">
-        <button id="loc-refresh-btn" class="ghost" type="button">🔄 지금 위치 확인</button>
-      </div>
-      <small>보낸 좌표는 중계 서버에 24시간만 보관되고, 답을 만들 때만 쓰여요. 동네 이름은 OpenStreetMap에서 한 번만 찾습니다.</small>
-    </section>
+      </section>
 
-    <section class="card voice">
-      <h2>이어폰으로 듣기</h2>
-      <label class="check">
-        <input id="set-tts" type="checkbox" checked /> <span>답변을 이어폰으로 읽어 주기</span>
-      </label>
-      <label class="rate">
-        읽기 속도
-        <input id="set-tts-rate" type="range" min="0.6" max="1.5" step="0.05" />
-      </label>
-      <div class="row">
-        <button id="tts-test-btn" class="ghost" type="button">🔊 소리 테스트</button>
-      </div>
-      <p id="tts-note" class="note"></p>
-      <small>
-        Even 앱 화면에는 음성 엔진이 없어, 아래 <b>MacroDroid 이어폰 읽기 웹훅</b> 주소를 넣으면 폰의 음성으로
-        답을 읽어요. 안경(또는 R1 링)을 <b>두 번</b> 톡 누르면 이어폰 답변이 멈춥니다.
-      </small>
-    </section>
+      <section class="card convo">
+        <div class="row between">
+          <h2>대화</h2>
+          <button id="clear-btn" class="link" type="button">새 대화</button>
+        </div>
+        <div id="log" aria-live="polite"></div>
+        <p class="note">앞의 몇 마디를 기억해요. “그럼 2번은?”처럼 이어서 물어도 알아듣습니다.</p>
+      </section>
+    </div>
 
-    <section class="card convo">
-      <div class="row between">
-        <h2>대화</h2>
-        <button id="clear-btn" class="link" type="button">새 대화</button>
-      </div>
-      <div id="log" aria-live="polite"></div>
-      <p class="note">앞의 몇 마디를 기억해요. “그럼 2번은?”처럼 이어서 물어도 알아듣습니다.</p>
-    </section>
+    <!-- ── 📷 사진 ──────────────────────────────────────────────────────── -->
+    <div id="panel-photo" class="panel" data-mode="photo" hidden>
+      <section class="card photo">
+        <div class="row between">
+          <h2>📷 사진 도슨트</h2>
+          <span id="photo-note" class="note inline">대기 꺼짐</span>
+        </div>
+        <p class="note">
+          “이거 뭐야”, “이 메뉴판 봐줘”처럼 물으면 안경이 카메라를 받을 준비를 자동으로 켜요. 아래 버튼으로 직접 켜고,
+          MacroDroid가 찍어 올린 사진도 같은 방식으로 해설합니다.
+        </p>
+        <div class="row">
+          <button id="photo-wait-btn" class="ghost" type="button">📡 사진 대기 켜기 (2분)</button>
+          <button id="photo-cancel-btn" class="ghost" type="button">⏹ 대기 끄기</button>
+        </div>
+        <label class="file">
+          앨범에서 사진 고르기
+          <input id="photo-file" type="file" accept="image/*" />
+        </label>
+        <div id="photo-preview-box" class="photo-preview" hidden>
+          <img id="photo-preview" alt="해설한 사진" />
+        </div>
+        <label>
+          MacroDroid에 넣을 사진 중계 주소
+          <span class="field">
+            <input id="photo-url" type="text" readonly autocomplete="off" spellcheck="false" />
+            <button id="photo-copy-btn" class="link" type="button">URL 복사</button>
+          </span>
+          <small>
+            MacroDroid 매크로는 <b>HTTP 요청</b>으로 이 주소를 반복 실행해 <code>"1"</code>이 오면 카메라로 찍어
+            같은 주소의 <code>poll</code>·<code>photo</code> 규칙으로 올리면 돼요. 자세한 규칙은 README에 있어요.
+          </small>
+        </label>
+        <small id="photo-help" class="note"></small>
+      </section>
+    </div>
+
+    <!-- ── 📰 뉴스 ──────────────────────────────────────────────────────── -->
+    <div id="panel-news" class="panel" data-mode="news" hidden>
+      <section class="card news">
+        <div class="row between">
+          <h2>📰 뉴스</h2>
+          <span id="news-note" class="note inline">불러오는 중…</span>
+        </div>
+        <div id="news-cats" class="news-cats" role="group" aria-label="뉴스 분류"></div>
+        <div class="row">
+          <button id="news-lens-btn" class="ghost" type="button">👓 안경에 띄우기</button>
+          <button id="news-read-btn" class="ghost" type="button">🔊 이어폰으로 읽기</button>
+          <button id="news-refresh-btn" class="ghost" type="button">🔄 새로고침</button>
+        </div>
+        <div id="news-list" class="news-list"></div>
+        <small class="note">
+          헤드라인은 중계 서버가 구글 뉴스에서 받아 5분 동안 나눠 줘요. 기사를 누르면 안경에 요약이 뜨고 이어폰으로 읽어 드립니다.
+        </small>
+      </section>
+    </div>
+
+    <!-- ── 🎵 소리 ──────────────────────────────────────────────────────── -->
+    <div id="panel-sound" class="panel" data-mode="sound" hidden>
+      <section class="card sound">
+        <div class="row between">
+          <h2>🎵 주변 소리 알아듣기</h2>
+          <span id="sound-note" class="note inline">준비됐어요</span>
+        </div>
+        <button id="sound-btn" class="sound-btn" type="button" data-state="idle">
+          <span aria-hidden="true">🎧</span>
+          <b id="sound-label">6초 듣기</b>
+          <small id="sound-sub">지금 나오는 노래·외국어를 알아봐요</small>
+        </button>
+        <p id="sound-result" class="note"></p>
+        <small class="note">
+          Gemini 키가 있으면 소리를 그대로 모델에 보내 곡명·가수·언어를 알아내고, 없거나 막히면 Groq Whisper가
+          들은 말을 받아적어 Groq이 뜻을 풀어 줍니다. 6초 동안 조용히 안경(또는 폰)을 소리 쪽으로 향해 주세요.
+        </small>
+      </section>
+    </div>
 
     <details id="settings-box" class="card">
       <summary>설정 · 목소리 인식과 AI</summary>
@@ -324,6 +412,7 @@
           <small>
             <b>Gemini 4 Live</b>는 녹음→글자→질문 단계를 건너뛰고 말소리를 그대로 보내며, 답도 목소리로 바로
             들려줘요(1.1.4). 한도(429)나 연결 오류가 나면 그 말을 그대로 Groq·Gemini로 다시 물어 답해요.
+            사진 해설은 Gemini가 먼저 보고, 막히면 Groq이 봐요(1.2.0).
           </small>
         </label>
 
@@ -340,9 +429,9 @@
           <input id="set-web" type="checkbox" checked /> 실시간 검색 (날씨는 무료 Open-Meteo, 나머지는 Gemini 검색)
         </label>
         <p class="note">
-          날씨와 기온은 키도 한도도 없는 Open-Meteo에서 바로 찾아요. 뉴스·환율·영업시간처럼 나머지는
-          Gemini가 구글에서 찾고, Gemini 한도(429)나 지역 차단에 걸리면 Groq 검색이 이어받아요. 일반
-          질문은 그대로 Groq이 답합니다. 이 스위치를 끄면 실시간 자료를 전혀 쓰지 않아요.
+          날씨와 기온은 키도 한도도 없는 Open-Meteo에서 바로 찾아요. 뉴스·환율·영업시간·오늘의 사실처럼 확인이
+          필요한 질문은 Gemini가 구글에서 먼저 찾고, Gemini 한도(429)나 지역 차단에 걸리면 Groq 검색이 이어받아요.
+          일반 질문은 그대로 Groq이 답합니다. 이 스위치를 끄면 실시간 자료를 전혀 쓰지 않아요.
         </p>
 
         <div id="gemini-fields">
@@ -358,7 +447,10 @@
               />
               <button type="button" class="link key-toggle" data-for="set-key">보기</button>
             </span>
-            <small>구글 계정으로 <b>aistudio.google.com/apikey</b> 에서 무료로 받아요. Groq이 막힐 때의 예비용이에요.</small>
+            <small>
+              구글 계정으로 <b>aistudio.google.com/apikey</b> 에서 무료로 받아요. Groq이 막힐 때의 예비용이고,
+              1.2.0에서는 <b>사진 해설</b>과 <b>주변 소리 알아듣기</b>도 이 키로 해요.
+            </small>
           </label>
           <div class="row">
             <button id="check-btn" type="button" class="ghost">Gemini 키 확인</button>
@@ -381,6 +473,28 @@
             <option value="glasses">안경 마이크 (G2)</option>
           </select>
           <small>시끄러운 길에서는 휴대폰 마이크가 훨씬 잘 들려요. 바꾸면 다음 질문부터 적용됩니다.</small>
+        </label>
+
+        <label>
+          안경 한 번 톡 (안경 다리 · R1 링)
+          <select id="set-tap"></select>
+          <small>Even R1 링도 같은 동작이에요. 톡 한 번과 두 번은 서로 다른 신호라 섞이지 않아요.</small>
+        </label>
+
+        <label>
+          안경 두 번 톡
+          <select id="set-double-tap"></select>
+          <small>답을 읽는 중이면 어떤 설정이든 두 번 톡은 먼저 <b>정지</b>예요. 사진·뉴스·소리 탭에서는 그 탭의 동작이 먼저예요.</small>
+        </label>
+
+        <label>
+          사진 중계 토큰 (선택)
+          <input id="set-photo-token" type="text" autocomplete="off" spellcheck="false" placeholder="비우면 알림 토큰을 써요" />
+          <small>
+            📷 사진 대기와 MacroDroid 사진 매크로가 함께 쓰는 방 이름이에요. 비우면 이 기기의 알림 토큰(길고
+            무작위한 값)을 그대로 쓰니, 따로 정하지 않아도 안전해요. MacroDroid 매크로에 이미 다른 단어를
+            써 두었다면 여기에 같은 값을 넣으면 됩니다(6자 이상).
+          </small>
         </label>
 
         <label class="check">
@@ -410,10 +524,10 @@
         </label>
 
         <label>
-          시세 · 알림 중계 서버 (보통 그대로)
+          시세 · 알림 · 뉴스 중계 서버 (보통 그대로)
           <input id="set-relay" type="url" autocomplete="off" spellcheck="false" placeholder="https://txdenton.vercel.app/api/relay" />
           <small>
-            시세와 알림은 이 무료 중계 서버에서 받아요(직접 만든 Vercel 주소로 바꿀 수 있어요). 비우면 기본 주소를 써요. 이 주소로는
+            시세·알림·뉴스·사진은 이 무료 중계 서버에서 받아요(직접 만든 Vercel 주소로 바꿀 수 있어요). 비우면 기본 주소를 써요. 이 주소로는
             종목 이름과 알림 토큰만 가고, 평단·API 키는 가지 않아요.
           </small>
         </label>

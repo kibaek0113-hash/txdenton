@@ -719,3 +719,167 @@ input[type='range'] {
 [hidden] {
   display: none !important;
 }
+
+/* ── 🗂️ 네 모드 탭 (1.2.0) ─────────────────────────────────────────────── */
+.tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin: 0 0 4px;
+}
+
+.tab {
+  min-height: 46px;
+  padding: 8px 4px;
+  font-size: 14px;
+  border-radius: 12px;
+  background: #131817;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.tab[aria-selected='true'] {
+  background: #1f2b25;
+  border-color: var(--accent);
+  color: var(--text);
+  font-weight: 700;
+}
+
+#mode-hint {
+  margin: 0 0 12px;
+  display: block;
+  font-size: 12px;
+}
+
+.panel {
+  display: block;
+}
+
+/* 📷 사진 */
+.photo-preview {
+  margin-top: 10px;
+}
+
+.photo-preview img {
+  width: 100%;
+  border-radius: 10px;
+  display: block;
+}
+
+label.file {
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  gap: 8px;
+}
+
+label.file input[type='file'] {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* 📰 뉴스 */
+.news-cats {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.news-cats button {
+  min-height: 40px;
+  font-size: 14px;
+  background: #131817;
+  color: var(--muted);
+}
+
+.news-cats button[aria-pressed='true'] {
+  background: #1f2b25;
+  border-color: var(--accent);
+  color: var(--text);
+  font-weight: 700;
+}
+
+.news-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.news-row {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.news-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.news-row a {
+  color: var(--text);
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+.news-row a:hover {
+  color: var(--accent);
+}
+
+.news-row small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.news-row .news-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* 🎵 소리 */
+.sound-btn {
+  width: 100%;
+  min-height: 132px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-radius: 18px;
+  border: 1px solid #33503f;
+  background: #14211a;
+  font-size: 22px;
+}
+
+.sound-btn b {
+  font-size: 20px;
+}
+
+.sound-btn small {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.sound-btn[data-state='listening'] {
+  border-color: var(--warn);
+  background: #2a2313;
+}
+
+.sound-btn[data-state='thinking'] {
+  border-color: var(--accent);
+  opacity: 0.8;
+}
+
+#sound-result {
+  font-size: 14px;
+  color: var(--text);
+  white-space: pre-wrap;
+}

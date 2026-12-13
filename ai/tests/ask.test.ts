@@ -530,7 +530,7 @@ describe('real-time search (Gemini Google Search)', () => {
   it('keeps ordinary chat on Groq and out of Gemini', async () => {
     const { fn, calls } = makeFetch(() => chat(GOOD))
     const r = await askQuestion(
-      '모나리자 누가 그렸어?',
+      '재밌는 얘기 하나 해 줘',
       [],
       { ...DEFAULT_SETTINGS, groqKey: 'gsk', geminiKey: 'AIza' },
       fn,
@@ -540,6 +540,27 @@ describe('real-time search (Gemini Google Search)', () => {
     expect(r.searched).toBeFalsy()
     expect(calls).toHaveLength(1)
     expect(calls[0].url).toContain('api.groq.com')
+  })
+
+  it('looks up a curiosity question instead of answering from memory (1.2.0)', async () => {
+    // "누가·언제·얼마" is a fact the model may remember wrong: the search route
+    // goes first, exactly as it does for the weather.
+    const { fn, calls } = makeFetch((url) =>
+      url.includes('generativelanguage')
+        ? json({ candidates: [{ content: { parts: [{ text: GOOD }] } }] })
+        : chat(GOOD),
+    )
+    const r = await askQuestion(
+      '모나리자 누가 그렸어?',
+      [],
+      { ...DEFAULT_SETTINGS, groqKey: 'gsk', geminiKey: 'AIza' },
+      fn,
+      NOW,
+    )
+    expect(r.provider).toBe('gemini')
+    expect(r.searched).toBe(true)
+    expect(calls[0].url).toContain('generativelanguage')
+    expect(bodyOf(calls[0].init).tools).toEqual([GEMINI_SEARCH_TOOL])
   })
 
   it('still answers whenever the search route is blocked in Vietnam', async () => {

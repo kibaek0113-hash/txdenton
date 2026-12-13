@@ -6,8 +6,11 @@
 | 앱 | 하는 일 | 앱 주소 | 설치 파일 |
 | --- | --- | --- | --- |
 | **AI Lens Guide** (AI 카메라 도슨트) | 사진을 찍으면 렌즈에 요약, 이어폰에 해설 — 작품·명소·상품·문제·문서 | <https://kibaek0113-hash.github.io/txdenton/guide/> | <https://kibaek0113-hash.github.io/txdenton/guide/ai-lens-guide.ehpk> |
-| **Even AI Voice** (음성 AI 비서) | 안경 다리를 톡 누르고 물으면 렌즈에 짧은 답, 이어폰으로 읽어 줌 | <https://kibaek0113-hash.github.io/txdenton/ai/> | <https://kibaek0113-hash.github.io/txdenton/ai/even-ai-voice.ehpk> |
-| ↳ **Gemini 4 Live** (1.1.4) | 설정에서 고르면 녹음·받아쓰기 없이 말소리가 바로 모델로 가고 답이 목소리로 들림(한도·오류 시 Groq/Gemini 폴백) | — | — |
+| **Even AI Voice** (올인원 비서, **1.2.0**) | 안경 다리를 톡 누르고 물으면 렌즈에 짧은 답, 이어폰으로 읽어 줌 | <https://kibaek0113-hash.github.io/txdenton/ai/> | <https://kibaek0113-hash.github.io/txdenton/ai/even-ai-voice.ehpk> |
+| ↳ 🎙️ **비서** 탭 | 대화·날씨·맛집·환율·주식 대쉬보드·알림·길찾기·Gemini 4 Live(1.1.4) | — | — |
+| ↳ 📷 **사진** 탭 | “이거 뭐야” 하면 사진 중계 대기가 자동으로 켜지고, 사진이 오면 그 질문으로 해설·번역 | — | — |
+| ↳ 📰 **뉴스** 탭 | 중계 서버의 `action=news`로 주요 속보·경제·IT·사회 헤드라인 5개 → 안경 표시·이어폰 낭독 | — | — |
+| ↳ 🎵 **소리** 탭 | 주변 음악·외국어를 6초 듣고 Gemini 오디오(없으면 Groq Whisper)로 곡명·언어·뜻 | — | — |
 | **Even News** (한국어 뉴스) | 안경에 오늘의 헤드라인 5줄 — 쓸기로 고르고 톡으로 열면 제목+핵심 3줄, 두 번 톡이면 읽어 줌 | <https://kibaek0113-hash.github.io/txdenton/news/> | <https://kibaek0113-hash.github.io/txdenton/news/even-news.ehpk> |
 
 입구 페이지: <https://kibaek0113-hash.github.io/txdenton/>
@@ -165,6 +168,10 @@ curl -s "https://txdenton.vercel.app/api/relay?action=news&cat=economy" | head -
   Gemini 로만 전송됩니다. 날씨 질문은 말한 도시 이름만 무료 Open-Meteo 로 갑니다(키·계정 없음).
   Gemini 4 Live 모드(1.1.4)에서는 말소리가 녹음 파일로 남지 않고 생성형 언어 API 의 WebSocket 으로
   바로 흘러가며, 앱은 그 소리를 저장하지 않습니다.
+  1.2.0의 **사진** 탭은 찍은 사진을 중계 서버의 방(토큰으로만 열림, 180초 보관)에 잠깐 두었다가 받아
+  1280px JPEG로 줄여 Gemini 또는 Groq 에 한 번만 보내 해설을 받고, 사진 자체를 기기에 저장하지 않습니다.
+  **소리** 탭의 6초 WAV도 Gemini 또는 Groq 에 한 번만 가고 기기에 남지 않습니다. **뉴스** 탭은 공개
+  헤드라인만 중계 서버에서 받으며(토큰 불필요, 읽은 기록 없음) 어떤 계정 데이터도 보내지 않습니다.
 - **Even News** — 헤드라인은 이 저장소의 중계 서버(`action=news`, 공개 기사만)를 거쳐 구글 뉴스에서
   옵니다. 중계가 응답하지 않으면 앱이 공개 CORS 프록시로 같은 피드를 한 번 더 받아옵니다. AI 요약 키를
   넣었을 때만 제목과 관련 헤드라인이 Groq 또는 Gemini 로 가고, 읽기는 MacroDroid 웹훅(직접 넣은 주소)으로만
