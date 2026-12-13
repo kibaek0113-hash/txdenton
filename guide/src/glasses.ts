@@ -26,12 +26,24 @@ export const BODY_ID = 2
 export const BODY_NAME = 'body'
 
 /**
- * A tap on the temple, a tap on the R1 ring, and (on firmware that sends it) a
- * double tap all arrive here. A tap turns the lens page (or is the shutter), a
- * double tap is 정지: it stops the narration in the earphones, and in the Even
- * app it makes the app post __STOP__ to the MacroDroid webhook.
+ * A tap on the temple, a tap on the R1 ring, a swipe, and (on firmware that
+ * sends it) a double tap all arrive here. A tap while the camera is live is the
+ * shutter, while the relay waits it buys more time, and otherwise it keeps the
+ * explanation up; a swipe scrolls the lens; a double tap is 정지 — it stops the
+ * narration in the earphones, and in the Even app it makes the app post
+ * __STOP__ to the MacroDroid webhook.
  */
-export type GlassesInput = 'tap' | 'doubleTap' | 'foregroundExit' | 'foregroundEnter'
+export type GlassesInput =
+  | 'tap'
+  | 'doubleTap'
+  | 'scrollUp'
+  | 'scrollDown'
+  | 'foregroundExit'
+  | 'foregroundEnter'
+// 'scrollUp' / 'scrollDown'  a swipe on the temple or the R1 ring: the glasses
+//                  firmware scrolls the explanation itself (1.0.5); the event
+//                  marks the top / bottom edge so the lens stays up while read
+// 'foregroundExit' / 'foregroundEnter'  the app leaving / returning to screen
 
 export interface Glasses {
   readonly isReal: boolean
@@ -103,8 +115,8 @@ function pageLayout(status: string, body: string) {
         containerID: BODY_ID,
         containerName: BODY_NAME,
         content: body,
-        // Taps land here so the wearer can turn the page (or take the shot)
-        // with the temple or the ring.
+        // Events land here so the wearer can scroll the explanation, take the
+        // shot or stop the reading with the temple or the ring.
         isEventCapture: 1,
       }),
     ],
@@ -113,6 +125,10 @@ function pageLayout(status: string, body: string) {
 
 function classify(eventType: OsEventTypeList | undefined, present: boolean): GlassesInput | null {
   if (!present) return null
+  // A swipe arrives as its own event type, from the text container or as a
+  // system event (R1 ring) — both are read here (1.0.5).
+  if (eventType === OsEventTypeList.SCROLL_TOP_EVENT) return 'scrollUp'
+  if (eventType === OsEventTypeList.SCROLL_BOTTOM_EVENT) return 'scrollDown'
   // On hardware a plain tap can arrive with eventType undefined (CLICK_EVENT = 0).
   if (eventType === undefined || eventType === OsEventTypeList.CLICK_EVENT) return 'tap'
   if (eventType === OsEventTypeList.DOUBLE_CLICK_EVENT) return 'doubleTap'
@@ -123,15 +139,35 @@ function classify(eventType: OsEventTypeList | undefined, present: boolean): Gla
 
 /**
  * The same mapping, named for tests: one tap is one event and a double tap is a
- * separate one, so 정지 on a double tap can never eat a page turn.
+ * separate one, so 정지 on a double tap can never eat a shutter press.
  */
 export const classifyInput = classify
+
+/**
+ * One scroll event per swipe. The firmware can repeat a scroll event in a burst
+ * at the start or end of the text, and one long swipe can arrive as two events;
+ * without this a single swipe could count as several readings. 250 ms is shorter
+ * than any two deliberate swipes.
+ */
+export const SCROLL_COOLDOWN_MS = 250
+
+/** A gate that lets one scroll through per `ms`, and drops the rest of a burst. */
+export function createScrollGate(ms = SCROLL_COOLDOWN_MS): (now?: number) => boolean {
+  let last = Number.NEGATIVE_INFINITY
+  return (now = Date.now()) => {
+    if (now - last < ms) return false
+    last = now
+    return true
+  }
+}
 
 export class RealGlasses implements Glasses {
   readonly isReal = true
   private serial = makeQueue()
   private inputCbs: ((i: GlassesInput) => void)[] = []
   private created = false
+  /** One scroll event per swipe, however the firmware bursts it. */
+  private allowScroll = createScrollGate()
 
   constructor(private bridge: EvenAppBridge) {
     bridge.onEvenHubEvent((event) => {
@@ -139,7 +175,9 @@ export class RealGlasses implements Glasses {
         classify(event.textEvent?.eventType, !!event.textEvent) ??
         classify(event.sysEvent?.eventType, !!event.sysEvent) ??
         classify(event.listEvent?.eventType, !!event.listEvent)
-      if (input) for (const cb of this.inputCbs) cb(input)
+      if (!input) return
+      if ((input === 'scrollUp' || input === 'scrollDown') && !this.allowScroll()) return
+      for (const cb of this.inputCbs) cb(input)
     })
   }
 
@@ -224,6 +262,13 @@ class PreviewGlasses implements Glasses {
     const lens = document.getElementById('lens-preview')
     lens?.addEventListener('click', () => this.inputCbs.forEach((cb) => cb('tap')))
     lens?.addEventListener('dblclick', () => this.inputCbs.forEach((cb) => cb('doubleTap')))
+    // A mouse/trackpad wheel stands in for the temple (or R1 ring) swipe.
+    const allowScroll = createScrollGate()
+    lens?.addEventListener('wheel', (e) => {
+      if (!e.deltaY || !allowScroll()) return
+      const input: GlassesInput = e.deltaY > 0 ? 'scrollDown' : 'scrollUp'
+      this.inputCbs.forEach((cb) => cb(input))
+    })
     return true
   }
 

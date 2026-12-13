@@ -1,9 +1,15 @@
-// Builds what the wearer reads on the 576×288 green lens: a title line and a few
-// short lines, wrapped to the lens width and split into pages that a temple tap
-// turns. Pure logic — the width function is passed in, so tests can use a fake.
+// Builds what the wearer reads on the 576×288 green lens: a title, the summary
+// lines and — from 1.0.5 — the whole explanation in one overflowing
+// TextContainer, so Even G2 scrolls it natively when the temple is swiped.
+// Pure logic — the width function is passed in, so tests can use a fake.
 //
-// The narration never goes on the lens. The lens is for a glance; the earphones
-// carry the talk.
+// The firmware only scrolls text it has to: the content must be taller than the
+// container. Splitting the answer into one-screen pages (1.0.4 and before) left
+// nothing to scroll, so the glasses neither scrolled nor sent the SCROLL_*
+// events that keep the lens up while it is read.
+//
+// The narration still never goes on the lens. The earphones carry the talk; the
+// lens carries what can be read at a glance, and scrolls for the rest.
 
 import type { GuideKind } from './vision'
 
@@ -12,6 +18,8 @@ export interface LensDoc {
   title: string
   /** Summary lines without bullet characters; the lens adds them. */
   lines: string[]
+  /** The full explanation, shown after the lines when there is one. */
+  detail?: string
 }
 
 export interface LensGeometry {
@@ -116,6 +124,8 @@ function charChunks(word: string, width: number, measure: (t: string) => number)
 export function bulletLines(
   text: string,
   geo: Pick<LensGeometry, 'maxWidth' | 'measure'>,
+  /** How many lens lines one fact may take; Infinity keeps all of it. */
+  limit = MAX_LINE_LINES,
 ): string[] {
   const clean = tidy(sanitizeLensText(text))
   if (!clean) return []
@@ -155,8 +165,8 @@ export function bulletLines(
   }
   flush()
   // A fact that still runs longer than its budget is cut: the phone has the rest.
-  if (lines.length > MAX_LINE_LINES) {
-    const kept = lines.slice(0, MAX_LINE_LINES)
+  if (lines.length > limit) {
+    const kept = lines.slice(0, limit)
     const last = kept.length - 1
     let tail = kept[last]
     while (tail && geo.measure(`${tail}…`) > geo.maxWidth) {
@@ -170,7 +180,7 @@ export function bulletLines(
 
 const LEAD = /^[\s·•*\-–—]+/
 
-/** The lens document for one answer: title plus bulleted facts. */
+/** The lens document for one answer: title, bulleted facts and the explanation. */
 export function buildLensDoc(answer: {
   title: string
   summary: string[]
@@ -181,16 +191,66 @@ export function buildLensDoc(answer: {
   const lines = answer.summary
     .map((l) => tidy(sanitizeLensText(l.replace(LEAD, ''))))
     .filter(Boolean)
-  if (lines.length) return { title, lines }
+  const detail = tidy(sanitizeLensText(answer.detail ?? ''))
+  // The explanation follows the short facts: the lens body scrolls now, so the
+  // wearer can read on past the summary instead of finding it only on the phone.
+  if (lines.length) return detail ? { title, lines, detail } : { title, lines }
   // A model that answered in prose still gets something on the lens: the first
-  // sentences of its explanation become the lines.
-  const prose = (answer.detail ?? '')
+  // sentences of its explanation become the lines (and the detail is then not
+  // repeated underneath them).
+  const prose = detail
     .split(/\n\s*\n/)
     .flatMap((p) => p.split(/(?<=[.!?。])\s+/))
     .map((s) => tidy(s.replace(LEAD, '')))
     .filter(Boolean)
     .slice(0, 4)
   return { title, lines: prose }
+}
+
+/**
+ * The most characters one lens body may carry. The SDK's `TextContainerUpgrade`
+ * accepts 2000 and `CreateStartUpPageContainer` 1000, so a body kept under 950
+ * is safe on both paths (1.0.5).
+ */
+export const LENS_TEXT_MAX = 950
+
+/** Cuts a body to `maxChars` at a line break, ending the last line with “…”. */
+export function clampLensText(text: string, maxChars = LENS_TEXT_MAX): string {
+  if (text.length <= maxChars) return text
+  const room = Math.max(1, maxChars - 1)
+  const cut = text.slice(0, room)
+  const at = cut.lastIndexOf('\n')
+  // Prefer a whole line; fall back to the raw cut for one very long line.
+  const kept = (at > room / 2 ? cut.slice(0, at) : cut).trimEnd()
+  return `${kept}…`
+}
+
+/**
+ * The whole explanation as one lens body: the title, every summary line, then
+ * the full text, each pre-wrapped to the lens width (560 px of the 576 px
+ * screen once the padding is off). Sent as one piece into the TextContainer so
+ * its content is taller than the container and Even G2 scrolls it itself on a
+ * temple swipe (1.0.5).
+ */
+export function buildFullLensText(
+  doc: LensDoc,
+  geo: Pick<LensGeometry, 'maxWidth' | 'measure'>,
+  maxChars = LENS_TEXT_MAX,
+): string {
+  const blocks: string[] = []
+  const titleLines = doc.title ? wrap(doc.title, geo.maxWidth, geo.measure) : []
+  if (titleLines.length) blocks.push(titleLines.join('\n'))
+  const body: string[] = []
+  for (const line of doc.lines) body.push(...bulletLines(line, geo, Number.POSITIVE_INFINITY))
+  if (body.length) blocks.push(body.join('\n'))
+  const detail = tidy(sanitizeLensText(doc.detail ?? ''))
+  if (detail) {
+    const detailLines = detail
+      .split('\n')
+      .flatMap((p) => wrap(p, geo.maxWidth, geo.measure))
+    if (detailLines.length) blocks.push(detailLines.join('\n'))
+  }
+  return clampLensText(blocks.join('\n\n'), maxChars)
 }
 
 /**

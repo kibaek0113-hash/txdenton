@@ -2,7 +2,7 @@
   "package_id": "com.gyeongmindamu.ailensguide",
   "edition": "202601",
   "name": "AI Lens Guide",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [

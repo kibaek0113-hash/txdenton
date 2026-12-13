@@ -19,7 +19,9 @@ const gl = vi.hoisted(() => ({
   status: '',
   body: '',
   created: 0,
-  inputs: [] as ((input: 'tap' | 'doubleTap' | 'foregroundExit' | 'foregroundEnter') => void)[],
+  /** How many times the body was written: a swipe must not repaint it. */
+  bodyWrites: 0,
+  inputs: [] as ((input: 'tap' | 'doubleTap' | 'scrollUp' | 'scrollDown' | 'foregroundExit' | 'foregroundEnter') => void)[],
   storage: new Map<string, string>(),
 }))
 
@@ -59,6 +61,7 @@ vi.mock('../src/glasses', async (importOriginal) => {
         gl.created += 1
         gl.status = status
         gl.body = body
+        gl.bodyWrites += 1
         return true
       },
       setStatus: async (text: string) => {
@@ -66,8 +69,9 @@ vi.mock('../src/glasses', async (importOriginal) => {
       },
       setBody: async (text: string) => {
         gl.body = text
+        gl.bodyWrites += 1
       },
-      onInput: (cb: (input: 'tap' | 'doubleTap' | 'foregroundExit' | 'foregroundEnter') => void) => {
+      onInput: (cb: (input: 'tap' | 'doubleTap' | 'scrollUp' | 'scrollDown' | 'foregroundExit' | 'foregroundEnter') => void) => {
         gl.inputs.push(cb)
       },
       exit: async () => {},
@@ -211,11 +215,19 @@ describe('a photo becomes an explanation', () => {
     expect(settings.mode).toBe(saved.mode)
   })
 
-  it('puts the title and the facts on the lens, paged', async () => {
+  it('puts the title, every fact and the explanation on the lens as one body (1.0.5)', async () => {
+    // One piece, not one-screen pages: the container overflows, so Even G2 has
+    // something to scroll on a temple swipe.
     expect(gl.body.split('\n')[0]).toBe('모나리자 · 레오나르도 다 빈치')
     expect(gl.body).toContain('· 1503~1519년 작품')
-    // Ten facts plus a title cannot fit nine lines, so the status shows a page.
-    expect(gl.status).toMatch(/1\/2/)
+    expect(gl.body).toContain('· 세계에서 가장 유명한 초상화')
+    expect(gl.body).toContain('공기 원근법')
+    expect(gl.body.split('\n').length).toBeGreaterThan(9)
+    expect(gl.body.length).toBeLessThanOrEqual(950)
+    expect(gl.status).toContain('도슨트')
+    expect(gl.status).toContain('쓸기: 스크롤')
+    // There is no page left to turn, so no page indicator either.
+    expect(gl.status).not.toMatch(/\d\/\d/)
   })
 
   it('fills the phone card with the same explanation', () => {
@@ -239,12 +251,27 @@ describe('a photo becomes an explanation', () => {
     expect(spoken[0].text).toContain('모나리자')
   })
 
-  it('turns the lens page on a temple tap', async () => {
-    const before = gl.body
+  it('leaves the scrolling to the glasses on a swipe (1.0.5)', async () => {
+    const body = gl.body
+    const writes = gl.bodyWrites
+    for (const cb of gl.inputs) cb('scrollDown')
+    await flush()
+    for (const cb of gl.inputs) cb('scrollUp')
+    await flush()
+    // The firmware scrolls the same body: nothing is repainted, so the scroll
+    // position cannot jump back to the top.
+    expect(gl.bodyWrites).toBe(writes)
+    expect(gl.body).toBe(body)
+  })
+
+  it('keeps the explanation up on a temple tap instead of turning a page', async () => {
+    const body = gl.body
+    const writes = gl.bodyWrites
     for (const cb of gl.inputs) cb('tap')
     await flush()
-    expect(gl.body).not.toBe(before)
-    expect(gl.status).toMatch(/2\/2/)
+    expect(gl.body).toBe(body)
+    expect(gl.bodyWrites).toBe(writes)
+    expect(document.querySelector<HTMLElement>('#result-card')?.hidden).toBe(false)
   })
 
   it('stops the narration on a double tap instead of reading it again (1.0.4)', async () => {
@@ -260,11 +287,13 @@ describe('a photo becomes an explanation', () => {
     expect(document.querySelector('#replay-btn')?.textContent).toContain('다시 듣기')
     expect(document.querySelector<HTMLButtonElement>('#replay-btn')?.disabled).toBe(false)
 
-    // 정지 took the double tap only: one tap still turns the lens page.
-    const shown = gl.status
+    // 정지 took the double tap only: a temple tap with the same explanation on
+    // the lens keeps it up (there is no page to turn any more).
+    const shown = gl.body
     for (const cb of gl.inputs) cb('tap')
     await flush()
-    expect(gl.status).not.toBe(shown)
+    expect(gl.body).toBe(shown)
+    expect(gl.status).not.toMatch(/\d\/\d/)
   })
 })
 
@@ -536,10 +565,12 @@ describe('🗣️ 음성 엔진이 없는 화면 + MacroDroid 웹훅 (1.0.4)', (
     expect(tappedStop.url).toBe(hook)
     expect(tappedStop.method).toBe('POST')
 
-    // ...and a single tap still turns the page: the stop gesture did not eat it.
-    const shown = gl.status
+    // ...and a single tap is not swallowed by the stop gesture: the explanation
+    // stays on the lens, and the status is the answer's, not "정지".
+    const shown = gl.body
     for (const cb of gl.inputs) cb('tap')
     await flush()
-    expect(gl.status).not.toBe(shown)
+    expect(gl.body).toBe(shown)
+    expect(gl.status).toContain('쓸기: 스크롤')
   }, 40_000)
 })

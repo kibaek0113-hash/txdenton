@@ -4,9 +4,12 @@ import { bodyGeometry } from '../src/glasses'
 import {
   EMPTY_LENS,
   HANG,
+  LENS_TEXT_MAX,
   MAX_TITLE_LINES,
   bulletLines,
+  buildFullLensText,
   buildLensDoc,
+  clampLensText,
   lensPages,
   lensStatus,
   pageTag,
@@ -135,6 +138,84 @@ describe('buildLensDoc', () => {
     const doc = buildLensDoc({ title: '🍜 쌀국수', summary: ['🇻🇳 베트남 국수'] })
     expect(doc.title).toBe('쌀국수')
     expect(doc.lines[0]).toBe('베트남 국수')
+  })
+
+  it('keeps the explanation behind the lines so the lens can scroll it (1.0.5)', () => {
+    const doc = buildLensDoc({
+      title: '모나리자',
+      summary: ['1503~1519년 작품'],
+      detail: '레오나르도 다 빈치가 그린 초상화입니다.\n\n배경의 공기 원근법이 유명합니다.',
+    })
+    expect(doc.lines).toEqual(['1503~1519년 작품'])
+    expect(doc.detail).toContain('공기 원근법')
+  })
+})
+
+describe('buildFullLensText (1.0.5)', () => {
+  it('sends the title, every fact and the explanation as one body', () => {
+    const doc = buildLensDoc({
+      title: '모나리자 · 레오나르도 다 빈치',
+      summary: ['1503~1519년 작품', '루브르 박물관 소장'],
+      detail: '레오나르도 다 빈치가 그린 초상화입니다.\n\n배경의 공기 원근법이 유명합니다.',
+    })
+    const text = buildFullLensText(doc, real())
+    expect(text.split('\n')[0]).toBe('모나리자 · 레오나르도 다 빈치')
+    expect(text).toContain('· 1503~1519년 작품')
+    expect(text).toContain('· 루브르 박물관 소장')
+    expect(text).toContain('공기 원근법')
+    // The short facts come before the explanation.
+    expect(text.indexOf('· 루브르')).toBeLessThan(text.indexOf('공기 원근법'))
+    // Every line fits the lens that 560 px leaves inside the padding.
+    for (const line of text.split('\n')) expect(getTextWidth(line)).toBeLessThanOrEqual(560)
+  })
+
+  it('keeps a long explanation whole enough to overflow the lens', () => {
+    const doc = buildLensDoc({
+      title: '에펠탑',
+      summary: Array.from({ length: 12 }, (_, i) => `${i + 1}번째 이야기입니다`),
+    })
+    const text = buildFullLensText(doc, real())
+    expect(text.split('\n').length).toBeGreaterThan(9)
+    expect(text).toContain('· 12번째 이야기입니다')
+    expect(text.length).toBeLessThanOrEqual(LENS_TEXT_MAX)
+  })
+
+  it('does not cut a long fact at three lens lines like a page does', () => {
+    const long = '가'.repeat(200) + ' 끝'
+    expect(bulletLines(long, real()).length).toBeLessThanOrEqual(3)
+    const text = buildFullLensText({ title: '', lines: [long] }, real())
+    expect(text).toContain('끝')
+    expect(text.split('\n').length).toBeGreaterThan(3)
+  })
+
+  it('stays under 950 characters, keeping whole lines and marking the cut', () => {
+    const doc = buildLensDoc({
+      title: '아주 긴 해설',
+      summary: Array.from({ length: 40 }, (_, i) => `아주 긴 줄 ${i + 1}번입니다`),
+      detail: '설명도 아주 깁니다. '.repeat(40),
+    })
+    const text = buildFullLensText(doc, real())
+    expect(text.length).toBeLessThanOrEqual(LENS_TEXT_MAX)
+    expect(LENS_TEXT_MAX).toBeLessThanOrEqual(950)
+    expect(text.endsWith('…')).toBe(true)
+    for (const line of text.split('\n')) expect(getTextWidth(line)).toBeLessThanOrEqual(560)
+  })
+
+  it('repeats no explanation when the model sent no summary lines', () => {
+    const doc = buildLensDoc({
+      title: '자판기',
+      summary: [],
+      detail: '커피와 음료를 파는 기계입니다. 동전과 카드를 받습니다.',
+    })
+    const text = buildFullLensText(doc, real())
+    expect(text.match(/커피와 음료를 파는 기계입니다/g)).toHaveLength(1)
+  })
+
+  it('is empty for an empty document, and clamps without a line break', () => {
+    expect(buildFullLensText({ title: '', lines: [] }, real())).toBe('')
+    const one = clampLensText('가'.repeat(1200), 100)
+    expect(one.length).toBe(100)
+    expect(one.endsWith('…')).toBe(true)
   })
 })
 

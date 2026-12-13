@@ -555,7 +555,13 @@ input[type='range'] {
 #lens-preview .lens-body {
   white-space: pre-wrap;
   flex: 1;
-  overflow: hidden;
+  /* The firmware scrolls an overflowing body; the preview does the same. */
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+#lens-preview .lens-body::-webkit-scrollbar {
+  display: none;
 }
 
 [hidden] {

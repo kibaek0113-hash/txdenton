@@ -3,7 +3,7 @@ import { AutoClearTimer } from './autoclear'
 import { startLiveCamera, liveCameraSupported, type LiveCamera } from './camera'
 import { bodyGeometry, connectGlasses } from './glasses'
 import { GuideHistory, newEntryId, type GuideEntry } from './history'
-import { EMPTY_LENS, buildLensDoc, lensPages, lensStatus, pageTag, pageText } from './lens'
+import { EMPTY_LENS, buildFullLensText, buildLensDoc, lensStatus } from './lens'
 import { modeInfo } from './modes'
 import { frameToDataUrl, photoToDataUrl } from './photo'
 import {
@@ -72,8 +72,7 @@ let settings = await loadSettings()
 const geo = bodyGeometry()
 const lensGeo = { maxWidth: geo.maxWidth, maxLines: geo.maxLines, measure: ui.lensGeometry().measure }
 
-let pages: string[] = [EMPTY_LENS]
-let pageIndex = 0
+let answerLensText = ''
 let lensStatusText = ''
 let lensBody = ''
 let busy = false
@@ -93,8 +92,6 @@ const autoClear = new AutoClearTimer(() => {
 async function clearLensToIdle(note = true): Promise<void> {
   autoClear.cancel()
   lastShown = null
-  pages = [EMPTY_LENS]
-  pageIndex = 0
   await showIdleLens()
   if (note && !busy) {
     ui.setCaptureStatus('대기', 'idle')
@@ -121,29 +118,36 @@ async function paintLens(statusText: string, body: string): Promise<void> {
 }
 
 function lensHeadline(extra?: string): string {
-  return lensStatus([modeInfo(settings.mode).tag, pageTag(pageIndex, pages.length), extra])
+  return lensStatus([modeInfo(settings.mode).tag, extra])
 }
 
-async function showPage(): Promise<void> {
-  await paintLens(lensHeadline(), pageText(pages, pageIndex))
+/**
+ * The explanation is one overflowing body (1.0.5), so Even G2 scrolls it itself
+ * on a temple swipe: there is no page to turn and no page indicator.
+ */
+async function showAnswerLens(): Promise<void> {
+  await paintLens(lensHeadline('쓸기: 스크롤'), answerLensText)
+  // Looking at the explanation (and every swipe that scrolls it) restarts the
+  // countdown to an empty lens.
+  if (lastShown) armAutoClear()
 }
 
 async function showIdleLens(): Promise<void> {
+  answerLensText = ''
   await paintLens(lensStatus([modeInfo(settings.mode).tag]), EMPTY_LENS)
 }
 
-function setPages(entry: GuideEntry): void {
-  const doc = buildLensDoc(entry)
-  pages = lensPages(doc, lensGeo)
-  pageIndex = 0
+function setAnswerText(entry: GuideEntry): void {
+  answerLensText = buildFullLensText(buildLensDoc(entry), lensGeo)
 }
 
-async function nextPage(): Promise<void> {
-  if (pages.length <= 1) return
-  pageIndex = (pageIndex + 1) % pages.length
-  await showPage()
-  // Reading the next page is fresh activity: give it the full time again.
-  if (lastShown) armAutoClear()
+/**
+ * A temple tap with an explanation on the lens keeps it up for another full
+ * countdown instead of turning a page (there is only the one scrollable body).
+ */
+function keepLensUp(): void {
+  if (!lastShown) return
+  armAutoClear()
 }
 
 // ── Voice ─────────────────────────────────────────────────────────────────
@@ -283,19 +287,18 @@ async function analyze(dataUrl: string): Promise<boolean> {
     history.add(entry)
     ui.renderHistory(history.list())
     ui.showResult(entry)
-    setPages(entry)
+    setAnswerText(entry)
     lastShown = entry
-    await showPage()
-    armAutoClear()
+    await showAnswerLens()
     ui.setCaptureStatus('완료', 'ok')
     ui.setCaptureNote(
       !speechAvailable()
         ? normalizeWebhookUrl(settings.ttsWebhookUrl)
-          ? '안경에 요약이 떴습니다. 해설은 MacroDroid 웹훅으로 이어폰에 읽어 줍니다. 안경 다리를 톡 누르면 다음 장입니다.'
-          : '안경에 요약이 떴습니다. 이 화면에서는 음성 읽기가 지원되지 않아 해설을 폰 텍스트와 안경으로 보여 드립니다. 안경 다리를 톡 누르면 다음 장입니다.'
+          ? '안경에 해설이 떴습니다. 해설은 MacroDroid 웹훅으로 이어폰에 읽어 줍니다. 안경테를 위아래로 쓸면 이어서 볼 수 있습니다.'
+          : '안경에 해설이 떴습니다. 이 화면에서는 음성 읽기가 지원되지 않아 해설을 폰 텍스트와 안경으로 보여 드립니다. 안경테를 위아래로 쓸면 이어서 볼 수 있습니다.'
         : settings.ttsOn
-          ? '안경에 요약이 떴습니다. 이어폰으로 해설을 읽습니다. 안경 다리를 톡 누르면 다음 장입니다.'
-          : '안경에 요약이 떴습니다. “해설 자동 읽기”를 켜면 이어폰으로 들을 수 있습니다.',
+          ? '안경에 해설이 떴습니다. 이어폰으로 해설을 읽습니다. 안경테를 위아래로 쓸면 이어서 볼 수 있습니다.'
+          : '안경에 해설이 떴습니다. “해설 자동 읽기”를 켜면 이어폰으로 들을 수 있습니다.',
     )
     ui.setStatus('ok', `완료 · ${result.provider === 'groq' ? 'Groq' : 'Gemini'} · ${modeInfo(settings.mode).tag}`)
     speakNarration(entry)
@@ -409,8 +412,8 @@ async function paintRelayWait(extra?: string): Promise<void> {
 
 async function restoreLens(): Promise<void> {
   if (lastShown) {
-    setPages(lastShown)
-    await showPage()
+    setAnswerText(lastShown)
+    await showAnswerLens()
   } else {
     await showIdleLens()
   }
@@ -499,7 +502,7 @@ async function pollRelayOnce(): Promise<void> {
       // The phone's own note is only replaced when the explanation arrived:
       // a failed one already said what went wrong.
       if (await analyze(dataUrl)) {
-        ui.setCaptureNote('중계로 받은 사진을 해설했습니다. 안경 다리를 톡 누르면 다음 장입니다.', 'ok')
+        ui.setCaptureNote('중계로 받은 사진을 해설했습니다. 안경테를 위아래로 쓸면 이어서 볼 수 있습니다.', 'ok')
       }
       return
     }
@@ -556,21 +559,29 @@ function onScreenShown(): void {
 // ── Glasses input ─────────────────────────────────────────────────────────
 glasses.onInput((input) => {
   if (input === 'tap') {
-    // While the room is open the temple buys more time instead of turning a
-    // page: the phone is in the pocket and this is the only control left.
+    // While the room is open the temple buys more time: the phone is in the
+    // pocket and this is the only control left.
     if (relayTimer) void extendRelayWait()
     // While the camera is live the temple is the shutter (that is the point of
-    // the live route); otherwise it turns the lens page.
+    // the live route); otherwise it keeps the explanation up for another full
+    // countdown — the body scrolls, so there is no page to turn (1.0.5).
     else if (liveOn) void shoot()
-    else void nextPage()
+    else keepLensUp()
   } else if (input === 'doubleTap') {
     // Double tap is 정지 (1.0.4, at the wearer's request): the narration is in
     // the earphones and the phone is out of reach, so one gesture cuts it —
     // locally, or by posting __STOP__ to MacroDroid in the Even app. It used to
     // read the last line again; that is now the phone's 다시 듣기 button.
-    // A single tap still turns the page: the two gestures arrive as their own
-    // events (DOUBLE_CLICK_EVENT vs CLICK_EVENT), so nothing is swallowed here.
+    // A single tap still works as its own event (CLICK_EVENT vs
+    // DOUBLE_CLICK_EVENT), so nothing is swallowed here.
     stopVoice()
+  } else if (input === 'scrollUp' || input === 'scrollDown') {
+    // A temple swipe (or the R1 ring) scrolls the overflowing body inside the
+    // glasses firmware (1.0.5); the lens is already showing it. The event only
+    // says the wearer is reading — and that they are at the top or the bottom —
+    // so the countdown to an empty lens starts over without a repaint that
+    // would jump the scroll position back to the start.
+    keepLensUp()
   } else if (input === 'foregroundExit') {
     onScreenHidden()
   } else if (input === 'foregroundEnter') {
@@ -608,7 +619,7 @@ function applySettings(next: Settings, note?: string): void {
 ui.mountUi(settings, glasses.isReal, {
   onMode: (mode) => {
     applySettings({ ...settings, mode })
-    if (!busy) void (lastShown ? showPage() : showIdleLens())
+    if (!busy) void (lastShown ? showAnswerLens() : showIdleLens())
   },
   onPrefs: (patch) => {
     applySettings({ ...settings, ...patch })
@@ -643,10 +654,9 @@ ui.mountUi(settings, glasses.isReal, {
   },
   onHistory: (entry) => {
     ui.showResult(entry)
-    setPages(entry)
+    setAnswerText(entry)
     lastShown = entry
-    void showPage()
-    armAutoClear()
+    void showAnswerLens()
     ui.setStatus('ok', `${modeInfo(entry.mode).tag} · ${entry.provider === 'groq' ? 'Groq' : 'Gemini'}`)
   },
   onClearHistory: () => {
@@ -656,8 +666,6 @@ ui.mountUi(settings, glasses.isReal, {
     history.clear()
     ui.renderHistory([])
     ui.clearResult()
-    pages = [EMPTY_LENS]
-    pageIndex = 0
     void showIdleLens()
   },
   onClearLens: () => {
