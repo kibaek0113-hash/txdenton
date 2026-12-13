@@ -156,6 +156,9 @@ async function fakeFetch(input: string | URL | Request): Promise<Response> {
     return body({ ok: true, hasPhoto: true, dataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==' })
   }
   if (url.includes('action=news')) return body({ ok: true, items: NEWS_ITEMS })
+  if (url.includes('action=quote')) {
+    return body({ ok: true, quotes: [], fx: { usdKrw: 1325, vnd100Krw: 5.09 }, updatedAt: new Date().toISOString() })
+  }
   if (url.includes('generativelanguage')) {
     return body({ candidates: [{ content: { parts: [{ text: PHOTO_ANSWER }] } }] })
   }
@@ -305,7 +308,9 @@ describe('one app, four tabs', () => {
   })
 
   it('reads the news from the relay, and puts it on the lens', async () => {
-    await boot({ mode: 'news' })
+    // The dashboard is on for this one: the 2.5-minute price refresh (and the
+    // refresh a returning screen asks for) must not paint over the headlines.
+    await boot({ mode: 'news', dashMode: 'cols2' })
     await until(() => calls.some((u) => u.includes('action=news')), 'the news request')
     await until(() => (document.querySelector('#news-note')?.textContent ?? '').includes('3개'), 'the news note')
     expect(document.querySelectorAll('#news-list .news-row')).toHaveLength(3)
@@ -314,6 +319,14 @@ describe('one app, four tabs', () => {
     expect(bridge.body).toContain('1. 삼성전자')
     expect(bridge.status).toContain('주요 속보')
     expect(answerVisible()).toBe(false)
+
+    // A returning screen refreshes prices and notifications, but it must not
+    // paint the stock dashboard over the headlines (the dashboard is the 🎙️ tab's).
+    bridge.inputCbs.forEach((cb) => cb('foregroundEnter'))
+    await new Promise((r) => setTimeout(r, 120))
+    // The refresh really ran (the prices were asked for) and the lens kept the news.
+    expect(calls.some((u) => u.includes('action=quote'))).toBe(true)
+    expect(bridge.body).toContain('1. 삼성전자')
 
     // 🔊 reads the list: the card, the lens and the earphones all get it.
     document.querySelector<HTMLButtonElement>('#news-read-btn')?.click()

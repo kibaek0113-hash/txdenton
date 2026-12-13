@@ -472,6 +472,9 @@ function dashboardLive(): boolean {
  */
 async function showDashboardLens(): Promise<void> {
   if (!idleNow()) return
+  // The dashboard belongs to 🎙️ 비서: the news list, the camera's invitation and
+  // the ear's invitation are the other tabs' idle screens (1.2.0).
+  if (mode !== 'assistant') return
   if (!dashboardLive()) {
     await (lastAnswer ? showHiddenLens() : showIdleLens())
     return
@@ -505,7 +508,7 @@ async function refreshQuotes(force = false): Promise<void> {
   if (!dashboardLive()) return
   const snapshot = await board.refresh(force)
   if (!snapshot) ui.setDashNote(board.error || '시세를 받지 못했어요. 잠시 뒤 다시 시도할게요.', 'error')
-  if (idleNow() && !popupTimer) await showDashboardLens()
+  if (idleNow() && mode === 'assistant' && !popupTimer) await showDashboardLens()
 }
 
 async function refreshWeather(force = false): Promise<void> {
@@ -517,7 +520,7 @@ async function refreshWeather(force = false): Promise<void> {
   if (!next) return
   weatherNow = next
   weatherAt = Date.now()
-  if (idleNow() && !popupTimer) await showDashboardLens()
+  if (idleNow() && mode === 'assistant' && !popupTimer) await showDashboardLens()
 }
 
 async function refreshDashboard(force = false): Promise<void> {
@@ -2187,7 +2190,7 @@ ui.showLocationHere(null)
 // Prices every two and a half minutes while the dashboard is up (the relay
 // caches for a minute, so this is one small request, not eight).
 setInterval(() => {
-  if (!dashboardLive() || dashFolded || !idleNow() || popupTimer) return
+  if (!dashboardLive() || dashFolded || mode !== 'assistant' || !idleNow() || popupTimer) return
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
   void refreshDashboard()
 }, DASHBOARD_REFRESH_MS)
