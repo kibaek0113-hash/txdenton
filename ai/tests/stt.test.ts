@@ -76,6 +76,19 @@ describe('Groq Whisper', () => {
     expect(buildGroqForm(toWav(PCM), 'whisper-large-v3', '').get('language')).toBeNull()
   })
 
+  it('nudges Whisper towards the trip’s words without inviting a repeat (1.0.5)', () => {
+    const form = buildGroqForm(toWav(PCM))
+    const prompt = form.get('prompt')
+    expect(typeof prompt).toBe('string')
+    for (const word of ['다낭', '호치민', '하노이', '날씨', '환율', '맛집', '쌀국수']) {
+      expect(prompt as string).toContain(word)
+    }
+    // Short enough that a quiet clip cannot echo the hint back as the question.
+    expect([...(prompt as string)].length).toBeLessThanOrEqual(80)
+    // No hint at all is still possible, for a caller that wants none.
+    expect(buildGroqForm(toWav(PCM), GROQ_STT_MODEL, STT_LANGUAGE, '').get('prompt')).toBeNull()
+  })
+
   it('ranks the turbo model first and skips English-only models', () => {
     expect(rankSttModels(['whisper-large-v3', 'whisper-large-v3-turbo', 'distil-whisper-large-v3-en'])).toEqual([
       GROQ_STT_MODEL,

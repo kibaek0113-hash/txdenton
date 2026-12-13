@@ -130,6 +130,15 @@ describe('the assistant’s voice', () => {
     expect(prompt).toContain('[본문]')
   })
 
+  it('reads a sound-alike typo as what the wearer meant (1.0.5)', () => {
+    // The question is dictated through the glasses, so the prompt has to forgive
+    // "단학" for 다낭 and "쌀구수" for 쌀국수 without scolding the wearer.
+    expect(prompt).toContain('voice recognition')
+    expect(prompt).toContain('단학')
+    expect(prompt).toContain('쌀구수')
+    expect(prompt).toMatch(/never point out the mistake/)
+  })
+
   it('says it can search only when the search tool is attached', () => {
     expect(prompt).not.toContain('look things up on Google')
     const searched = buildSystemPrompt(NOW, { search: true })

@@ -23,6 +23,14 @@ export const DEEPGRAM_STT_MODEL = 'nova-3'
  * speaks, which is what stopped the repeats in 1.0.2.
  */
 export const STT_LANGUAGE = 'ko'
+/**
+ * Words Whisper should expect from this wearer, as its `prompt` hint. The
+ * recording is two or three seconds of Bluetooth audio about a trip, so the
+ * names and dishes that come up there are exactly the ones it mishears most
+ * ("단학" for 다낭). The hint is deliberately short: a long prompt invites
+ * Whisper to repeat it on a quiet clip, which is what 1.0.2 had to undo.
+ */
+export const STT_PROMPT = '다낭, 호치민, 하노이, 날씨, 환율, 맛집, 쌀국수'
 /** A 20-second clip uploads in a moment; this only stops a dead connection. */
 export const STT_TIMEOUT_MS = 30000
 
@@ -86,6 +94,8 @@ export function buildGroqForm(
   model = GROQ_STT_MODEL,
   /** An empty string passes no language, leaving Whisper to detect it. */
   language: string | undefined = STT_LANGUAGE,
+  /** An empty string sends no vocabulary hint. */
+  prompt: string | undefined = STT_PROMPT,
 ): FormData {
   const form = new FormData()
   form.append('file', new Blob([wav as unknown as BlobPart], { type: 'audio/wav' }), 'question.wav')
@@ -93,6 +103,7 @@ export function buildGroqForm(
   form.append('response_format', 'json')
   form.append('temperature', '0')
   if (language) form.append('language', language)
+  if (prompt) form.append('prompt', prompt)
   return form
 }
 
