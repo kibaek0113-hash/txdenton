@@ -33,6 +33,9 @@ export const KNOWN_LABELS: Record<string, string> = {
   GOOGL: '구글',
   '^KS11': '코스피',
   '^KQ11': '코스닥',
+  '^IXIC': '나스닥',
+  '^GSPC': 'S&P500',
+  '^DJI': '다우',
 }
 
 /** The list a fresh install shows, in the brief's order. */

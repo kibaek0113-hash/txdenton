@@ -58,6 +58,9 @@ const SYMBOL_LABELS = {
   'GOOGL': '구글',
   '^KS11': '코스피',
   '^KQ11': '코스닥',
+  '^IXIC': '나스닥',
+  '^GSPC': 'S&P500',
+  '^DJI': '다우',
 };
 
 /**

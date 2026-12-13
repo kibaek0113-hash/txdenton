@@ -587,12 +587,15 @@ function lensCanvas(): HTMLElement | null {
     canvas.className = 'lens-canvas'
     lens.append(canvas)
     const fit = () => {
-      const scale = lens.clientWidth ? lens.clientWidth / LENS_W : 1
-      canvas!.style.transform = `scale(${scale})`
+      // While the preview box is closed it has no width; keep the lens at 1:1
+      // and fit it once it is opened (the details toggle, or a resize).
+      if (!lens.clientWidth) return
+      canvas!.style.transform = `scale(${lens.clientWidth / LENS_W})`
     }
     fit()
     if (typeof ResizeObserver === 'function') new ResizeObserver(fit).observe(lens)
     else window.addEventListener('resize', fit)
+    lens.closest('details')?.addEventListener('toggle', fit)
   }
   return canvas
 }
