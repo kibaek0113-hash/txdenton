@@ -372,6 +372,8 @@ describe('좌우 2칸 — the right column', () => {
 
   it('closes with the one gesture the idle lens has', () => {
     expect(buildDashboardStatus()).toBe('시세 · 두 번 톡: 접기')
+    // 1.2.1: the gesture is the wearer's, so the caller says what it is.
+    expect(buildDashboardStatus('톡: 말하기 · 두 번 톡: 접기')).toBe('시세 · 톡: 말하기 · 두 번 톡: 접기')
     expect(getTextWidth(buildDashboardStatus())).toBeLessThanOrEqual(statusGeo.maxWidth)
   })
 })
@@ -379,6 +381,24 @@ describe('좌우 2칸 — the right column', () => {
 describe('슬림 3줄', () => {
   it('puts the clock, the sky and both rates on one line', () => {
     expect(slimHeader(input(), slimGeo)).toBe('11:40 · 다낭 맑음 30° · $1,325 · 100동 5.09')
+  })
+
+  it('opens that line with the four tabs, since the strip has no status bar', () => {
+    // 1.2.1: the wearer must still see all four tabs in the slim shape.
+    expect(slimHeader({ ...input(), tabs: '[비서] 사진 뉴스 소리' }, slimGeo)).toBe(
+      '[비서] 사진 뉴스 소리 · 11:40 · 다낭 맑음 30° · $1,325 · 100동 5.09',
+    )
+    // A longer place drops the rates first: the tabs and the clock never go.
+    const long = slimHeader(
+      {
+        ...input(),
+        tabs: '[비서] 사진 뉴스 소리',
+        weather: { place: { name: '호치민시 벤탄시장' }, tempC: 33, code: 0 },
+      },
+      slimGeo,
+    )
+    expect(long.startsWith('[비서] 사진 뉴스 소리 · 11:40')).toBe(true)
+    expect(getTextWidth(long)).toBeLessThanOrEqual(slimGeo.maxWidth)
   })
 
   it('and two stocks per line under it — three lines, nothing more', () => {

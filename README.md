@@ -6,7 +6,7 @@
 | 앱 | 하는 일 | 앱 주소 | 설치 파일 |
 | --- | --- | --- | --- |
 | **AI Lens Guide** (AI 카메라 도슨트) | 사진을 찍으면 렌즈에 요약, 이어폰에 해설 — 작품·명소·상품·문제·문서 | <https://kibaek0113-hash.github.io/txdenton/guide/> | <https://kibaek0113-hash.github.io/txdenton/guide/ai-lens-guide.ehpk> |
-| **Even AI Voice** (올인원 비서, **1.2.0**) | 안경 다리를 톡 누르고 물으면 렌즈에 짧은 답, 이어폰으로 읽어 줌 | <https://kibaek0113-hash.github.io/txdenton/ai/> | <https://kibaek0113-hash.github.io/txdenton/ai/even-ai-voice.ehpk> |
+| **Even AI Voice** (올인원 비서, **1.2.1**) | 안경 다리를 톡 누르고 물으면 렌즈에 짧은 답, 이어폰으로 읽어 줌 | <https://kibaek0113-hash.github.io/txdenton/ai/> | <https://kibaek0113-hash.github.io/txdenton/ai/even-ai-voice.ehpk> |
 | ↳ 🎙️ **비서** 탭 | 대화·날씨·맛집·환율·주식 대쉬보드·알림·길찾기·Gemini 4 Live(1.1.4) | — | — |
 | ↳ 📷 **사진** 탭 | “이거 뭐야” 하면 사진 중계 대기가 자동으로 켜지고, 사진이 오면 그 질문으로 해설·번역 | — | — |
 | ↳ 📰 **뉴스** 탭 | 중계 서버의 `action=news`로 주요 속보·경제·IT·사회 헤드라인 5개 → 안경 표시·이어폰 낭독 | — | — |

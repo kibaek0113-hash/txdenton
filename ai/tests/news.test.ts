@@ -145,7 +145,7 @@ describe('what the lens and the earphones get', () => {
     expect(lens.body).toContain('삼성전자')
     expect(lens.body).toContain('· 반도체 수출이 늘었다')
     expect(lens.body).toContain('연합뉴스')
-    expect(lens.body).toContain('톡: 다음')
+    expect(lens.body).toContain('톡: 읽어 주기 · 두 번 톡: 나가기')
   })
 
   it('turns the list into an answer the phone and the earphones already read', () => {

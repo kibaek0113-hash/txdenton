@@ -267,7 +267,7 @@ describe('the idle dashboard on the lens', () => {
     expect(right[2]).toBe('엔비디아 $135.20 ▼1.8% 내 -0.2%')
     expect(right[3]).toBe('코스피 2,480.54 ▼0.7%')
 
-    expect(bridge.status).toBe('시세 · 두 번 톡: 접기')
+    expect(bridge.status).toBe('[비서]  사진  뉴스  소리 · 시세 · 톡: 말하기 · 두 번 톡: 접기')
     expect(phase()).toBe('idle')
 
     // The phone says the same, with the average price spelled out.
@@ -366,7 +366,8 @@ describe('the idle dashboard on the lens', () => {
     )
     let lines = bridge.body.split('\n')
     expect(lines).toHaveLength(3)
-    expect(lines[0]).toMatch(/^\d{2}:\d{2} · 다낭 맑음 28° · \$1,325 · 100동 5\.09$/)
+    // 1.2.1: the four tabs open the header, then the clock, the sky and rates.
+    expect(lines[0]).toMatch(/^\[비서\] 사진 뉴스 소리 · \d{2}:\d{2} · 다낭 맑음 28° · \$1,325 · 100동 5\.09$/)
     expect(lines[1]).toContain('삼성전자')
     expect(lines[1]).toContain(' · ')
     expect(bridge.status).toBe('')

@@ -17,6 +17,8 @@ import { DASHBOARD_REFRESH_MS, QuoteBoard, loadDashboardWeather } from './dashbo
 import {
   BODY_ID,
   LEFT_ID,
+  LENS_W,
+  PAD,
   RIGHT_ID,
   STATUS_ID,
   boxGeometry,
@@ -25,7 +27,7 @@ import {
   lensContainers,
   type LensLayout,
 } from './glasses'
-import { EMPTY_LENS, buildAnswerDoc, buildFullLensText, lensStatus } from './lens'
+import { buildAnswerDoc, buildFullLensText, lensStatus } from './lens'
 import {
   LIVE_COOLDOWN_MS,
   LIVE_HINT,
@@ -40,7 +42,7 @@ import {
   type LivePlayer,
 } from './live'
 import { currentLocation, isFresh as locationIsFresh, type GeoFix } from './location'
-import { isMode, modeFromCommand, nextMode, type Mode } from './modes'
+import { isMode, modeBar, modeFromCommand, modeInfo, nextMode, type Mode } from './modes'
 import {
   catFromText,
   fetchNews,
@@ -385,9 +387,6 @@ let pendingNotify: NotifyItem | null = null
 const HINT =
   '안경 다리 한 번 톡: 말하기 · 답이 뜬 뒤 한 번 톡: 또 묻기 · 안경테를 위아래로 쓸면 스크롤 · 두 번 톡: 답 접기(읽는 중엔 정지).'
 
-/** The lens while an answer is put away: it can be brought back with two taps. */
-const HIDDEN_LENS = '두 번 톡: 방금 답 다시 보기\n한 번 톡: 새 질문'
-
 // ── Lens ────────────────────────────────────────────────────────────────────
 /** The text area of one box of `layout`, in lens pixels. */
 function boxGeo(layout: LensLayout, id: number): ColumnGeometry {
@@ -405,6 +404,10 @@ function boxGeo(layout: LensLayout, id: number): ColumnGeometry {
 async function paintPage(layout: LensLayout, texts: Record<number, string>): Promise<boolean> {
   const wanted: Record<number, string> = {}
   for (const box of lensContainers(layout)) wanted[box.id] = texts[box.id] ?? ''
+  // 1.2.1: the four tabs ride at the head of the status bar on every screen the
+  // wearer can be looking at. The slim strip has no status box — its header
+  // carries the bar instead (see `showDashboardLens`).
+  if (layout === 'page' || layout === 'cols2') wanted[STATUS_ID] = modeStatus(wanted[STATUS_ID])
   if (layout !== lensLayout) {
     const ok = await glasses.setPage(layout, wanted)
     if (ok) {
@@ -428,6 +431,58 @@ async function paintPage(layout: LensLayout, texts: Record<number, string>): Pro
   return true
 }
 
+/**
+ * The status bar's text room on the lens: 576 wide, 4px of padding each side
+ * (the status box of `page` and of `cols2` are both this wide).
+ */
+const STATUS_ROOM = LENS_W - 2 * PAD
+
+/**
+ * The status line with the four tabs in front (1.2.1): `[비서]  사진  뉴스  소리 ·
+ * 톡: 또 묻기`. The bar is 189px, so the state that follows keeps 379.
+ *
+ * When a state is too long for what is left, its tail is dropped instead of
+ * running off the lens — and the bar itself is never the part that goes, which
+ * is the whole point of putting it there.
+ */
+function modeStatus(status: string | undefined): string {
+  const bar = modeBar(mode)
+  const state = String(status ?? '')
+    .trim()
+    .split(' · ')
+    .filter(Boolean)
+  const parts = [bar, ...state]
+  while (parts.length > 1 && getTextWidth(parts.join(' · ')) > STATUS_ROOM) parts.pop()
+  return parts.join(' · ')
+}
+
+/**
+ * What the temple does in this tab, in the lens's few words (1.2.1). The idle
+ * screens carry this line so "how do I get out of here" never needs guessing.
+ */
+function tabHint(which: Mode): string {
+  const run =
+    settings.tap === 'modes'
+      ? '톡: 다음 탭'
+      : which === 'photo'
+        ? '톡: 사진 대기'
+        : which === 'sound'
+          ? '톡: 6초 듣기'
+          : which === 'news'
+            ? '톡: 읽어 주기'
+            : '톡: 말하기'
+  return `${run} · ${doubleTapHint(which)}`
+}
+
+/** The double tap in a word: the wearer's own choice, else leave the tab. */
+function doubleTapHint(which: Mode): string {
+  if (settings.doubleTap === 'sound') return '두 번 톡: 소리 듣기'
+  if (settings.doubleTap === 'photo') return '두 번 톡: 사진 대기'
+  if (settings.doubleTap === 'news') return '두 번 톡: 뉴스 읽기'
+  if (which !== 'assistant') return '두 번 톡: 나가기'
+  return dashboardLive() ? '두 번 톡: 접기' : '두 번 톡: 방금 답 다시 보기'
+}
+
 async function showAnswerLens(): Promise<void> {
   // One overflowing body: Even G2 scrolls it itself on a temple swipe (1.0.8),
   // so there is no page indicator and no page to turn.
@@ -440,16 +495,28 @@ async function showAnswerLens(): Promise<void> {
   if (phase === 'answer') armAutoClear()
 }
 
+/** The invitation of the wearer's own tab: the short body and how to move. */
+function idleBody(which: Mode): string {
+  const info = modeInfo(which)
+  return `${info.idle}\n\n${tabHint(which)}`
+}
+
 /** The ordinary idle screen: the invitation, no dashboard. */
 async function showIdleLens(): Promise<void> {
   answerLensText = ''
-  await paintPage('page', { [STATUS_ID]: 'Even AI', [BODY_ID]: EMPTY_LENS })
+  await paintPage('page', { [STATUS_ID]: '', [BODY_ID]: idleBody('assistant') })
 }
 
-/** The lens with the last answer put away and no dashboard to show it. */
+/** The lens with the answer put away: where it went, and the way back. */
 async function showHiddenLens(): Promise<void> {
   answerLensText = ''
-  await paintPage('page', { [STATUS_ID]: 'Even AI', [BODY_ID]: HIDDEN_LENS })
+  const ask = settings.tap === 'modes' ? '톡: 다음 탭' : '톡: 새 질문'
+  const again =
+    settings.doubleTap === 'fold' ? '두 번 톡: 방금 답 다시 보기' : doubleTapHint('assistant')
+  await paintPage('page', {
+    [STATUS_ID]: '',
+    [BODY_ID]: `방금 답은 폰에 있어요.\n\n${ask} · ${again}`,
+  })
 }
 
 // ── 📈 Idle dashboard ────────────────────────────────────────────────────────
@@ -491,12 +558,16 @@ async function showDashboardLens(): Promise<void> {
     now: new Date(),
     weather: weatherNow,
     city: settings.dashCity || DEFAULT_DASH_CITY,
+    // The slim strip has no status bar, so the bar opens its header (1.2.1).
+    // One space between the four words here: the header also carries the clock,
+    // the sky and both rates, and this is the one line that has all of them.
+    tabs: modeBar('assistant', ' '),
   }
   if (settings.dashMode === 'cols2') {
     await paintPage('cols2', {
       [LEFT_ID]: buildClockColumn(input, boxGeo('cols2', LEFT_ID)),
       [RIGHT_ID]: buildStockColumn(input, boxGeo('cols2', RIGHT_ID)),
-      [STATUS_ID]: buildDashboardStatus(),
+      [STATUS_ID]: buildDashboardStatus(tabHint('assistant')),
     })
     return
   }
@@ -545,8 +616,8 @@ async function restoreIdleLens(): Promise<void> {
   }
   if (mode === 'photo') {
     await paintPage('page', {
-      [STATUS_ID]: lensStatus(['사진', '톡: 대기']),
-      [BODY_ID]: '무엇이든 찍어 보세요.\n안경에 해설이 뜹니다.\n\n톡: 사진 대기 켜기',
+      [STATUS_ID]: '',
+      [BODY_ID]: idleBody('photo'),
     })
     return
   }
@@ -556,8 +627,8 @@ async function restoreIdleLens(): Promise<void> {
   }
   if (mode === 'sound') {
     await paintPage('page', {
-      [STATUS_ID]: lensStatus(['소리', '톡: 6초 듣기']),
-      [BODY_ID]: '🎵 주변 소리를 6초 듣고\n무엇인지 알려 드려요.\n\n톡: 듣기 · 두 번 톡: 듣기',
+      [STATUS_ID]: '',
+      [BODY_ID]: idleBody('sound'),
     })
     return
   }
@@ -662,9 +733,9 @@ async function putAnswerAway(told: boolean): Promise<void> {
         : `안경 화면을 비웠어요(${autoClearLabel(settings.autoClearSec)}). 답변은 폰에 그대로 있고, 안경 다리를 두 번 톡 하면 다시 떠요.`,
     )
   }
-  // The idle lens comes back — the dashboard when it is on (with the hint for
-  // bringing this answer back), or the invitation when it is not.
-  if (dashboardLive()) await restoreIdleLens()
+  // The idle lens comes back — the open tab's own screen (1.2.1), or the
+  // dashboard when it is on, or the invitation when it is not.
+  if (dashboardLive() || mode !== 'assistant') await restoreIdleLens()
   else await showHiddenLens()
 }
 
@@ -693,8 +764,16 @@ function answerHint(): string {
 /**
  * Brings one tab forward, on the phone and in the glasses' behaviour. The lens
  * follows only when nothing is on it to lose: an answer being read stays up.
+ *
+ * `open` (1.2.1) is the wearer naming a tab out loud — "뉴스 열어줘", "사진" —
+ * and it means they want to be looking at that tab now: an answer on the lens is
+ * put away (it stays on the phone) and the tab's own screen takes its place.
  */
-async function setMode(next: Mode, announce = false, opts: { load?: boolean } = {}): Promise<void> {
+async function setMode(
+  next: Mode,
+  announce = false,
+  opts: { load?: boolean; open?: boolean } = {},
+): Promise<void> {
   const changed = mode !== next
   mode = next
   if (changed) {
@@ -706,7 +785,16 @@ async function setMode(next: Mode, announce = false, opts: { load?: boolean } = 
   }
   ui.setMode(next)
   if (announce || changed) ui.setAskNote(ui.modeHint(next))
-  if (!changed) return
+  if (opts.open === true && !idleNow()) {
+    // A spoken tab command is a deliberate move: the answer gives the lens up.
+    if (phase === 'answer') await putAnswerAway(false)
+    else {
+      autoClear.cancel()
+      setPhase('idle')
+    }
+  } else if (!changed || !idleNow()) {
+    return
+  }
   if (!idleNow()) return
   if (next === 'news') {
     // Entering the tab opens its own category; a caller that already knows the
@@ -738,7 +826,9 @@ async function handleTap(): Promise<void> {
   // A gesture the wearer chose by name wins in every tab; the default (음성 질문)
   // leaves the tap to the tab, so 📷 takes a photo and 🎵 listens.
   if (settings.tap === 'modes') {
-    await setMode(nextMode(mode), true)
+    // Cycling is a tab move, so the next tab's own screen comes up even when an
+    // answer was being read (1.2.1).
+    await setMode(nextMode(mode), true, { open: true })
     return
   }
   if (settings.tap === 'photo') {
@@ -760,7 +850,14 @@ async function handleTap(): Promise<void> {
   await startListening()
 }
 
-/** Two quick taps: 정지 first, then whatever zero, one or two of them mean here. */
+/**
+ * Two quick taps: 정지 first, then whatever zero, one or two of them mean here.
+ *
+ * 1.2.1 makes the idle tabs a place the wearer can always leave: an answer on
+ * the lens is put away first, and the next double tap in 📷 사진·📰 뉴스·🎵 소리
+ * steps back to 🎙️ 비서 (home). The wearer's own double-tap choice still wins
+ * where they made one.
+ */
 async function handleDoubleTap(): Promise<void> {
   if (voiceSpeaking()) {
     stopVoice()
@@ -774,8 +871,7 @@ async function handleDoubleTap(): Promise<void> {
     await stopPhotoWait('사진 대기를 껐어요.')
     return
   }
-  // The named gesture wins; the default (대쉬보드 접기) leaves the double tap to
-  // the tab, which is what makes 📷·📰·🎵 usable without changing settings.
+  // The named gesture wins everywhere.
   if (settings.doubleTap === 'sound') {
     await startSoundCapture()
     return
@@ -789,23 +885,19 @@ async function handleDoubleTap(): Promise<void> {
     await loadNews(settings.newsCat, { speak: true })
     return
   }
-  if (mode === 'photo') {
-    await startPhotoWait()
-    return
-  }
-  if (mode === 'sound') {
-    await startSoundCapture()
-    return
-  }
-  if (mode === 'news') {
-    await presentNews()
-    return
-  }
-  // The default: an answer is put away, the idle dashboard folds and unfolds,
-  // and a dashboard that is off keeps 1.0.6's answer toggle (1.1.1).
+  // An answer being looked at goes away first, whichever tab is open.
   if (phase === 'answer') {
     await putAnswerAway(false)
-  } else if (phase === 'idle' && dashboardLive()) {
+    return
+  }
+  // 📷·📰·🎵 are tabs, not rooms: two taps come back out to 비서.
+  if (mode !== 'assistant') {
+    await setMode('assistant', true)
+    return
+  }
+  // 비서: the dashboard folds and unfolds; with no dashboard the last answer
+  // comes back (the lens half of the wearer's 1.0.6 toggle).
+  if (dashboardLive()) {
     dashFolded = !dashFolded
     await restoreIdleLens()
   } else if (lastAnswer && (phase === 'idle' || phase === 'error')) {
@@ -863,7 +955,7 @@ async function paintPhotoWait(extra?: string): Promise<void> {
   lines.push(`${mm}:${ss} 남음 · 톡: 2분 더`)
   if (extra) lines.unshift(extra, '')
   await paintPage('page', {
-    [STATUS_ID]: lensStatus(['사진', '대기 중', `${mm}:${ss}`]),
+    [STATUS_ID]: lensStatus(['대기 중', `${mm}:${ss}`, '톡: 2분 더']),
     [BODY_ID]: lines.join('\n'),
   })
 }
@@ -881,7 +973,7 @@ async function startPhotoWait(question?: string): Promise<void> {
     ui.setPhotoNote('사진 중계를 쓸 수 없어요. 설정에서 중계 서버 주소와 사진 토큰을 확인해 주세요.', 'error')
     ui.setAskNote('사진으로 답하려면 중계 서버 주소와 사진 토큰이 필요해요. 지금은 📷 사진 탭에서 앨범 사진을 골라 주세요.', 'error')
     await paintPage('page', {
-      [STATUS_ID]: lensStatus(['사진', '중계 꺼짐']),
+      [STATUS_ID]: lensStatus(['사진 중계 꺼짐']),
       [BODY_ID]: '사진 중계가 꺼져 있어요.\n폰의 📷 사진 탭에서\n앨범 사진을 골라 주세요.',
     })
     return
@@ -893,7 +985,7 @@ async function startPhotoWait(question?: string): Promise<void> {
   if (!armed.ok) {
     ui.setPhotoNote(armed.message ?? '사진 대기를 켜지 못했어요.', 'error')
     await paintPage('page', {
-      [STATUS_ID]: lensStatus(['사진', '중계 실패']),
+      [STATUS_ID]: lensStatus(['사진 중계 실패']),
       [BODY_ID]: '중계 서버에 연결하지 못했어요.\n인터넷을 확인해 주세요.',
     })
     return
@@ -991,7 +1083,7 @@ async function explainPhotoWith(dataUrl: string): Promise<void> {
   ui.setStatus('busy', '사진을 보고 있어요…')
   ui.setPhotoNote('사진을 해설하는 중…')
   await paintPage('page', {
-    [STATUS_ID]: lensStatus(['사진', '해설 중']),
+    [STATUS_ID]: lensStatus(['사진 해설 중']),
     [BODY_ID]: '사진을 보고 있어요…',
   })
   try {
@@ -1048,7 +1140,7 @@ async function askWithPhoto(question: string): Promise<void> {
     ui.setPhotoNote('사진 중계를 쓸 수 없어요. MacroDroid 없이도 앨범 사진으로 해설할 수 있어요.', 'error')
     ui.setAskNote('사진으로 답하려면 설정의 중계 서버 주소와 사진 토큰이 필요해요. 폰의 📷 사진 탭에서 앨범 사진을 골라도 돼요.', 'error')
     await paintPage('page', {
-      [STATUS_ID]: lensStatus(['사진', '중계 꺼짐']),
+      [STATUS_ID]: lensStatus(['사진 중계 꺼짐']),
       [BODY_ID]: '안경 카메라로 찍으려면\n사진 중계가 필요해요.\n\n폰에서 앨범 사진을\n골라도 해설해 드려요.',
     })
     return
@@ -1079,7 +1171,7 @@ async function startSoundCapture(question = ''): Promise<void> {
   setPhase('listening')
   ui.setStatus('busy', '주변 소리를 듣고 있어요')
   await paintPage('page', {
-    [STATUS_ID]: lensStatus(['소리', '듣는 중', `${SOUND_SECONDS}초`]),
+    [STATUS_ID]: lensStatus(['듣는 중', `${SOUND_SECONDS}초`]),
     [BODY_ID]: '주변 소리를 듣고 있어요…\n노래나 말소리를 6초 듣습니다.',
   })
   if (soundTimer) clearInterval(soundTimer)
@@ -1126,7 +1218,7 @@ async function finishSoundCapture(): Promise<void> {
     return
   }
   await paintPage('page', {
-    [STATUS_ID]: lensStatus(['소리', '알아보는 중']),
+    [STATUS_ID]: lensStatus(['소리 알아보는 중']),
     [BODY_ID]: '무엇인지 알아보고 있어요…',
   })
   try {
@@ -1161,8 +1253,8 @@ async function finishSoundCapture(): Promise<void> {
 async function paintNewsLens(): Promise<void> {
   if (!newsDigest || !newsDigest.items.length) {
     await paintPage('page', {
-      [STATUS_ID]: lensStatus(['뉴스', newsDigest ? '비어 있음' : '고르면 떠요']),
-      [BODY_ID]: newsDigest?.message ?? '📰 뉴스를 고르면\n안경에 헤드라인이 떠요.\n\n한 번 톡: 읽어 주기',
+      [STATUS_ID]: lensStatus([newsDigest ? '뉴스 비어 있음' : '뉴스 고르면 떠요']),
+      [BODY_ID]: newsDigest?.message ?? idleBody('news'),
     })
     return
   }
@@ -1828,11 +1920,12 @@ async function ask(text: string, viaVoice: boolean): Promise<void> {
   if (!question) return
 
   // ── 1.2.0: one question can belong to another tab ───────────────────────
-  // A spoken tab command switches instead of asking ("사진 모드", "뉴스").
+  // A spoken tab command switches instead of asking ("사진 모드", "뉴스"). 1.2.1
+  // opens that tab's own screen at once, from whatever was on the lens.
   const command = modeFromCommand(question)
   if (command) {
     stopVoice()
-    await setMode(command, true)
+    await setMode(command, true, { open: true })
     return
   }
   // The news first: it is an explicit subject, and "뉴스 읽어 줘" would
@@ -2153,7 +2246,12 @@ ui.mountUi(settings, glasses.isReal, {
 })
 
 // ── Start ───────────────────────────────────────────────────────────────────
-const created = await paintPage('page', { [STATUS_ID]: 'Even AI', [BODY_ID]: EMPTY_LENS })
+const created = await paintPage('page', {
+  [STATUS_ID]: '',
+  // The lens opens on the open tab (1.2.1): its four tabs on top, and the
+  // invitation that belongs to the tab the wearer left open.
+  [BODY_ID]: mode === 'assistant' ? idleBody('assistant') : modeInfo(mode).idle,
+})
 if (!created) ui.setStatus('error', '안경 화면을 만들지 못했어요. 안경 연결을 확인해 주세요.')
 ui.renderLog([])
 ui.setTtsBusy(false)

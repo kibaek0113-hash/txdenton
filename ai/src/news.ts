@@ -227,7 +227,8 @@ export function newsListLens(digest: NewsDigest, geo: Geo, now: Date = new Date(
     blocks.push(top.map((l) => wrap(`· ${sanitizeLensText(l)}`, geo.maxWidth, geo.measure).join('\n')).join('\n'))
   }
   const stamp = formatWhen(digest.updatedAt ? new Date(digest.updatedAt).toISOString() : null, now)
-  blocks.push(stamp ? `${stamp} 기준 · 톡: 읽어 주기` : '톡: 읽어 주기 · 쓸기: 스크롤')
+  // 1.2.1: the lens says how to leave the tab, not only how to read it.
+  blocks.push(stamp ? `${stamp} 기준 · 톡: 읽어 주기 · 두 번 톡: 나가기` : '톡: 읽어 주기 · 두 번 톡: 나가기')
   return { status, body: clampLensText(blocks.join('\n\n')) }
 }
 
@@ -251,7 +252,7 @@ export function newsArticleLens(
   }
   const meta = sourceLine(item, now)
   if (meta) blocks.push(meta)
-  blocks.push('톡: 다음 · 두 번 톡: 읽어 주기')
+  blocks.push('톡: 읽어 주기 · 두 번 톡: 나가기')
   return { status, body: clampLensText(blocks.join('\n\n')) }
 }
 

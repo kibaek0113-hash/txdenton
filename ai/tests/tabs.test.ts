@@ -184,6 +184,14 @@ async function until(check: () => boolean, label: string, ms = 4000): Promise<vo
 const answerVisible = () => !(document.querySelector('#answer-card') as HTMLElement).hidden
 const tap = () => bridge.inputCbs.forEach((cb) => cb('tap'))
 const doubleTap = () => bridge.inputCbs.forEach((cb) => cb('doubleTap'))
+const tab = (mode: string) => document.querySelector<HTMLButtonElement>(`#mode-tabs .tab[data-mode="${mode}"]`)
+const selected = (mode: string) => tab(mode)?.getAttribute('aria-selected') === 'true'
+const askTyped = (text: string) => {
+  const input = document.querySelector('#ask-input') as HTMLInputElement
+  input.value = text
+  document.querySelector('#ask-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+}
+const settle = (ms = 40) => new Promise((r) => setTimeout(r, ms))
 
 async function boot(settings: Record<string, unknown> = {}): Promise<void> {
   vi.resetModules()
@@ -305,6 +313,87 @@ describe('one app, four tabs', () => {
     expect(document.querySelector('#sound-result')?.textContent).toContain('베트남어')
     expect(document.querySelector('#sound-btn')?.getAttribute('data-state')).toBe('idle')
     expect(bridge.body).toContain('베트남어')
+  })
+
+  it('shows all four tabs on the glasses in every tab, the open one bracketed', async () => {
+    // 1.2.1: "근데 4개를 화면에 보여야지" — the tabs live on the lens, not only on
+    // the phone. A tab the wearer cannot see is a tab they forget is there.
+    await boot()
+    const tags: [string, string][] = [
+      ['assistant', '비서'],
+      ['photo', '사진'],
+      ['news', '뉴스'],
+      ['sound', '소리'],
+    ]
+    for (const [mode, tag] of tags) {
+      tab(mode)?.click()
+      await until(() => bridge.status.includes(`[${tag}]`), `the ${mode} bar`)
+      for (const word of ['비서', '사진', '뉴스', '소리']) expect(bridge.status).toContain(word)
+      // Exactly one bracket pair: the open tab, wherever it sits in the row.
+      expect(bridge.status.split('[')).toHaveLength(2)
+    }
+  })
+
+  it('steps into a tab on one tap and back out to 비서 on two', async () => {
+    await boot({ tap: 'modes' })
+    tap()
+    await until(() => bridge.body.includes('무엇이든 찍어 보세요'), 'the camera invitation')
+    expect(bridge.status).toBe('비서  [사진]  뉴스  소리')
+    // The lens says how to run the tab and, just as important, how to leave it.
+    expect(bridge.body).toContain('톡: 다음 탭 · 두 번 톡: 나가기')
+
+    doubleTap()
+    await until(() => selected('assistant'), 'home on the phone')
+    expect(bridge.status).toBe('[비서]  사진  뉴스  소리')
+    expect(bridge.body).toContain('안경 다리를 톡')
+    // And not stuck: a tap starts asking again from home.
+    expect(bridge.layout).toBe('page')
+  })
+
+  it('puts a showing answer away before it leaves the tab', async () => {
+    await boot()
+    askTyped('다낭 날씨 어때?')
+    await until(() => answerVisible(), 'the answer')
+    // A press on the phone moves the tab but leaves the answer being read.
+    tab('photo')?.click()
+    await settle()
+    expect(bridge.body).toContain('첫째 줄')
+
+    // First two taps: the answer goes away, and the tab's own screen returns.
+    doubleTap()
+    await until(() => bridge.body.includes('무엇이든 찍어 보세요'), 'the camera invitation')
+    // Second two taps: out, back to 비서.
+    doubleTap()
+    await until(() => selected('assistant'), 'home')
+    expect(bridge.status).toBe('[비서]  사진  뉴스  소리')
+  })
+
+  it('opens a tab by voice from another tab, and comes home the same way', async () => {
+    await boot({ mode: 'photo' })
+    await until(() => bridge.body.includes('무엇이든 찍어 보세요'), 'the camera invitation')
+
+    askTyped('뉴스')
+    await until(() => bridge.status.includes('[뉴스]'), 'the news tab')
+    expect(selected('news')).toBe(true)
+    // The tab runs at once: the headlines are on the lens, not just the label.
+    await until(() => bridge.body.includes('1. 삼성전자'), 'the headlines')
+
+    askTyped('비서로 돌아가')
+    await until(() => selected('assistant'), 'home by voice')
+    expect(bridge.status).toBe('[비서]  사진  뉴스  소리')
+  })
+
+  it('leaves an answer behind when the wearer names a tab out loud', async () => {
+    await boot()
+    askTyped('다낭 날씨 어때?')
+    await until(() => answerVisible(), 'the answer')
+    expect(bridge.status).toContain('답변')
+
+    askTyped('사진')
+    await until(() => bridge.body.includes('무엇이든 찍어 보세요'), 'the camera invitation at once')
+    expect(bridge.status).toBe('비서  [사진]  뉴스  소리')
+    // The answer itself is untouched on the phone.
+    expect(answerVisible()).toBe(true)
   })
 
   it('reads the news from the relay, and puts it on the lens', async () => {

@@ -229,7 +229,8 @@ describe('the lens answer toggle and auto-clear', () => {
     await settle()
     expect(phase()).toBe('idle')
     expect(lensBody()).toContain('두 번 톡: 방금 답 다시 보기')
-    expect(bridge.status).toBe('Even AI')
+    // 1.2.1: the lens names all four tabs even when the dashboard is off.
+    expect(bridge.status).toBe('[비서]  사진  뉴스  소리')
     // A deliberate gesture needs no explaining note.
     expect(document.querySelector('#ask-note')?.textContent).not.toContain('비웠어요')
     expect(answerCard().hidden).toBe(false)

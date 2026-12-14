@@ -370,6 +370,11 @@ export interface DashboardInput {
   now: Date
   weather?: DashWeather | null
   city?: string
+  /**
+   * The four tabs on one line, the open one in brackets (1.2.1): the slim strip
+   * has no status bar of its own, so its header line carries them instead.
+   */
+  tabs?: string
 }
 
 export interface ColumnGeometry extends DashboardGeometry {
@@ -510,21 +515,28 @@ export function buildStockColumn(input: DashboardInput, geo: ColumnGeometry): st
   return lines.slice(0, geo.maxLines).join('\n')
 }
 
-/** The line under the two columns: what this screen is, and the one gesture. */
-export function buildDashboardStatus(): string {
-  return '시세 · 두 번 톡: 접기'
+/**
+ * The line under the two columns: what this screen is, and the one gesture. The
+ * gesture text is the caller's, because the wearer chooses what the temple does
+ * (1.2.1): "톡: 말하기 · 두 번 톡: 접기" by default.
+ */
+export function buildDashboardStatus(gesture = '두 번 톡: 접기'): string {
+  return `시세 · ${gesture}`
 }
 
 /**
- * The slim header: `11:40 · 다낭 맑음 30° · $1,325 · 100동 5.09`. The rates are
- * written tight here, because the whole line shares one row.
+ * The slim header: `[비서]  사진  뉴스  소리 · 11:40 · 다낭 맑음 30° · $1,325 ·
+ * 100동 5.09`. The four tabs come first (1.2.1) so they are never the part that
+ * drops; the rates are written tight here, because the whole line shares one row.
  */
 export function slimHeader(input: DashboardInput, geo: DashboardGeometry): string {
   const place = weatherLine(input.weather, input.city)
+  const tabs = String(input.tabs ?? '').trim()
   const variants = [
-    [clockText(input.now), place, usdTight(input.fx), vndTight(input.fx)],
-    [clockText(input.now), place, usdTight(input.fx)],
-    [clockText(input.now), place],
+    [tabs, clockText(input.now), place, usdTight(input.fx), vndTight(input.fx)],
+    [tabs, clockText(input.now), place, usdTight(input.fx)],
+    [tabs, clockText(input.now), place],
+    [tabs, clockText(input.now)],
     [clockText(input.now)],
   ]
   for (const parts of variants) {

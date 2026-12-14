@@ -2,7 +2,7 @@
 // shows, so the table, the cycle and the spoken command are pinned here.
 
 import { describe, expect, it } from 'vitest'
-import { MODES, isMode, modeAt, modeFromCommand, modeInfo, nextMode } from '../src/modes'
+import { MODES, isMode, modeAt, modeBar, modeFromCommand, modeInfo, nextMode } from '../src/modes'
 
 describe('the four modes', () => {
   it('runs 비서 → 사진 → 뉴스 → 소리, and wraps', () => {
@@ -33,6 +33,23 @@ describe('the four modes', () => {
     expect(isMode(undefined)).toBe(false)
     expect(isMode(3)).toBe(false)
   })
+
+  it('puts all four on one lens line, the open one in brackets', () => {
+    // 1.2.1: the wearer sees the four tabs on the glasses, not only on the phone.
+    expect(modeBar('assistant')).toBe('[비서]  사진  뉴스  소리')
+    expect(modeBar('photo')).toBe('비서  [사진]  뉴스  소리')
+    expect(modeBar('news')).toBe('비서  사진  [뉴스]  소리')
+    expect(modeBar('sound')).toBe('비서  사진  뉴스  [소리]')
+    for (const mode of MODES) {
+      const bar = modeBar(mode)
+      for (const other of MODES) expect(bar).toContain(modeInfo(other).tag)
+      // Exactly one tab is bracketed: the one that is open.
+      expect(bar.split('[')).toHaveLength(2)
+      expect(bar).toContain(`[${modeInfo(mode).tag}]`)
+    }
+    // The slim header asks for one space, so the clock and both rates still fit.
+    expect(modeBar('assistant', ' ')).toBe('[비서] 사진 뉴스 소리')
+  })
 })
 
 describe('switching a tab by voice', () => {
@@ -54,6 +71,17 @@ describe('switching a tab by voice', () => {
     expect(modeFromCommand('소리 모드 켜 줘')).toBe('sound')
     expect(modeFromCommand('카메라로 전환')).toBe('photo')
     expect(modeFromCommand('대화 모드로 가줘')).toBe('assistant')
+  })
+
+  it('takes an opening verb as well as a switch', () => {
+    // 1.2.1: "뉴스 열어줘" must open the tab, not be read as a question about news.
+    expect(modeFromCommand('뉴스 열어줘')).toBe('news')
+    expect(modeFromCommand('사진 열어')).toBe('photo')
+    expect(modeFromCommand('소리 열어 줘')).toBe('sound')
+    expect(modeFromCommand('뉴스 틀어줘')).toBe('news')
+    // And the way home.
+    expect(modeFromCommand('비서로 돌아가')).toBe('assistant')
+    expect(modeFromCommand('비서 돌아가줘')).toBe('assistant')
   })
 
   it('leaves a question a question', () => {
