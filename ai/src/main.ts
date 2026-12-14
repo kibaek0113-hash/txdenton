@@ -470,7 +470,7 @@ function tabHint(which: Mode): string {
   const run =
     settings.tap === 'modes'
       ? '톡: 다음 탭'
-      : which === 'photo'
+      : settings.tap === 'photo' || which === 'photo'
         ? '톡: 사진 대기'
         : which === 'sound'
           ? '톡: 6초 듣기'
@@ -485,7 +485,9 @@ function tabHint(which: Mode): string {
  * moves the category, unless the wearer made the tap a tab switch.
  */
 function newsTapHint(): string {
-  return `${settings.tap === 'modes' ? '톡: 다음 탭' : '톡: 다음 뉴스 탭'} · ${doubleTapHint('news')}`
+  const run =
+    settings.tap === 'modes' ? '톡: 다음 탭' : settings.tap === 'photo' ? '톡: 사진 대기' : '톡: 다음 뉴스 탭'
+  return `${run} · ${doubleTapHint('news')}`
 }
 
 /** The double tap in a word: the wearer's own choice, else leave the tab. */

@@ -548,4 +548,11 @@ describe('one app, four tabs', () => {
     expect(bridge.status).toBe('[비서]  사진  뉴스  소리')
     expect(bridge.body).toContain('안경 다리를 톡')
   })
+
+  it('names 사진 대기 in the news hint when that is what the tap means', async () => {
+    await boot({ mode: 'news', tap: 'photo' })
+    await until(() => bridge.body.includes('1. 삼성전자'), 'the first headlines')
+    // The hint follows the wearer's own gesture, not the tab's default (1.2.2).
+    expect(bridge.body).toContain('톡: 사진 대기 · 두 번 톡: 나가기')
+  })
 })
