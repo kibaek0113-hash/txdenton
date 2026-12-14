@@ -137,6 +137,26 @@ const NEWS_ITEMS = [
   { title: '다낭 관광객 증가', source: 'VnExpress', link: 'https://n/3' },
 ]
 
+/** Each category answers with its own first headline, so a tab move is provable. */
+const NEWS_BY_CAT: Record<string, { title: string; source: string; link: string }[]> = {
+  top: NEWS_ITEMS,
+  economy: [
+    { title: '코스피 2,700 돌파', source: '한국경제', link: 'https://n/e1' },
+    { title: '환율 1,320원대', source: '연합뉴스', link: 'https://n/e2' },
+    { title: '삼성전자 배당 확대', source: '머니투데이', link: 'https://n/e3' },
+  ],
+  tech: [
+    { title: 'AI 반도체 신제품 공개', source: '전자신문', link: 'https://n/t1' },
+    { title: '스마트폰 신모델 공개', source: 'ZDNet', link: 'https://n/t2' },
+    { title: '오픈AI 새 모델 발표', source: 'IT조선', link: 'https://n/t3' },
+  ],
+  society: [
+    { title: '수도권 폭설 예보', source: 'KBS', link: 'https://n/s1' },
+    { title: '전국 버스 파업 예고', source: '오마이뉴스', link: 'https://n/s2' },
+    { title: '초등 돌봄 확대', source: '한겨레', link: 'https://n/s3' },
+  ],
+}
+
 function body(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { 'Content-Type': 'application/json' } })
 }
@@ -155,7 +175,10 @@ async function fakeFetch(input: string | URL | Request): Promise<Response> {
   if (url.includes('action=photo')) {
     return body({ ok: true, hasPhoto: true, dataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==' })
   }
-  if (url.includes('action=news')) return body({ ok: true, items: NEWS_ITEMS })
+  if (url.includes('action=news')) {
+    const cat = new URL(url).searchParams.get('cat') ?? 'top'
+    return body({ ok: true, items: NEWS_BY_CAT[cat] ?? NEWS_ITEMS })
+  }
   if (url.includes('action=quote')) {
     return body({ ok: true, quotes: [], fx: { usdKrw: 1325, vnd100Krw: 5.09 }, updatedAt: new Date().toISOString() })
   }
@@ -459,5 +482,70 @@ describe('one app, four tabs', () => {
     document.querySelector('#ask-form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     await until(() => document.querySelector('#mode-tabs .tab[data-mode="photo"]')?.getAttribute('aria-selected') === 'true', 'the photo tab')
     expect(ask).not.toHaveBeenCalled()
+  })
+
+  // 1.2.2: "뉴스도 탭을 넣어야지 핸드폰에 탭을 넣으면 아무소용없고" — the four news
+  // categories are on the glasses, and a temple tap moves them there.
+  it('moves 주요 → 경제 → IT → 사회 on the glasses with one tap each', async () => {
+    await boot({ mode: 'news' })
+    await until(() => bridge.body.includes('1. 삼성전자'), 'the first headlines')
+    expect(bridge.body.split('\n')[0]).toBe('[주요]  경제  IT  사회')
+    expect(bridge.body).toContain('톡: 다음 뉴스 탭')
+    expect(document.querySelector('#news-cats button[aria-pressed="true"]')?.textContent).toContain('주요')
+
+    const steps: [string, string, string][] = [
+      ['[경제]  IT  사회', '코스피', 'economy'],
+      ['경제  [IT]  사회', 'AI 반도체', 'tech'],
+      ['경제  IT  [사회]', '수도권 폭설', 'society'],
+      ['[주요]  경제  IT  사회', '삼성전자', 'top'],
+    ]
+    for (const [bar, headline, cat] of steps) {
+      tap()
+      // The bracket moves before the headlines, so a tap never looks lost.
+      await until(() => bridge.body.includes(headline), `the ${cat} headlines`)
+      expect(bridge.body.split('\n')[0]).toContain(bar)
+      expect(calls.filter((u) => u.includes('action=news')).slice(-1)[0]).toContain(`cat=${cat}`)
+      expect(document.querySelector('#news-cats button[aria-pressed="true"]')?.textContent).toContain(
+        cat === 'top' ? '주요' : cat === 'economy' ? '경제' : cat === 'tech' ? 'IT' : '사회',
+      )
+    }
+    // The phone list, the lens and the remembered category agree at the end.
+    expect(JSON.parse(localStorage.getItem('even-ai-voice.settings.v1') ?? '{}').newsCat).toBe('top')
+  })
+
+  it('switches the news category and reads the list from a word in the news tab', async () => {
+    await boot({ mode: 'news' })
+    await until(() => bridge.body.includes('1. 삼성전자'), 'the first headlines')
+    const { askQuestion } = await import('../src/ask')
+    const ask = vi.mocked(askQuestion)
+    ask.mockClear()
+
+    // A bare category name is the tab's own command, not a question.
+    askTyped('경제')
+    await until(() => bridge.body.includes('코스피'), 'the economy headlines')
+    expect(bridge.body.split('\n')[0]).toContain('[경제]')
+    expect(answerVisible()).toBe(false)
+    expect(ask).not.toHaveBeenCalled()
+
+    // "경제 뉴스" does the same, and the tab stays on the glasses.
+    askTyped('사회 뉴스')
+    await until(() => bridge.body.includes('수도권 폭설'), 'the society headlines')
+    expect(bridge.body.split('\n')[0]).toContain('[사회]')
+    expect(answerVisible()).toBe(false)
+
+    // "읽어 줘" reads the category that is up, through the earphones.
+    askTyped('읽어줘')
+    await until(() => answerVisible(), 'the spoken briefing')
+    expect(document.querySelector('#answer-title')?.textContent).toBe('사회 3개')
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+  it('comes back out to 비서 from the news tab on two taps', async () => {
+    await boot({ mode: 'news' })
+    await until(() => bridge.body.includes('1. 삼성전자'), 'the first headlines')
+    doubleTap()
+    await until(() => selected('assistant'), 'home')
+    expect(bridge.status).toBe('[비서]  사진  뉴스  소리')
+    expect(bridge.body).toContain('안경 다리를 톡')
   })
 })

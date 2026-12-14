@@ -15,16 +15,18 @@ export interface NewsCatInfo {
   id: NewsCat
   /** The button on the phone and the first word on the lens. */
   label: string
+  /** The one word the lens bar has room for (1.2.2): 주요 · 경제 · IT · 사회. */
+  tag: string
   hint: string
   /** Words that pick this category from a spoken question. */
   words: RegExp
 }
 
 export const NEWS_CATS: readonly NewsCatInfo[] = [
-  { id: 'top', label: '주요 속보', hint: '지금 가장 많이 읽는', words: /(주요|속보|종합|헤드라인|톱|top)/i },
-  { id: 'economy', label: '경제·증시', hint: '코스피·환율·기업', words: /(경제|증시|주식|코스피|환율|기업|금리|부동산)/ },
-  { id: 'tech', label: 'IT·테크', hint: 'AI·반도체·신제품', words: /(IT|아이티|테크|기술|AI|인공지능|반도체|스마트폰|과학)/i },
-  { id: 'society', label: '사회', hint: '사건·정치·생활', words: /(사회|사건|사고|정치|국회|경찰|법원|생활|교육)/ },
+  { id: 'top', label: '주요 속보', tag: '주요', hint: '지금 가장 많이 읽는', words: /(주요|속보|종합|헤드라인|톱|top)/i },
+  { id: 'economy', label: '경제·증시', tag: '경제', hint: '코스피·환율·기업', words: /(경제|증시|주식|코스피|환율|기업|금리|부동산)/ },
+  { id: 'tech', label: 'IT·테크', tag: 'IT', hint: 'AI·반도체·신제품', words: /(IT|아이티|테크|기술|AI|인공지능|반도체|스마트폰|과학)/i },
+  { id: 'society', label: '사회', tag: '사회', hint: '사건·정치·생활', words: /(사회|사건|사고|정치|국회|경찰|법원|생활|교육)/ },
 ]
 
 export const DEFAULT_NEWS_CAT: NewsCat = 'top'
@@ -38,6 +40,29 @@ export function isNewsCat(value: unknown): value is NewsCat {
 export function catInfo(cat: NewsCat): NewsCatInfo {
   return NEWS_CATS.find((c) => c.id === cat) ?? NEWS_CATS[0]
 }
+
+/**
+ * The four news categories on one lens line, the open one in brackets (1.2.2):
+ * `[주요]  경제  IT  사회`.
+ *
+ * 169px of the lens body's 556, so the bar sits at the head of every news screen
+ * — the list, one article, and the empty tab — and a tap that moves the bracket
+ * is visible on the glasses before the headlines even arrive. Brackets rather
+ * than colour because the lens font draws them; the two spaces keep the four
+ * words apart on the hardware, the same way the tab bar does (1.2.1).
+ */
+export function newsCatBar(active: NewsCat, gap = '  '): string {
+  return NEWS_CATS.map((c) => (c.id === active ? `[${c.tag}]` : c.tag)).join(gap)
+}
+
+/** The next news category: 주요 → 경제 → IT → 사회 → 주요. */
+export function nextNewsCat(cat: NewsCat): NewsCat {
+  const i = NEWS_CATS.findIndex((c) => c.id === cat)
+  return NEWS_CATS[(i + 1) % NEWS_CATS.length].id
+}
+
+/** The line under the headlines: what one tap does now (1.2.2). */
+export const NEWS_TAP_HINT = '톡: 다음 뉴스 탭 · 두 번 톡: 나가기'
 
 /**
  * The category a question asks for: "경제 뉴스 읽어 줘" is economy, "IT 뉴스" is
@@ -57,6 +82,61 @@ export function looksLikeNews(text: string): boolean {
   const q = String(text || '')
   if (!/(뉴스|속보|헤드라인|기사|news)/i.test(q)) return false
   return /(뉴스|속보|헤드라인|기사)/.test(q)
+}
+
+/** The one word alone that names a news category (1.2.2). */
+const CAT_TOKENS: readonly [NewsCat, RegExp][] = [
+  ['top', /^(주요|속보|주요속보|헤드라인|톱|top)$/i],
+  ['economy', /^(경제|증시|주식|코스피|환율|경제증시)$/],
+  ['tech', /^(it|아이티|테크|기술|반도체|과학)$/i],
+  ['society', /^(사회|사건|사고|정치|생활)$/],
+]
+
+/** Words that carry no category: the tab's name, politeness, and the verbs. */
+const CAT_FILLER =
+  /^(뉴스|소식|목록|기사|탭|카테고리|분류|좀|다시|한번|지금|빨리|보여|보여줘|띄워|띄워줘|틀어|틀어줘|열어|열어줘|해|해줘|줘|주세요|줄래|봐|보세요|좀더)$/
+/** The verb that asks for the list to be read out, with what follows it. */
+const READ_VERB = /(?:다시\s*)?(?:읽어|들려|불러|말해)\s*(?:줘|주세요|줄래|봐|보세요|주시겠어요)?/
+const PARTICLE = /(을|를|은|는|이|가|로|으로|만|도|에|의|랑|와|과)$/
+
+/** What a short sentence means inside the 📰 뉴스 tab (1.2.2). */
+export type NewsVoice = { kind: 'cat'; cat: NewsCat; speak: boolean } | { kind: 'read' }
+
+/**
+ * A short word in the news tab is about the tab, not a question for the model:
+ * "경제" moves the bracket to 경제, "경제 뉴스 읽어 줘" moves it and reads it,
+ * and "읽어 줘" reads the list that is already up.
+ *
+ * Only a sentence made entirely of category words and filler counts, so a real
+ * question ("코스피 지금 얼마야") is still answered by the assistant.
+ */
+export function newsVoiceCommand(text: string): NewsVoice | null {
+  const q = String(text || '')
+    .trim()
+    .replace(/[.!?~,。]+$/gu, '')
+    .replace(/\s+/g, ' ')
+  if (!q) return null
+  const speak = READ_VERB.test(q)
+  const rest = q.replace(new RegExp(READ_VERB.source, 'g'), ' ').replace(/\s+/g, ' ').trim()
+  const tokens = rest
+    ? rest
+        .split(' ')
+        .map((t) => t.replace(PARTICLE, ''))
+        .filter(Boolean)
+    : []
+  let cat: NewsCat | null = null
+  for (const token of tokens) {
+    if (CAT_FILLER.test(token)) continue
+    const found = CAT_TOKENS.find(([, words]) => words.test(token))?.[0] ?? null
+    // A word that is not a category is the wearer asking something else.
+    if (!found) return null
+    if (cat && cat !== found) return null
+    cat = found
+  }
+  if (cat) return { kind: 'cat', cat, speak }
+  // No category named: "읽어 줘", "뉴스 읽어 줘" mean the list that is up.
+  if (speak) return { kind: 'read' }
+  return null
 }
 
 export interface NewsItem {
@@ -207,9 +287,19 @@ interface Geo {
  * The list on the lens: five numbered headlines that each fit the lens width.
  * The number is what a temple tap counts through, so it stays in front.
  */
-export function newsListLens(digest: NewsDigest, geo: Geo, now: Date = new Date()): NewsLensText {
-  const status = `${digest.label} · ${digest.items.length}개${digest.stale ? ' · 지난 목록' : ''} · 톡: 읽기`
-  if (!digest.items.length) return { status: `${digest.label} · 뉴스 없음`, body: '뉴스를 받지 못했어요.\n잠시 뒤 다시 볼게요.' }
+export function newsListLens(
+  digest: NewsDigest,
+  geo: Geo,
+  now: Date = new Date(),
+  /** What one tap does here; the 📰 tab passes the wearer's own gesture. */
+  hint: string = NEWS_TAP_HINT,
+): NewsLensText {
+  const status = `${digest.label} · ${digest.items.length}개${digest.stale ? ' · 지난 목록' : ''}`
+  // The four categories ride at the very top of every news screen (1.2.2).
+  const bar = newsCatBar(digest.cat)
+  if (!digest.items.length) {
+    return { status: `${digest.label} · 뉴스 없음`, body: `${bar}\n\n뉴스를 받지 못했어요.\n잠시 뒤 다시 볼게요.\n\n${hint}` }
+  }
   const lines: string[] = []
   digest.items.forEach((item, i) => {
     const number = `${i + 1}. `
@@ -222,13 +312,13 @@ export function newsListLens(digest: NewsDigest, geo: Geo, now: Date = new Date(
   // The top story's own lines, so the lens carries a summary as well as the list
   // (the request that made this tab: head-lines and the gist of the first one).
   const top = itemLines(digest.items[0], 2)
-  const blocks = [lines.join('\n')]
+  const blocks = [bar, lines.join('\n')]
   if (top.length) {
     blocks.push(top.map((l) => wrap(`· ${sanitizeLensText(l)}`, geo.maxWidth, geo.measure).join('\n')).join('\n'))
   }
   const stamp = formatWhen(digest.updatedAt ? new Date(digest.updatedAt).toISOString() : null, now)
-  // 1.2.1: the lens says how to leave the tab, not only how to read it.
-  blocks.push(stamp ? `${stamp} 기준 · 톡: 읽어 주기 · 두 번 톡: 나가기` : '톡: 읽어 주기 · 두 번 톡: 나가기')
+  // 1.2.2: a tap moves the category, so the hint names that (and the way out).
+  blocks.push(stamp ? `${stamp} 기준 · ${hint}` : hint)
   return { status, body: clampLensText(blocks.join('\n\n')) }
 }
 
@@ -238,12 +328,16 @@ export function newsArticleLens(
   index: number,
   geo: Geo,
   now: Date = new Date(),
+  hint: string = NEWS_TAP_HINT,
 ): NewsLensText {
   const i = Math.max(0, Math.min(digest.items.length - 1, index))
   const item = digest.items[i]
-  if (!item) return newsListLens(digest, geo, now)
+  if (!item) return newsListLens(digest, geo, now, hint)
   const status = `${digest.label} ${i + 1}/${digest.items.length} · 쓸기: 스크롤`
-  const blocks: string[] = [wrap(sanitizeLensText(item.title), geo.maxWidth, geo.measure).join('\n')]
+  const blocks: string[] = [
+    newsCatBar(digest.cat),
+    wrap(sanitizeLensText(item.title), geo.maxWidth, geo.measure).join('\n'),
+  ]
   const lines = itemLines(item)
   if (lines.length) {
     blocks.push(lines.map((l) => wrap(`· ${sanitizeLensText(l)}`, geo.maxWidth, geo.measure).join('\n')).join('\n'))
@@ -252,7 +346,7 @@ export function newsArticleLens(
   }
   const meta = sourceLine(item, now)
   if (meta) blocks.push(meta)
-  blocks.push('톡: 읽어 주기 · 두 번 톡: 나가기')
+  blocks.push(hint)
   return { status, body: clampLensText(blocks.join('\n\n')) }
 }
 

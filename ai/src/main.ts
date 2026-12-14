@@ -45,13 +45,17 @@ import { currentLocation, isFresh as locationIsFresh, type GeoFix } from './loca
 import { isMode, modeBar, modeFromCommand, modeInfo, nextMode, type Mode } from './modes'
 import {
   catFromText,
+  catInfo,
   fetchNews,
   itemLines,
   looksLikeNews,
   newsArticleLens,
   newsBrief,
+  newsCatBar,
   newsListLens,
   newsSpeech,
+  newsVoiceCommand,
+  nextNewsCat,
   type NewsCat,
   type NewsDigest,
 } from './news'
@@ -298,6 +302,8 @@ let soundQuestion = ''
 let newsDigest: NewsDigest | null = null
 let newsIndex = 0
 let newsBusy = false
+/** Counts news requests, so a newer tap on the temple wins over an older fetch. */
+let newsSeq = 0
 
 // ── 🔴 Gemini 4 Live (1.1.4) ────────────────────────────────────────────────
 /** The open live session, while a question is being heard or answered. */
@@ -469,9 +475,17 @@ function tabHint(which: Mode): string {
         : which === 'sound'
           ? '톡: 6초 듣기'
           : which === 'news'
-            ? '톡: 읽어 주기'
+            ? '톡: 다음 뉴스 탭'
             : '톡: 말하기'
   return `${run} · ${doubleTapHint(which)}`
+}
+
+/**
+ * What one temple tap does in 📰 뉴스, in the lens's few words (1.2.2): a tap
+ * moves the category, unless the wearer made the tap a tab switch.
+ */
+function newsTapHint(): string {
+  return `${settings.tap === 'modes' ? '톡: 다음 탭' : '톡: 다음 뉴스 탭'} · ${doubleTapHint('news')}`
 }
 
 /** The double tap in a word: the wearer's own choice, else leave the tab. */
@@ -844,7 +858,9 @@ async function handleTap(): Promise<void> {
     return
   }
   if (mode === 'news') {
-    await presentNews()
+    // 1.2.2: "뉴스도 탭을 넣어야지 핸드폰에 탭을 넣으면 아무소용없고" — one tap
+    // moves the bracket on the glasses itself: [주요] → [경제] → [IT] → [사회].
+    await nextNewsCategory()
     return
   }
   await startListening()
@@ -1251,14 +1267,26 @@ async function finishSoundCapture(): Promise<void> {
 // ── 📰 뉴스 ─────────────────────────────────────────────────────────────────
 /** The list on the lens, from what this tab already holds. */
 async function paintNewsLens(): Promise<void> {
-  if (!newsDigest || !newsDigest.items.length) {
+  const cat = settings.newsCat
+  const bar = newsCatBar(cat)
+  const label = catInfo(cat).label
+  // A load on its way: the bar has already moved to the category the wearer
+  // tapped, and the lens says so before the headlines land (1.2.2).
+  if (newsBusy) {
     await paintPage('page', {
-      [STATUS_ID]: lensStatus([newsDigest ? '뉴스 비어 있음' : '뉴스 고르면 떠요']),
-      [BODY_ID]: newsDigest?.message ?? idleBody('news'),
+      [STATUS_ID]: lensStatus([label, '불러오는 중']),
+      [BODY_ID]: `${bar}\n\n${label} 불러오는 중…`,
     })
     return
   }
-  const lens = newsListLens(newsDigest, lensGeo)
+  if (!newsDigest || !newsDigest.items.length) {
+    await paintPage('page', {
+      [STATUS_ID]: lensStatus([newsDigest ? '뉴스 비어 있음' : '뉴스 고르면 떠요']),
+      [BODY_ID]: `${bar}\n\n${newsDigest?.message ?? idleBody('news')}`,
+    })
+    return
+  }
+  const lens = newsListLens(newsDigest, lensGeo, new Date(), newsTapHint())
   answerLensText = lens.body
   await paintPage('page', { [STATUS_ID]: lens.status, [BODY_ID]: lens.body })
 }
@@ -1268,15 +1296,21 @@ async function loadNews(
   cat: NewsCat,
   opts: { speak?: boolean; nocache?: boolean; question?: string } = {},
 ): Promise<void> {
-  if (newsBusy) return
+  // A newer request (another tap on the temple) replaces this one: the older
+  // answer is dropped instead of painting over the category now on the lens.
+  const mine = ++newsSeq
   newsBusy = true
   settings = { ...settings, newsCat: cat }
   persist(settings)
   ui.setNewsCat(cat)
   ui.setNewsNote('불러오는 중…')
   ui.showNewsList([], { busy: true })
+  // The bracket moves at once, so every tap looks like it landed.
+  if (idleNow()) await paintNewsLens()
   try {
     const digest = await fetchNews(settings.relayUrl, cat, { limit: 5, nocache: opts.nocache })
+    if (mine !== newsSeq) return
+    newsBusy = false
     newsDigest = digest
     if (!digest.ok || !digest.items.length) {
       ui.setNewsNote(digest.message ?? '뉴스를 받지 못했어요.', 'error')
@@ -1292,8 +1326,24 @@ async function loadNews(
     if (opts.speak) await presentNews()
     else if (idleNow()) await paintNewsLens()
   } finally {
-    newsBusy = false
+    if (mine === newsSeq) newsBusy = false
   }
+}
+
+/**
+ * 1.2.2: one tap inside 📰 뉴스 moves to the next category and loads it, so the
+ * wearer changes 주요 · 경제 · IT · 사회 with the glasses on and the phone in a
+ * pocket. An answer being read (the briefing that was read aloud) gives the
+ * lens up first: the wearer just asked for another category.
+ */
+async function nextNewsCategory(): Promise<void> {
+  const next = nextNewsCat(settings.newsCat)
+  settings = { ...settings, newsCat: next }
+  persist(settings)
+  ui.setNewsCat(next)
+  ui.setAskNote(`${catInfo(next).label}로 넘어갔어요. 다시 톡하면 다음 분류, 읽어 드리려면 폰의 🔊.`)
+  if (phase === 'answer') await putAnswerAway(false)
+  await loadNews(next)
 }
 
 /** Puts the headlines on the lens with no answer attached (👓 안경에 띄우기). */
@@ -1323,12 +1373,12 @@ async function presentNews(index?: number): Promise<void> {
       provider: 'news',
       model: 'relay',
     }
-    await presentResult(result, { lens: newsArticleLens(digest, newsIndex, lensGeo) })
+    await presentResult(result, { lens: newsArticleLens(digest, newsIndex, lensGeo, new Date(), newsTapHint()) })
     return
   }
   const brief = newsBrief(digest)
   const result: AskResult = { ...brief, provider: 'news', model: 'relay' }
-  await presentResult(result, { lens: newsListLens(digest, lensGeo) })
+  await presentResult(result, { lens: newsListLens(digest, lensGeo, new Date(), newsTapHint()) })
 }
 
 
@@ -1918,6 +1968,26 @@ async function transcribeAndAsk(pcm: Int16Array): Promise<void> {
 async function ask(text: string, viaVoice: boolean): Promise<void> {
   const question = text.trim()
   if (!question) return
+
+  // ── 📰 1.2.2: a short word in the news tab belongs to the tab ─────────────
+  // "경제" moves the bracket to 경제 on the glasses, "경제 뉴스 읽어 줘" moves it
+  // and reads it, "읽어 줘" reads the list that is already up. Anything else
+  // ("코스피 지금 얼마야") stays a question for the assistant below.
+  if (mode === 'news') {
+    const spoken = newsVoiceCommand(question)
+    if (spoken) {
+      stopVoice()
+      if (spoken.kind === 'read') {
+        await presentNews()
+        return
+      }
+      await loadNews(spoken.cat, { speak: spoken.speak, question: spoken.speak ? question : undefined })
+      if (!spoken.speak) {
+        ui.setAskNote(`${catInfo(spoken.cat).label}로 바꿨어요. 안경에서 한 번 톡하면 다음 분류로 넘어가요.`)
+      }
+      return
+    }
+  }
 
   // ── 1.2.0: one question can belong to another tab ───────────────────────
   // A spoken tab command switches instead of asking ("사진 모드", "뉴스"). 1.2.1

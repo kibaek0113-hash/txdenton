@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   NEWS_LIST_SIZE,
+  NEWS_TAP_HINT,
   catFromText,
   catInfo,
   fetchNews,
@@ -11,9 +12,12 @@ import {
   itemLines,
   newsArticleLens,
   newsBrief,
+  newsCatBar,
   newsListLens,
   newsSpeech,
   newsUrl,
+  newsVoiceCommand,
+  nextNewsCat,
   parseNewsItems,
   type NewsDigest,
 } from '../src/news'
@@ -130,11 +134,13 @@ describe('what the lens and the earphones get', () => {
     const lens = newsListLens(digest, GEO)
     expect(lens.status).toContain('주요 속보')
     expect(lens.status).toContain('3개')
-    expect(lens.body.split('\n')[0].startsWith('1. ')).toBe(true)
+    // 1.2.2: the four categories open the body, before the headlines.
+    expect(lens.body.split('\n')[0]).toBe('[주요]  경제  IT  사회')
+    expect(lens.body).toContain('1. ')
     expect(lens.body).toContain('2. ')
     // The gist of the first story travels with the list.
     expect(lens.body).toContain('· 반도체 수출이 늘었다')
-    expect(lens.body).toContain('톡: 읽어 주기')
+    expect(lens.body).toContain(NEWS_TAP_HINT)
     // Every line fits the lens width, or is cut with an ellipsis.
     for (const line of lens.body.split('\n')) expect(GEO.measure(line)).toBeLessThanOrEqual(520 + 12)
   })
@@ -142,10 +148,12 @@ describe('what the lens and the earphones get', () => {
   it('shows one article with its related lines and source', () => {
     const lens = newsArticleLens(digest, 0, GEO)
     expect(lens.status).toContain('1/3')
+    // The categories stay on the screen the article opens (1.2.2).
+    expect(lens.body.split('\n')[0]).toBe('[주요]  경제  IT  사회')
     expect(lens.body).toContain('삼성전자')
     expect(lens.body).toContain('· 반도체 수출이 늘었다')
     expect(lens.body).toContain('연합뉴스')
-    expect(lens.body).toContain('톡: 읽어 주기 · 두 번 톡: 나가기')
+    expect(lens.body).toContain(NEWS_TAP_HINT)
   })
 
   it('turns the list into an answer the phone and the earphones already read', () => {
@@ -170,5 +178,74 @@ describe('what the lens and the earphones get', () => {
     expect(formatWhen(null)).toBe('')
     expect(formatWhen(new Date().toISOString())).toMatch(/^\d{2}:\d{2}$/)
     expect(formatWhen('2025-12-13T05:05:00Z')).toMatch(/^\d{2}\.\d{2} \d{2}:\d{2}$/)
+  })
+})
+
+describe('the four news tabs on the glasses (1.2.2)', () => {
+  const base: NewsDigest = {
+    ok: true,
+    cat: 'top',
+    label: '주요 속보',
+    items: parseNewsItems(ITEMS, 5),
+    stale: false,
+    updatedAt: null,
+  }
+
+  it('puts all four categories on one line, the open one bracketed', () => {
+    expect(newsCatBar('top')).toBe('[주요]  경제  IT  사회')
+    expect(newsCatBar('economy')).toBe('주요  [경제]  IT  사회')
+    expect(newsCatBar('tech')).toBe('주요  경제  [IT]  사회')
+    expect(newsCatBar('society')).toBe('주요  경제  IT  [사회]')
+    // Exactly one bracket pair, and it fits the 556px lens body.
+    expect(newsCatBar('economy').split('[')).toHaveLength(2)
+    expect(GEO.measure(newsCatBar('society'))).toBeLessThan(556)
+  })
+
+  it('cycles 주요 → 경제 → IT → 사회 and wraps back to 주요', () => {
+    expect(nextNewsCat('top')).toBe('economy')
+    expect(nextNewsCat('economy')).toBe('tech')
+    expect(nextNewsCat('tech')).toBe('society')
+    expect(nextNewsCat('society')).toBe('top')
+  })
+
+  it('carries the tab bar and the tap hint in the list, an article and the empty tab', () => {
+    for (const cat of ['top', 'economy', 'tech', 'society'] as const) {
+      const digest = { ...base, cat, label: catInfo(cat).label }
+      expect(newsListLens(digest, GEO).body.split('\n')[0]).toBe(newsCatBar(cat))
+      expect(newsArticleLens(digest, 1, GEO).body.split('\n')[0]).toBe(newsCatBar(cat))
+    }
+    // The empty tab tells the wearer which category it is waiting on.
+    const empty = newsListLens({ ...base, items: [], message: '뉴스를 받지 못했어요.' }, GEO)
+    expect(empty.body.split('\n')[0]).toBe(newsCatBar('top'))
+    expect(empty.body).toContain('뉴스를 받지 못했어요.')
+  })
+
+  it('lets the caller name the gesture when the tap belongs to the tabs', () => {
+    const modes = '톡: 다음 탭 · 두 번 톡: 나가기'
+    expect(newsListLens(base, GEO, new Date(), modes).body).toContain(modes)
+    expect(newsArticleLens(base, 0, GEO, new Date(), modes).body).toContain(modes)
+  })
+
+  it('reads a short word in the news tab as that tab’s own command', () => {
+    // Bare categories, with or without the word 뉴스.
+    expect(newsVoiceCommand('경제')).toEqual({ kind: 'cat', cat: 'economy', speak: false })
+    expect(newsVoiceCommand('IT')).toEqual({ kind: 'cat', cat: 'tech', speak: false })
+    expect(newsVoiceCommand('사회')).toEqual({ kind: 'cat', cat: 'society', speak: false })
+    expect(newsVoiceCommand('주요')).toEqual({ kind: 'cat', cat: 'top', speak: false })
+    expect(newsVoiceCommand('속보')).toEqual({ kind: 'cat', cat: 'top', speak: false })
+    expect(newsVoiceCommand('경제 뉴스')).toEqual({ kind: 'cat', cat: 'economy', speak: false })
+    expect(newsVoiceCommand('IT 뉴스 보여줘')).toEqual({ kind: 'cat', cat: 'tech', speak: false })
+    // And the same with the list read out.
+    expect(newsVoiceCommand('경제 뉴스 읽어 줘')).toEqual({ kind: 'cat', cat: 'economy', speak: true })
+    expect(newsVoiceCommand('읽어줘')).toEqual({ kind: 'read' })
+    expect(newsVoiceCommand('뉴스 읽어줘')).toEqual({ kind: 'read' })
+    expect(newsVoiceCommand('다시 읽어 줘')).toEqual({ kind: 'read' })
+  })
+
+  it('leaves a real question to the assistant', () => {
+    expect(newsVoiceCommand('코스피 지금 얼마야?')).toBeNull()
+    expect(newsVoiceCommand('삼성전자 뉴스')).toBeNull()
+    expect(newsVoiceCommand('다낭 날씨 어때')).toBeNull()
+    expect(newsVoiceCommand('')).toBeNull()
   })
 })
