@@ -198,7 +198,7 @@ export function parseLastAnswer(raw: string | null | undefined): AskResult | nul
     const v = JSON.parse(raw) as Partial<AskResult> | null
     if (!v || typeof v !== 'object' || Array.isArray(v)) return null
     const provider = v.provider
-    if (provider !== 'groq' && provider !== 'gemini' && provider !== 'open-meteo') return null
+    if (provider !== 'groq' && provider !== 'gemini' && provider !== 'open-meteo' && provider !== 'news' && provider !== 'relay') return null
     const model = typeof v.model === 'string' ? v.model.trim() : ''
     if (!model) return null
     const headline = typeof v.headline === 'string' ? v.headline.trim() : ''
@@ -217,6 +217,7 @@ export function parseLastAnswer(raw: string | null | undefined): AskResult | nul
       provider,
       model,
       ...(v.searched === true ? { searched: true } : {}),
+      ...(v.liveQuotes === true ? { liveQuotes: true } : {}),
       ...(places.length ? { places } : {}),
     }
   } catch {
@@ -2045,7 +2046,12 @@ async function ask(text: string, viaVoice: boolean): Promise<void> {
     }
     // Where they are standing, when the question is about a place around them.
     const here = await locationFor(question)
-    const answer = await askQuestion(question, turns, settings, undefined, undefined, here)
+    // 📈 1.2.3: the dashboard's own quotes come along, so a stock question is
+    // answered from the prices already on the lens instead of a search.
+    const answer = await askQuestion(question, turns, settings, undefined, undefined, here, {
+      snapshot: board.current,
+      refresh: () => board.refresh(true),
+    })
     await presentResult(answer, { here })
   } catch (e) {
     await fail(e instanceof Error ? e.message : '답변을 만들지 못했어요.')

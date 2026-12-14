@@ -989,3 +989,196 @@ Mì Quảng Bà Mua · 1.2km
     expect(ordinary.places).toBeUndefined()
   })
 })
+
+// ── 1.2.3: the wearer's own stocks ──────────────────────────────────────────
+// "주식, 시세" in Vietnam used to be answered with "실시간 주식 시세는 확인이
+// 어려워요" — Gemini's search is blocked there, Groq's web search failed — while
+// the prices of the stocks the wearer had typed into the dashboard were one free
+// relay request away. These are that path.
+const STOCK_QUOTES = [
+  { symbol: '005930.KS', label: '삼성전자', currency: 'KRW', price: 175900, changePercent: -5.9, ok: true },
+  { symbol: '028300.KQ', label: 'HLB', currency: 'KRW', price: 24000, changePercent: 1.2, ok: true },
+  { symbol: 'NVDA', label: '엔비디아', currency: 'USD', price: 135.2, changePercent: 0.4, ok: true },
+  { symbol: '^KS11', label: '코스피', currency: 'KRW', price: 2480.54, changePercent: 0.3, ok: true },
+]
+
+function quotesBody(quotes = STOCK_QUOTES, updatedAt = '2026-12-13T03:00:00Z'): Response {
+  return json({ ok: true, quotes, fx: { usdKrw: 1325 }, updatedAt })
+}
+
+const STOCK_ANSWER = `[요약] 삼성전자 175,900원 ▼5.9%\n[핵심]\n삼성전자는 175,900원이에요\nHLB는 24,000원이에요\n[본문] 삼성전자는 지금 175,900원으로 어제보다 5.9% 내렸어요.`
+
+const isRelay = (url: string) => url.includes('txdenton.vercel.app')
+
+describe('the wearer’s own stocks in an answer (1.2.3)', () => {
+  it('answers 주식 시세 from the dashboard list without a search agent', async () => {
+    const { fn, calls } = makeFetch((url) => (isRelay(url) ? quotesBody() : chat(STOCK_ANSWER)))
+    const r = await askQuestion(
+      '주식, 시세',
+      [],
+      { ...DEFAULT_SETTINGS, groqKey: 'gsk', geminiKey: 'AIza' },
+      fn,
+      NOW,
+    )
+    // The relay was asked for the quotes, then one plain Groq call answered.
+    expect(calls[0].url).toContain('action=quote')
+    expect(calls).toHaveLength(2)
+    expect(calls[1].url).toContain('api.groq.com')
+    const body = bodyOf(calls[1].init) as { messages: { content: string }[] }
+    expect(body.messages[0].content).toContain('[LIVE] 내 종목 시세')
+    expect(body.messages[0].content).toContain('삼성전자 (005930.KS): 175,900원 ▼5.9%')
+    expect(r.provider).toBe('groq')
+    expect(r.liveQuotes).toBe(true)
+    expect(r.headline).toContain('175,900')
+  })
+
+  it('never sends Gemini a search tool for a question the quotes already answer', async () => {
+    const { fn, calls } = makeFetch((url) =>
+      isRelay(url)
+        ? quotesBody()
+        : json({ candidates: [{ content: { parts: [{ text: STOCK_ANSWER }] } }] }),
+    )
+    const r = await askQuestion(
+      '내 종목 시세 알려 줘',
+      [],
+      { ...DEFAULT_SETTINGS, geminiKey: 'AIza' },
+      fn,
+      NOW,
+    )
+    expect(r.provider).toBe('gemini')
+    expect(r.searched).toBe(false)
+    const body = bodyOf(calls[1].init)
+    expect(body.tools).toBeUndefined()
+    expect(JSON.stringify(body)).toContain('[LIVE]')
+  })
+
+  it('replaces a refusal with the numbers it was handed', async () => {
+    // Exactly what the model said in Vietnam before 1.2.3.
+    const refusal = '[요약] 실시간 주식 시세는 확인이 어려워요\n[핵심]\n지금은 확인이 어려워요\n[본문] 실시간 시세는 확인이 어려워요.'
+    const { fn } = makeFetch((url) => (isRelay(url) ? quotesBody() : chat(refusal)))
+    const r = await askQuestion('주식, 시세', [], { ...DEFAULT_SETTINGS, groqKey: 'gsk' }, fn, NOW)
+    expect(r.provider).toBe('groq')
+    expect(r.headline).toBe('4종목 · 삼성전자 ▼5.9%')
+    expect(r.lines.join(' ')).toContain('175,900원')
+    expect(r.headline).not.toContain('어려')
+  })
+
+  it('answers from the relay alone when every model is out of quota', async () => {
+    const { fn } = makeFetch((url) =>
+      isRelay(url) ? quotesBody() : json({ error: { message: 'rate limit' } }, 429),
+    )
+    const r = await askQuestion(
+      '삼성전자 주가 어때',
+      [],
+      { ...DEFAULT_SETTINGS, groqKey: 'gsk', geminiKey: 'AIza' },
+      fn,
+      NOW,
+    )
+    expect(r.provider).toBe('relay')
+    expect(r.headline).toBe('삼성전자 175,900원 ▼5.9%')
+    expect(answerMeta(r)).toBe('내 종목 시세 · 중계 서버')
+  })
+
+  it('reuses the dashboard’s snapshot instead of asking the relay again', async () => {
+    const { fn, calls } = makeFetch(() => chat(STOCK_ANSWER))
+    const r = await askQuestion(
+      '내 종목 시세',
+      [],
+      { ...DEFAULT_SETTINGS, groqKey: 'gsk' },
+      fn,
+      new Date('2026-12-13T03:00:30Z'),
+      null,
+      {
+        snapshot: { quotes: STOCK_QUOTES.map((q) => ({ ...q, name: null })), fx: null, updatedAt: '2026-12-13T03:00:00Z' },
+        refresh: async () => null,
+      },
+    )
+    expect(calls.some((c) => isRelay(c.url))).toBe(false)
+    expect(r.liveQuotes).toBe(true)
+  })
+
+  it('still searches a stock the wearer does not have, with their list beside it', async () => {
+    const { fn, calls } = makeFetch((url) =>
+      isRelay(url)
+        ? quotesBody()
+        : json({ candidates: [{ content: { parts: [{ text: GOOD }] } }] }),
+    )
+    const r = await askQuestion(
+      '테슬라 주가 어때',
+      [],
+      { ...DEFAULT_SETTINGS, groqKey: 'gsk', geminiKey: 'AIza' },
+      fn,
+      NOW,
+    )
+    // Gemini's search still goes first for the stock it does not hold…
+    expect(r.provider).toBe('gemini')
+    expect(bodyOf(calls[1].init).tools).toEqual([GEMINI_SEARCH_TOOL])
+    // …and the dashboard list rides along, so it can say what it does have.
+    expect(JSON.stringify(bodyOf(calls[1].init))).toContain('삼성전자 (005930.KS)')
+  })
+
+  it('leaves an ordinary question alone', async () => {
+    const { fn, calls } = makeFetch(() => chat(GOOD))
+    const r = await askQuestion('재밌는 얘기 해 줘', [], { ...DEFAULT_SETTINGS, groqKey: 'gsk' }, fn, NOW)
+    expect(r.provider).toBe('groq')
+    expect(calls).toHaveLength(1)
+    expect(calls.some((c) => isRelay(c.url))).toBe(false)
+    expect(r.liveQuotes).toBeUndefined()
+  })
+
+  it('respects the 실시간 검색 switch being off', async () => {
+    const { fn, calls } = makeFetch(() => chat(STOCK_ANSWER))
+    await askQuestion('주식 시세', [], { ...DEFAULT_SETTINGS, groqKey: 'gsk', web: false }, fn, NOW)
+    expect(calls.some((c) => isRelay(c.url))).toBe(false)
+  })
+
+  it('keeps the refusal when the relay has nothing either', async () => {
+    const refusal = '[요약] 실시간 주식 시세는 확인이 어려워요\n[핵심]\n지금은 확인이 어려워요\n[본문] 실시간 시세는 확인이 어려워요.'
+    const { fn } = makeFetch((url) =>
+      isRelay(url) ? json({ ok: false }, 500) : chat(refusal),
+    )
+    const r = await askQuestion('주식 시세', [], { ...DEFAULT_SETTINGS, groqKey: 'gsk' }, fn, NOW)
+    // The model's answer stands as before: there were no numbers to correct it with.
+    expect(r.headline).toContain('어려')
+    expect(r.liveQuotes).toBeUndefined()
+  })
+
+  it('labels a quote-based answer as the relay’s', () => {
+    expect(answerMeta({ provider: 'relay', model: 'x', headline: '', lines: [], detail: '' })).toBe(
+      '내 종목 시세 · 중계 서버',
+    )
+    expect(
+      answerMeta({ provider: 'groq', model: 'openai/gpt-oss-120b', liveQuotes: true, headline: '', lines: [], detail: '' }),
+    ).toBe('Groq · openai/gpt-oss-120b · 내 종목 시세')
+  })
+})
+
+describe('a market the wearer does not hold (1.2.3)', () => {
+  it('keeps 금 시세 on the search route instead of answering with their stocks', async () => {
+    const { fn, calls } = makeFetch((url) =>
+      isRelay(url)
+        ? quotesBody()
+        : json({ candidates: [{ content: { parts: [{ text: GOOD }] } }] }),
+    )
+    const r = await askQuestion(
+      '금 시세 어때',
+      [],
+      { ...DEFAULT_SETTINGS, groqKey: 'gsk', geminiKey: 'AIza' },
+      fn,
+      NOW,
+    )
+    // Someone else's number is not in the list: search, never the dashboard.
+    expect(r.provider).toBe('gemini')
+    expect(r.liveQuotes).toBeUndefined()
+    expect(bodyOf(calls[1].init).tools).toEqual([GEMINI_SEARCH_TOOL])
+  })
+
+  it('does not dress a gold question in the dashboard answer when every model fails', async () => {
+    const { fn } = makeFetch((url) =>
+      isRelay(url) ? quotesBody() : json({ error: { message: 'rate limit' } }, 429),
+    )
+    await expect(
+      askQuestion('금 시세 어때', [], { ...DEFAULT_SETTINGS, groqKey: 'gsk' }, fn, NOW),
+    ).rejects.toThrow(/한도/)
+  })
+})

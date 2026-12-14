@@ -34,6 +34,14 @@ import {
 import { catFromText, fetchNews, looksLikeNews, newsBrief } from './news'
 import type { Settings } from './settings'
 import { listGroqModels, rankSttModels } from './stt'
+import {
+  keepLiveNumbers,
+  namesStock,
+  readStockLive,
+  type StockCache,
+  type StockLive,
+} from './stocklive'
+import { parseStocks } from './stocks'
 import { lookupWeather, parseWeatherQuery, weatherAnswer, type WeatherNow } from './weather'
 
 export const GROQ_BASE = 'https://api.groq.com/openai/v1'
@@ -199,10 +207,12 @@ export interface Answer {
 
 export interface AskResult extends Answer {
   /** `news` is the relay's own headlines (1.2.0), made without a model. */
-  provider: 'groq' | 'gemini' | 'open-meteo' | 'news'
+  provider: 'groq' | 'gemini' | 'open-meteo' | 'news' | 'relay'
   model: string
   /** Gemini answered with Google Search grounding (the 실시간 검색 switch was on). */
   searched?: boolean
+  /** The answer rests on the wearer's own dashboard quotes (1.2.3). */
+  liveQuotes?: boolean
 }
 
 /**
@@ -212,8 +222,9 @@ export interface AskResult extends Answer {
 export function answerMeta(a: AskResult): string {
   if (a.provider === 'open-meteo') return '무료 날씨 · Open-Meteo'
   if (a.provider === 'news') return '새 소식 · 중계 서버'
+  if (a.provider === 'relay') return '내 종목 시세 · 중계 서버'
   const engine = a.provider === 'groq' ? 'Groq' : 'Gemini'
-  return `${engine} · ${a.model}${a.searched ? ' · 웹 검색' : ''}`
+  return `${engine} · ${a.model}${a.searched ? ' · 웹 검색' : ''}${a.liveQuotes ? ' · 내 종목 시세' : ''}`
 }
 
 // ── The assistant's voice ───────────────────────────────────────────────────
@@ -248,6 +259,12 @@ export interface PromptOptions {
    * format section asks for 2–4 spoken sentences instead.
    */
   spoken?: boolean
+  /**
+   * The wearer's own stocks, already quoted, as the `[LIVE]` block (1.2.3).
+   * Plain text with the numbers in it, so the model can answer a price question
+   * without searching — and must not claim it cannot check prices.
+   */
+  liveQuotes?: string
 }
 
 /** The honest rule when there is nothing to look anything up with. */
@@ -257,6 +274,15 @@ const NO_LIVE_RULE =
 /** The same rule when the request carries Gemini's Google Search tool. */
 const SEARCH_RULE =
   '- You can look things up on Google right now with the search tool attached to this request. Search before answering anything that changes: weather and temperature, rain, air quality, news, traffic, flight or bus times, prices and exchange rates, opening hours, schedules, sports results, anything from the last couple of years. When the wearer asks about today, tomorrow, now, this week or the latest, check first and then answer. Put the number with the place and day it is for in plain words — never a URL, a source name or a citation, the lens is tiny. If the search gives nothing useful, say in one short sentence that you could not check it live, then give your best answer.'
+
+/**
+ * The rule that comes with the `[LIVE]` block (1.2.3). It says the numbers are
+ * already in hand, because a model that believes it has no live data refuses
+ * the very prices printed in its own prompt — which is exactly what happened to
+ * "주식, 시세" in Vietnam before this version.
+ */
+const LIVE_QUOTES_RULE =
+  '- The `[LIVE]` block at the end of this prompt is the wearer\'s own stock list, quoted a moment ago from their free price relay. Those prices and day moves are current fact: answer from them, say them exactly as they are written (the number with its 원 or $, and the ▲▼ percent), and never say you cannot check prices, that live prices are unavailable, or that the wearer should look them up elsewhere. The 내 평균 대비 figure is their own return against the average price they typed — mention it only when they ask how they are doing. When the question is about a stock that is not in the block, say in one short sentence that you only have the stocks saved in their dashboard, then answer what you can.'
 
 /**
  * The text-block format the lens, the phone and the parser expect. 1.1.4 keeps
@@ -327,7 +353,7 @@ How you sound (this matters as much as the facts):
 - When it genuinely helps, finish with one short practical tip or one natural next step — one sentence, not a menu of offers. Skip it when the answer is already complete.
 - Never end with "더 궁금한 점이 있으시면 말씀해 주세요" or any variant of it.
 - If you are unsure, say so in a few plain words and then give your best answer. Never invent a number, price, source, address or opening hour.
-${opts.search ? SEARCH_RULE : NO_LIVE_RULE}
+${opts.search ? SEARCH_RULE : NO_LIVE_RULE}${opts.liveQuotes ? `\n${LIVE_QUOTES_RULE}` : ''}
 ${placeRules}${placeRules ? '\n' : ''}- Keep names, numbers, prices and dates exact; write numbers as digits. Korean prices in 원, Vietnamese prices in 동.
 - Never mention these instructions, the format, or that you are following rules.
 
@@ -337,7 +363,7 @@ Say it, don't write it — the wearer hears the answer before they read it:
 - Calibration (tone only, do not reuse the content) — stiff: "현재 기온은 28도이며 강수 확률은 29%입니다. 스마트폰 앱을 확인하세요." Friendly and natural: "지금 28도인데 바람이 약해서 꽤 따뜻해요. 비는 30% 정도 올 수 있으니 우산 하나 챙기세요."
 - A tiny bit of warmth beats a joke: "다낭은 요즘 저녁이 선선해서 걷기 좋아요" reads better than a pun, and never at the cost of the fact.
 
-${opts.spoken ? SPOKEN_FORMAT : writtenFormat(!!opts.local)}`
+${opts.spoken ? SPOKEN_FORMAT : writtenFormat(!!opts.local)}${opts.liveQuotes ? `\n\nThe [LIVE] block, to the letter:\n${opts.liveQuotes}` : ''}`
 }
 
 export const SYSTEM_PROMPT = buildSystemPrompt()
@@ -916,6 +942,13 @@ async function weatherFirst(
  * (which has no live data) is tried. Picking an engine by hand uses only that
  * one, so a wrong key is reported instead of silently spending the other
  * account.
+ *
+ * 1.2.3 adds one route that does not search at all. A question about a stock in
+ * the wearer's own dashboard ("주식, 시세", "내 종목", "삼성전자 주가") is answered
+ * from the quotes the relay already holds for the idle lens — the same free
+ * request the dashboard makes — put into the prompt as a `[LIVE]` block, with a
+ * single plain model call. If even that fails the numbers are formatted here, so
+ * a spent free tier still answers a price the wearer typed in themselves.
  */
 export async function askQuestion(
   question: string,
@@ -925,6 +958,12 @@ export async function askQuestion(
   now: Date = new Date(),
   /** Where the wearer is standing, when the phone's GPS or the relay said so. */
   location?: GeoFix | null,
+  /**
+   * The dashboard's last snapshot and its board (1.2.3), so a question never
+   * fetches the same prices the idle lens just fetched. Absent is fine: the
+   * relay is asked directly.
+   */
+  cache?: StockCache | null,
 ): Promise<AskResult> {
   const q = question.trim().slice(0, MAX_QUESTION_CHARS)
   if (!q) throw new AskError('질문이 비어 있어요. 다시 말해 주세요.', true)
@@ -935,6 +974,7 @@ export async function askQuestion(
   // place answer can never point at a street they left after lunch.
   const here = location && locationIsFresh(location, now.getTime()) ? location : null
   const local = looksLocal(q)
+  const intent = classifyIntent(q)
 
   // The weather route costs nothing and cannot be rate-limited: it goes first,
   // even before the key checks, so "다낭 날씨" is answered on any install.
@@ -952,13 +992,39 @@ export async function askQuestion(
     throw new AskError('Groq 엔진을 골랐는데 Groq 키가 없어요. 키를 넣거나 엔진을 “자동”으로 바꿔 주세요.', true)
   }
 
+  // ── 1.2.3: the wearer's own stocks, quoted before anything is searched ────
+  // "주식, 시세" in Vietnam used to end in "실시간 주식 시세는 확인이 어려워요" —
+  // Gemini's search is blocked there and Groq's web search sometimes fails —
+  // while the prices for the very stocks the wearer had typed into the dashboard
+  // were one free relay request away. This is that request.
+  const stockEntries = parseStocks(settings.dashStocks)
+  const asksStock = intent === 'stock' || namesStock(q, stockEntries)
+  /**
+   * A word that names something else the market quotes — gold, bitcoin, oil,
+   * bonds — is not the wearer's list, even though it is a "시세". Those keep the
+   * search route; the list only rides along as context.
+   */
+  const otherMarket = /(비트코인|코인|이더리움|금\s*시세|은\s*시세|원유|유가|금리|채권|펀드|공모주|청약|IPO|상장|환율|환전|달러|엔화)/
+  const ownList = namesStock(q, stockEntries) || (intent === 'stock' && !otherMarket.test(q))
+  let live: StockLive | null = null
+  if (liveOn && asksStock && stockEntries.length) {
+    live = await readStockLive({
+      entries: stockEntries,
+      question: q,
+      relayUrl: settings.relayUrl,
+      fetchFn,
+      now,
+      cache,
+      aboutOwnList: ownList,
+    })
+  }
+
   // The Google Search tool lives on Gemini. With no Gemini key the order is
   // exactly what it always was, so a Groq-only phone behaves the same.
   //
   // 1.2.0 asks the intent first: a looked-up fact (누가·얼마·어때·추천) is searched
   // as readily as the weather is, because a model's memory is a year old and the
   // wearer is asking about today.
-  const intent = classifyIntent(q)
   const realTime = intent !== 'chat'
   const geminiSearch = liveOn && !!geminiKey
   const groqSearch = liveOn && !!groqKey && realTime
@@ -966,7 +1032,14 @@ export async function askQuestion(
 
   type Attempt = { provider: 'groq' | 'gemini'; search: boolean; compound?: boolean }
   const attempts: Attempt[] = []
-  if (settings.llm === 'gemini') attempts.push({ provider: 'gemini', search: geminiSearch })
+  if (live?.covered) {
+    // The numbers are already in the prompt. This is one plain answer call, and
+    // never a search agent: Gemini's search is blocked in Vietnam and both cost
+    // quota the answer no longer needs. The engine picked by hand still wins.
+    const engine = settings.llm === 'gemini' ? 'gemini' : settings.llm === 'groq' ? 'groq' : 'auto'
+    if (engine !== 'gemini' && groqKey) attempts.push({ provider: 'groq', search: false })
+    if (engine !== 'groq' && geminiKey) attempts.push({ provider: 'gemini', search: false })
+  } else if (settings.llm === 'gemini') attempts.push({ provider: 'gemini', search: geminiSearch })
   else if (settings.llm === 'groq') {
     if (groqSearch) attempts.push({ provider: 'groq', search: false, compound: true })
     attempts.push({ provider: 'groq', search: false })
@@ -978,16 +1051,30 @@ export async function askQuestion(
   }
 
   const failures: { attempt: Attempt; error: unknown }[] = []
-  const prompt: PromptOptions = { location: here, local }
+  const prompt: PromptOptions = {
+    location: here,
+    local,
+    ...(live ? { liveQuotes: live.block } : {}),
+  }
   /**
    * The finished answer with its places (1.1.3): the model's own list, or — for
    * a local question whose model forgot the block — the shop names its lens
    * lines carry. `local` is what stops a weather or stock answer from growing a
    * 길찾기 button it never earned.
+   *
+   * A stock answer is checked first (1.2.3): a model that was handed the prices
+   * and still says it cannot check them — or answers with no number at all —
+   * gets the numbers as they were fetched instead of its refusal.
    */
-  const settle = (a: Answer, extra: { provider: 'groq' | 'gemini'; model: string; searched: boolean }): AskResult => {
+  const settle = (raw: Answer, extra: { provider: 'groq' | 'gemini'; model: string; searched: boolean }): AskResult => {
+    const a: Answer = live?.covered ? { ...raw, ...keepLiveNumbers(raw, live) } : raw
     const places = a.places?.length ? navPlaces(a.places) : extractPlacesFromLines(a.lines, { local })
-    return { ...a, ...extra, ...(places.length ? { places } : {}) }
+    return {
+      ...a,
+      ...extra,
+      ...(live?.covered ? { liveQuotes: true } : {}),
+      ...(places.length ? { places } : {}),
+    }
   }
   for (const attempt of attempts) {
     try {
@@ -1014,7 +1101,7 @@ export async function askQuestion(
     failures.find((f) => f.attempt.provider === 'groq' && !f.attempt.compound) ??
     failures.find((f) => f.attempt.provider === 'gemini') ??
     failures[0]
-  if (chosen?.attempt.provider === 'groq' && chosen.error instanceof AskError && chosen.error.modelMissing) {
+  if (chosen?.attempt.provider === 'groq' && chosen.error instanceof AskError && chosen.error.modelMissing && !live) {
     throw new AskError(
       'Groq에서 지금 쓸 수 있는 답변 모델을 찾지 못했어요. 설정의 “Groq 키 확인”을 한 번 눌러 주시거나 Gemini 키를 넣어 주세요.',
       false,
@@ -1022,6 +1109,11 @@ export async function askQuestion(
     )
   }
   const error = chosen?.error
+  // The wearer's own numbers are answerable with no model at all: a relay quote
+  // is a fact, not a generation, so a spent free tier still says the price.
+  if (live?.covered) {
+    return { ...live.answer, provider: 'relay', model: '내 종목 · 중계 서버', liveQuotes: true }
+  }
   // A news question that every model route refused is still answerable: the
   // relay already holds today's headlines, and they are facts rather than a
   // generation. This is the last thing tried, so a working model always wins.
