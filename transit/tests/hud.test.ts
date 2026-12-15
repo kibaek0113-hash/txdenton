@@ -100,7 +100,7 @@ describe('hudTexts', () => {
     expect(centerLines(baseInput({ busy: true }), geo)[0]).toBe('불러오는 중…')
     expect(centerLines(baseInput({ note: '중계에 닿지 못했습니다.' }), geo)[0]).toBe('중계에 닿지 못했습니다.')
     expect(centerLines(baseInput({ target: null }), geo)[0]).toContain('폰에서 정류장')
-    expect(centerLines(baseInput({ target: { name: '강남', kind: 'subway' } }), geo)[0]).toContain('실시간 도착이 없습니다')
+    expect(centerLines(baseInput({ target: { name: '강남', kind: 'subway' } }), geo)[0]).toContain('도착 예정인 열차가 없습니다')
   })
 
   it('아래 칸은 지금 할 수 있는 일', () => {

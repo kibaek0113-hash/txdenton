@@ -2810,7 +2810,7 @@ async function handleTransit(req, res, store, url) {
         arrivals,
         count: arrivals.length,
         source: '서울 열린데이터광장 실시간 도착',
-        ...(arrivals.length ? {} : { note: '이 역의 실시간 도착이 없습니다(수도권 지하철만 지원).' }),
+        ...(arrivals.length ? {} : { note: '지금 도착 예정인 열차가 없습니다(운행 시간이 아닐 수 있어요).' }),
         updatedAt: new Date().toISOString(),
       };
       transitCacheSet(key, payload, arrivals.length > 0);

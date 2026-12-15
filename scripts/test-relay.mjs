@@ -1806,11 +1806,11 @@ async function testTransitLocal(base, transit) {
     return '서울역 → 서울';
   });
 
-  await check('op=arrive 지하철: 수도권 밖이면 빈 목록과 안내', async () => {
+  await check('op=arrive 지하철: 도착하는 열차가 없으면 빈 목록과 안내', async () => {
     const r = await call(base, `?action=transit&op=arrive&kind=subway&station=${encodeURIComponent('부산역')}`);
     assert.equal(r.status, 200, r.text);
     assert.deepEqual(r.json.arrivals, []);
-    assert.ok(r.json.note.includes('수도권'), r.json.note);
+    assert.ok(r.json.note.includes('열차가 없습니다'), r.json.note);
   });
 
   await check('op=arrive 지방 버스(TAGO): 노선·남은 정거장', async () => {

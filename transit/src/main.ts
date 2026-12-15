@@ -372,6 +372,7 @@ glasses.onInput((input) => {
     const next = nextAuto(settings.auto, settings.autoSeconds)
     settings = { ...settings, ...next }
     persist(settings)
+    ui.syncSettings(settings)
     ui.setSearchNote(
       next.auto ? `자동 갱신 ${next.autoSeconds}초` : '자동 갱신을 껐습니다(톡으로 새로고침).',
       'ok',
@@ -464,6 +465,7 @@ ui.mountUi(settings, glasses.isReal, {
     const next = nextAuto(settings.auto, settings.autoSeconds)
     settings = { ...settings, ...next }
     persist(settings)
+    ui.syncSettings(settings)
     scheduleAuto()
     render()
   },

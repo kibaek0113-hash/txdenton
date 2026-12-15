@@ -107,7 +107,7 @@ export function centerLines(input: HudInput, geo: LensGeometry): string[] {
   if (input.busy) return [clip('불러오는 중…', geo)]
   const note = String(input.note ?? '').trim()
   if (note) return [clip(note, geo)]
-  if (input.target.kind === 'subway') return [clip('이 역의 실시간 도착이 없습니다', geo)]
+  if (input.target.kind === 'subway') return [clip('지금 도착 예정인 열차가 없습니다', geo)]
   return [clip('지금 도착 예정인 버스가 없습니다', geo)]
 }
 
