@@ -108,8 +108,11 @@ export function renderCandidates(list: readonly StopCandidate[], onPick: (item: 
   for (const item of list) {
     const row = el('div', 'place')
     const kind = el('span', item.kind === 'subway' ? 'kind subway' : 'kind')
-    kind.textContent = item.kind === 'subway' ? '지하철' : item.region || '버스'
-    if (item.kind === 'subway' && !item.region) kind.textContent = '지하철'
+    if (item.kind === 'subway') {
+      kind.textContent = item.lines && item.lines.length ? item.lines.join('·') : '지하철'
+    } else {
+      kind.textContent = item.region || '버스'
+    }
     if (item.noArs) {
       kind.className = 'kind off'
       kind.textContent = 'ARS 없음'

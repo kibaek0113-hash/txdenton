@@ -1715,6 +1715,17 @@ async function testTransitLocal(base, transit) {
     return `${r.json.items.length}곳 (역 먼저)`;
   });
 
+  await check("op=search: 색인에 없어도 역 이름으로 확인해 호선까지 보여 준다(서울역 → 서울)", async () => {
+    const r = await call(base, `?action=transit&op=search&q=${encodeURIComponent('서울역')}`);
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.items.length, 1);
+    const station = r.json.items[0];
+    assert.equal(station.kind, 'subway');
+    assert.equal(station.name, '서울');
+    assert.deepEqual(station.lines, ['1호선']);
+    return `${station.name} ${station.lines.join('·')}`;
+  });
+
   await check('op=near: 서울 정류소(좌표·ARS)와 지방 정류소를 함께 준다', async () => {
     const r = await call(base, '?action=transit&op=near&lat=37.4979&lon=127.0276&radius=500');
     assert.equal(r.status, 200, r.text);

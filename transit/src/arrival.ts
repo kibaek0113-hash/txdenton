@@ -161,6 +161,8 @@ export interface StopCandidate {
   distance?: number
   walkSec?: number
   noArs?: boolean
+  /** 지하철 후보의 호선 이름들('2호선' · '신분당선'). */
+  lines?: string[]
 }
 
 export function parseCandidates(json: unknown): StopCandidate[] {
@@ -188,6 +190,7 @@ export function parseCandidates(json: unknown): StopCandidate[] {
       ...(num(row.distance) !== null ? { distance: num(row.distance) as number } : {}),
       ...(num(row.walkSec) !== null ? { walkSec: num(row.walkSec) as number } : {}),
       ...(row.noArs === true ? { noArs: true } : {}),
+      ...(Array.isArray(row.lines) ? { lines: row.lines.map((line) => text(line, 8)).filter(Boolean) } : {}),
     })
   }
   return out
