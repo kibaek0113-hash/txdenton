@@ -2386,34 +2386,53 @@ function transitFail(req, res, status, error, message) {
  */
 async function transitSearch(query, opts = {}) {
   const bare = String(query).replace(/\s*역$/, '').trim();
-  const names = bare && bare !== query ? [query, bare] : [query];
-  // 색인에 역이 잘 안 나오므로, 역 이름으로 한 번 직접 물어 존재를 확인한다(수도권만 답한다).
-  const stationProbe = bare && bare.length <= 12 ? transitSubwayRows(bare).catch(() => []) : Promise.resolve([]);
-  const pages = await Promise.all(
-    names.map((name) => {
-      const url = new URL(`${transitBase('tago')}/api/plan/search`);
-      url.searchParams.set('q', name);
-      url.searchParams.set('limit', String(TRANSIT_SEARCH_LIMIT));
-      return transitGetJson(url.toString()).catch(() => []);
-    }),
-  );
+  // 색인은 낱말 단위라 정류소 이름을 통째로 넣으면 비어 오기도 한다("강남역8번출구").
+  // 뒤를 조금씩 줄여 가며 찾되, 결과가 나오면 거기서 멈춘다(보통 1~2번).
+  const attempts = [];
+  const add = (name) => {
+    const text = tidyText(String(name || ''));
+    if (text.length >= 2 && !attempts.includes(text)) attempts.push(text);
+  };
+  add(query);
+  add(bare);
+  let shorter = String(query).trim();
+  for (let i = 0; i < 3 && shorter.length > 3; i += 1) {
+    shorter = shorter.slice(0, -2).trim();
+    add(shorter);
+    if (shorter.endsWith('역')) add(shorter.replace(/역$/, ''));
+  }
+
+  // 역 이름으로 한 번 직접 물어 존재를 확인한다(수도권만 답한다).
+  const stationName = bare || String(query).trim();
+  const stationProbe =
+    stationName.length <= 12 ? transitSubwayRows(stationName).catch(() => []) : Promise.resolve([]);
 
   const byId = new Map();
-  for (const rows of pages) {
+  for (const name of attempts.slice(0, 4)) {
+    const url = new URL(`${transitBase('tago')}/api/plan/search`);
+    url.searchParams.set('q', name);
+    url.searchParams.set('limit', String(TRANSIT_SEARCH_LIMIT));
+    let rows = [];
+    try {
+      rows = await transitGetJson(url.toString());
+    } catch {
+      rows = [];
+    }
     for (const raw of Array.isArray(rows) ? rows : []) {
       const item = transitStopItem(raw);
       if (!item || byId.has(item.id)) continue;
       byId.set(item.id, item);
     }
+    if (byId.size) break;
   }
 
   const here = opts.lat !== null && opts.lat !== undefined && opts.lon !== null && opts.lon !== undefined;
   const items = [...byId.values()];
 
-  // 지하철역 — 색인이 안 줬으면 도착 API 로 확인해서 맨 앞에 놓는다(호선까지).
+  // 지하철역 — 색인이 안 줬으면 도착 API 로 확인한 것을 맨 앞에 놓는다(호선까지).
   const rows = await stationProbe;
-  const stationName = rows.length ? tidyText(String(rows[0].statnNm || bare)) : '';
-  if (stationName && !items.some((item) => item.kind === 'subway' && item.name === stationName)) {
+  const found = rows.length ? tidyText(String(rows[0].statnNm || stationName)) : '';
+  if (found && !items.some((item) => item.kind === 'subway' && item.name === found)) {
     const lines = [];
     for (const row of rows) {
       const line = SUBWAY_LINES[String(row.subwayId || '').trim()];
@@ -2421,12 +2440,13 @@ async function transitSearch(query, opts = {}) {
     }
     items.unshift({
       kind: 'subway',
-      id: `SUBWAY_${stationName}`,
-      name: stationName,
+      id: `SUBWAY_${found}`,
+      name: found,
       region: '수도권',
       ...(lines.length ? { lines } : {}),
     });
   }
+
   if (here) {
     for (const item of items) {
       if (item.lat === undefined) continue;

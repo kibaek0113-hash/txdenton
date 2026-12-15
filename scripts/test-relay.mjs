@@ -1700,11 +1700,11 @@ async function testTransitLocal(base, transit) {
     const r = await call(base, `?action=transit&op=search&q=${encodeURIComponent('강남역')}&lat=37.4979&lon=127.0276`);
     assert.equal(r.status, 200, r.text);
     assert.equal(r.json.ok, true);
-    // '강남역' 은 버스 정류소만, '역'을 뗀 '강남' 은 지하철역 — 두 목록을 합쳐 4곳.
-    assert.equal(r.json.items.length, 4);
-    // 이름이 정확히 같은 것 다음이 역 — 맨 앞이 강남역(지하철).
+    // 색인('강남역')은 버스 정류소만 주고, 역은 도착 API 로 확인해 맨 앞에 붙인다.
+    assert.equal(r.json.items.length, 3);
     assert.equal(r.json.items[0].kind, 'subway');
     assert.equal(r.json.items[0].name, '강남');
+    assert.deepEqual(r.json.items[0].lines, ['2호선', '신림선']);
     const seoul = r.json.items.find((item) => item.id === 'BS_1100_121000262');
     assert.equal(seoul.stId, '121000262');
     assert.equal(seoul.region, '서울');
