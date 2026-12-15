@@ -657,6 +657,8 @@ const QUOTE_PRICES = {
 
 function startMockUpstream() {
   const hits = [];
+  /** 위젯 테스트가 날씨만 죽일 수 있도록 문을 둔다. */
+  const state = { failWeather: false, weather: null };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://upstream.local');
     hits.push(url.pathname);
@@ -664,6 +666,32 @@ function startMockUpstream() {
       res.writeHead(status, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(payload));
     };
+    // Open-Meteo 모양 그대로: current + daily(하루).
+    if (url.pathname === '/v1/forecast') {
+      if (state.failWeather) {
+        send(500, { error: true, reason: 'mock weather down' });
+        return;
+      }
+      state.weather = {
+        latitude: 16.0544,
+        longitude: 108.2472,
+        timezone: 'Asia/Ho_Chi_Minh',
+        current: {
+          time: '2026-12-15T11:00',
+          temperature_2m: 29.6,
+          relative_humidity_2m: 72,
+          weather_code: 2,
+        },
+        daily: {
+          weather_code: [2],
+          temperature_2m_max: [31.8],
+          temperature_2m_min: [24.4],
+          precipitation_probability_max: [20],
+        },
+      };
+      send(200, state.weather);
+      return;
+    }
     const chart = /^\/v8\/finance\/chart\/(.+)$/.exec(url.pathname);
     if (chart) {
       const symbol = decodeURIComponent(chart[1]);
@@ -701,7 +729,7 @@ function startMockUpstream() {
   });
   return new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () =>
-      resolve({ server, hits, url: `http://127.0.0.1:${server.address().port}` }),
+      resolve({ server, hits, state, url: `http://127.0.0.1:${server.address().port}` }),
     );
   });
 }
@@ -935,6 +963,110 @@ async function testQuoteLocal(base, upstream) {
 
   await check('quote 는 POST 로 부르면 405', async () => {
     const r = await call(base, '?action=quote', { method: 'POST' });
+    assert.equal(r.status, 405);
+  });
+}
+
+/* ------------------------------------------------------ ④ 위젯 (KV 없이) */
+
+const WIDGET_KEYS = [
+  'cardLine1',
+  'cardLine2',
+  'cardLine3',
+  'cardLine4',
+  'expLine1',
+  'expLine2',
+  'expLine3',
+  'expLine4',
+  'expLine5',
+  'expLine6',
+  'expLine7',
+  'expLine8',
+];
+
+async function testWidgetLocal(base, upstream) {
+  console.log('\n[4] ?action=widget (안경 홈 대시보드 위젯 · 가짜 시세·날씨)');
+  const chartHits = () => upstream.hits.filter((path) => path.includes('/v8/finance/chart/')).length;
+  const env = {
+    yahoo: process.env.TXDENTON_YAHOO_BASE,
+    fx: process.env.TXDENTON_FX_BASE,
+    weather: process.env.TXDENTON_WEATHER_BASE,
+  };
+  const restore = () => {
+    process.env.TXDENTON_YAHOO_BASE = env.yahoo;
+    process.env.TXDENTON_FX_BASE = env.fx;
+    process.env.TXDENTON_WEATHER_BASE = env.weather;
+  };
+
+  await check('token 없이 200 · 카드 네 줄(삼전·HLB·엔비디아·날씨+환율) · 펼친 뷰 여덟 줄', async () => {
+    const r = await call(base, '?action=widget&nocache=1');
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.ok, true);
+    for (const key of WIDGET_KEYS) assert.equal(typeof r.json[key], 'string', `${key} 없음`);
+    assert.equal(r.json.cardLine1, '삼성전자 55,200 \u25BC1.2%');
+    assert.equal(r.json.cardLine2, 'HLB 26,950 \u25BC4.3%');
+    assert.equal(r.json.cardLine3, '엔비디아 $135.20 \u25BC1.8%');
+    assert.equal(r.json.cardLine4, '다낭 30° · 100동 5.09원');
+    assert.match(r.json.expLine1, /^시세 \d{1,2}\.\d{1,2} \([일월화수목금토]\) \d{2}:\d{2}$/);
+    assert.equal(r.json.expLine5, '코스피 2,480.54 \u25BC0.7%');
+    assert.equal(r.json.expLine6, '구름 조금 30° 습도 72%');
+    assert.equal(r.json.expLine7, '오늘 24~32° 비 20%');
+    assert.equal(r.json.expLine8, '달러 1,325원 100동 5.09원');
+    assert.equal(r.json.partial, false);
+    assert.equal(r.headers.get('x-widget-cache'), 'miss');
+    return r.json.cardLine1;
+  });
+
+  await check('위젯 한 줄은 UTF-8 32바이트 이하 (첫 화면 글자 한도)', async () => {
+    const r = await call(base, '?action=widget');
+    assert.equal(r.status, 200, r.text);
+    for (const key of WIDGET_KEYS) {
+      const bytes = Buffer.byteLength(r.json[key], 'utf8');
+      assert.ok(bytes <= 32, `${key} ${bytes}바이트: ${r.json[key]}`);
+    }
+    return WIDGET_KEYS.map((key) => `${key}=${Buffer.byteLength(r.json[key], 'utf8')}`).join(' ');
+  });
+
+  await check('60초 시세 캐시를 함께 쓴다 (Yahoo 를 다시 부르지 않는다)', async () => {
+    const before = chartHits();
+    const r = await call(base, '?action=widget');
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.headers.get('x-widget-cache'), 'hit');
+    assert.equal(chartHits(), before, '캐시인데 Yahoo 를 다시 불렀음');
+  });
+
+  await check('날씨가 죽어도 시세·환율로 200 (partial · 날씨 줄은 —)', async () => {
+    upstream.state.failWeather = true;
+    try {
+      const r = await call(base, '?action=widget&nocache=1');
+      assert.equal(r.status, 200, r.text);
+      assert.equal(r.json.partial, true);
+      assert.equal(r.json.weatherError, 'weather_unavailable');
+      assert.equal(r.json.cardLine1, '삼성전자 55,200 \u25BC1.2%');
+      assert.equal(r.json.cardLine4, '100동 5.09원');
+      assert.equal(r.json.expLine6, '—');
+      assert.equal(r.json.expLine7, '—');
+      return r.json.cardLine4;
+    } finally {
+      upstream.state.failWeather = false;
+    }
+  });
+
+  await check('시세도 날씨도 죽으면 502 (안경은 지난 성공 값을 그대로 둔다)', async () => {
+    process.env.TXDENTON_YAHOO_BASE = 'http://127.0.0.1:1';
+    process.env.TXDENTON_FX_BASE = 'http://127.0.0.1:1';
+    process.env.TXDENTON_WEATHER_BASE = 'http://127.0.0.1:1';
+    try {
+      const r = await call(base, '?action=widget&nocache=1');
+      assert.equal(r.status, 502, r.text);
+      assert.equal(r.json.error, 'upstream_failed');
+    } finally {
+      restore();
+    }
+  });
+
+  await check('widget 은 POST 로 부르면 405', async () => {
+    const r = await call(base, '?action=widget', { method: 'POST' });
     assert.equal(r.status, 405);
   });
 }
@@ -1325,6 +1457,8 @@ const news = await startMockNews();
 // 시세 테스트는 이 스크립트가 띄운 가짜 Yahoo/환율 서버만 본다.
 process.env.TXDENTON_YAHOO_BASE = upstream.url;
 process.env.TXDENTON_FX_BASE = upstream.url;
+// 위젯의 날씨도 진짜 Open-Meteo 를 부르지 않는다.
+process.env.TXDENTON_WEATHER_BASE = upstream.url;
 // 뉴스도 진짜 구글을 부르지 않는다.
 process.env.TXDENTON_NEWS_BASE = news.url;
 
@@ -1335,6 +1469,7 @@ console.log(`upstream mock: ${upstream.url}`);
 try {
   await testLocalMode(base);
   await testQuoteLocal(base, upstream);
+  await testWidgetLocal(base, upstream);
   await testNewsLocal(base, news);
   await testNotifyLocal(base);
   await testLocationLocal(base);

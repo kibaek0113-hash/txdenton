@@ -30,7 +30,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const SERVICE = 'txdenton-relay';
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 
 const MAX_PHOTO_BYTES = 4 * 1024 * 1024; // 4MB (Vercel 요청 본문 한도 4.5MB)
 const PHOTO_TTL_SECONDS = 180;
@@ -885,6 +885,9 @@ async function handleHealth(req, res, store) {
         // 이 값이 있으면 news 액션이 있다는 뜻 — 앱의 “중계 확인”이 이걸 본다.
         newsTtlSeconds: NEWS_TTL_SECONDS,
         newsCats: Object.keys(NEWS_CATS),
+        // 1.3.0: 위젯이 있는 빌드인지 확인하는 값.
+        widgetSeconds: WIDGET_CACHE_SECONDS,
+        widgetWeatherTtlSeconds: WIDGET_WEATHER_TTL_SECONDS,
       },
       now: new Date().toISOString(),
     },
@@ -1147,32 +1150,21 @@ async function fetchFx() {
   };
 }
 
-async function handleQuote(req, res, store, url) {
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
-    fail(req, res, 405, 'method_not_allowed', 'quote 는 GET 으로 호출해 주세요.');
-    return;
-  }
-  const parsed = parseSymbols(url.searchParams.get('symbols'));
-  if (parsed.error) {
-    fail(req, res, 400, parsed.error, parsed.message);
-    return;
-  }
-  const symbols = parsed.symbols;
+/**
+ * 시세와 환율을 한 번에 받아 60초 캐시에 넣는다. 앱의 `?action=quote` 와
+ * 안경 홈 위젯의 `?action=widget` 이 같은 길을 쓴다.
+ *
+ * payload 가 null 이면 시세도 환율도 하나도 받지 못한 것 — 부르는 쪽이 502 로
+ * 답한다(위젯은 그때 지난 성공 값을 그대로 둔다).
+ */
+async function loadQuoteSnapshot(store, symbols, skipCache) {
   const key = sha(symbols.join(','));
   const now = Date.now();
-  const skipCache = flag(url, 'nocache');
 
   if (!skipCache) {
     const cached = await store.getQuote(key);
     if (cached && cached.payload) {
-      sendJson(
-        req,
-        res,
-        200,
-        { ...cached.payload, cached: true, ageMs: Math.max(0, now - Number(cached.at)) },
-        { 'X-Relay-Store': store.kind, 'X-Quote-Cache': 'hit' },
-      );
-      return;
+      return { payload: cached.payload, cached: true, ageMs: Math.max(0, now - Number(cached.at)) };
     }
   }
 
@@ -1199,15 +1191,7 @@ async function handleQuote(req, res, store, url) {
   });
   const live = quotes.filter((quote) => quote.ok).length;
   if (!live && !fxResult.ok) {
-    fail(
-      req,
-      res,
-      502,
-      'upstream_failed',
-      '시세와 환율을 모두 받지 못했어요. 잠시 뒤 다시 시도해 주세요.',
-      { 'X-Relay-Store': store.kind },
-    );
-    return;
+    return { payload: null, cached: false, ageMs: 0 };
   }
 
   const payload = {
@@ -1221,7 +1205,333 @@ async function handleQuote(req, res, store, url) {
     store: store.kind,
   };
   if (live) await store.setQuote(key, { at: now, payload });
-  sendJson(req, res, 200, payload, { 'X-Relay-Store': store.kind, 'X-Quote-Cache': 'miss' });
+  return { payload, cached: false, ageMs: 0 };
+}
+
+async function handleQuote(req, res, store, url) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    fail(req, res, 405, 'method_not_allowed', 'quote 는 GET 으로 호출해 주세요.');
+    return;
+  }
+  const parsed = parseSymbols(url.searchParams.get('symbols'));
+  if (parsed.error) {
+    fail(req, res, 400, parsed.error, parsed.message);
+    return;
+  }
+
+  const result = await loadQuoteSnapshot(store, parsed.symbols, flag(url, 'nocache'));
+  if (!result.payload) {
+    fail(
+      req,
+      res,
+      502,
+      'upstream_failed',
+      '시세와 환율을 모두 받지 못했어요. 잠시 뒤 다시 시도해 주세요.',
+      { 'X-Relay-Store': store.kind },
+    );
+    return;
+  }
+
+  const body = result.cached
+    ? { ...result.payload, cached: true, ageMs: result.ageMs }
+    : { ...result.payload, cached: false };
+  sendJson(req, res, 200, body, {
+    'X-Relay-Store': store.kind,
+    'X-Quote-Cache': result.cached ? 'hit' : 'miss',
+  });
+}
+
+/* -------------------------------------------------- 📊 홈 위젯 (widget) */
+
+/**
+ * 이븐 홈 대시보드(Dashboard)의 위젯이 5분마다 부르는 줄(1.3.0).
+ *
+ * Even Hub 위젯은 `widget/layout.json` 에 적은 글자 칸(containerName)에
+ * `widget/manifest.json` 의 responseMap 이 가리키는 값을 채운다. 그래서 위젯은
+ * 앱 코드를 한 줄도 돌리지 않고, 여기서 만든 한 줄짜리 글자를 그대로 받아 쓴다.
+ * 숫자·날짜·날씨 말바꾸기는 모두 이 서버가 한다(위젯은 필드 치환만 한다).
+ *
+ * 형식은 앱 대쉬보드와 같다 — `삼성전자 55,200 ▼1.3%`, `다낭 맑음 30°`,
+ * `달러 1,325원 100동 5.09원` — 그리고 한 줄을 UTF-8 32바이트 안으로 맞춘다
+ * (위젯이 첫 화면에서 읽을 수 있는 초기 글자 한도).
+ */
+const WIDGET_SYMBOLS = ['005930.KS', '028300.KQ', 'NVDA', '^KS11'];
+const WIDGET_CACHE_SECONDS = 60;
+const WIDGET_WEATHER_TTL_SECONDS = 600;
+const WIDGET_WEATHER_TIMEOUT_MS = 6000;
+/** 위젯이 보여 주는 곳 — 경민담우님이 머무는 다낭. */
+const WIDGET_PLACE = { label: '다낭', lat: 16.0544, lon: 108.2472, timezone: 'Asia/Ho_Chi_Minh' };
+/** 하늘은 10분이면 충분하고, Open-Meteo 를 5분마다 깨우지 않는다. */
+const LOCAL_WIDGET_WEATHER = new Map();
+
+/** 앱(weather.ts)과 같은 WMO 코드 → 한 낱말. */
+const WIDGET_SKY = [
+  { codes: [0], short: '맑음' },
+  { codes: [1], short: '대체로 맑음' },
+  { codes: [2], short: '구름 조금' },
+  { codes: [3], short: '흐림' },
+  { codes: [45, 48], short: '안개' },
+  { codes: [51, 53, 55, 56, 57], short: '이슬비' },
+  { codes: [61], short: '약한 비' },
+  { codes: [63], short: '비' },
+  { codes: [65], short: '강한 비' },
+  { codes: [66, 67], short: '어는 비' },
+  { codes: [71], short: '약한 눈' },
+  { codes: [73], short: '눈' },
+  { codes: [75], short: '강한 눈' },
+  { codes: [77], short: '눈 알갱이' },
+  { codes: [80], short: '약한 소나기' },
+  { codes: [81], short: '소나기' },
+  { codes: [82], short: '강한 소나기' },
+  { codes: [85, 86], short: '눈 소나기' },
+  { codes: [95], short: '천둥번개' },
+  { codes: [96, 99], short: '뇌우와 우박' },
+];
+
+function widgetSky(code) {
+  const row = WIDGET_SKY.find((entry) => entry.codes.includes(Number(code)));
+  return row ? row.short : '';
+}
+
+const KO_WEEKDAY = { Sun: '일', Mon: '월', Tue: '화', Wed: '수', Thu: '목', Fri: '금', Sat: '토' };
+
+/** `12.15 (화)` 와 `11:26` — 다낭 시간(UTC+7)으로. */
+function widgetClock(nowMs) {
+  const at = new Date(Number.isFinite(nowMs) ? nowMs : Date.now());
+  let parts = [];
+  try {
+    parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: WIDGET_PLACE.timezone,
+      month: '2-digit',
+      day: '2-digit',
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(at);
+  } catch {
+    parts = [];
+  }
+  const get = (type) => {
+    const row = parts.find((part) => part.type === type);
+    return row ? row.value : '';
+  };
+  const month = Number(get('month'));
+  const day = Number(get('day'));
+  if (!Number.isFinite(month) || !Number.isFinite(day)) {
+    return {
+      date: `${at.getUTCMonth() + 1}.${at.getUTCDate()}`,
+      time: `${String(at.getUTCHours()).padStart(2, '0')}:${String(at.getUTCMinutes()).padStart(2, '0')}`,
+    };
+  }
+  const weekday = KO_WEEKDAY[get('weekday')] || '';
+  const hour = get('hour') === '24' ? '00' : get('hour');
+  return {
+    date: `${month}.${day}${weekday ? ` (${weekday})` : ''}`,
+    time: `${hour}:${get('minute')}`,
+  };
+}
+
+/** 테스트와 로컬 점검이 진짜 Open-Meteo 대신 자기 서버를 보게 하는 문. */
+function weatherBase() {
+  return String(process.env.TXDENTON_WEATHER_BASE || 'https://api.open-meteo.com').replace(/\/+$/, '');
+}
+
+function widgetWeatherUrl(place = WIDGET_PLACE) {
+  return (
+    `${weatherBase()}/v1/forecast?latitude=${place.lat}&longitude=${place.lon}` +
+    '&current=temperature_2m,relative_humidity_2m,weather_code' +
+    '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max' +
+    `&timezone=${encodeURIComponent(place.timezone)}&forecast_days=1`
+  );
+}
+
+function numberOf(value, fallback) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/** 지금 기온과 오늘의 최저·최고·비 확률, 다낭 기준. 10분은 기억한다. */
+async function fetchWidgetWeather(nowMs = Date.now(), skipCache = false) {
+  const hit = LOCAL_WIDGET_WEATHER.get('danang');
+  if (!skipCache && hit && nowMs - Number(hit.at) < WIDGET_WEATHER_TTL_SECONDS * 1000) return hit.value;
+
+  const res = await fetch(widgetWeatherUrl(), {
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(WIDGET_WEATHER_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`open-meteo ${res.status}`);
+  const data = await res.json();
+  const current = data && data.current;
+  const daily = data && data.daily;
+  const tempC = Number(current && current.temperature_2m);
+  if (!Number.isFinite(tempC)) throw new Error('open-meteo empty current');
+
+  const first = (list) => (Array.isArray(list) ? list[0] : undefined);
+  const value = {
+    place: WIDGET_PLACE.label,
+    tempC: Math.round(tempC),
+    humidity: Math.round(numberOf(current.relative_humidity_2m, 0)),
+    code: Math.round(numberOf(current.weather_code, -1)),
+    minC: Math.round(numberOf(first(daily && daily.temperature_2m_min), tempC)),
+    maxC: Math.round(numberOf(first(daily && daily.temperature_2m_max), tempC)),
+    rain: Math.round(numberOf(first(daily && daily.precipitation_probability_max), 0)),
+    observedAt: String((current && current.time) || ''),
+  };
+  LOCAL_WIDGET_WEATHER.set('danang', { at: nowMs, value });
+  if (LOCAL_WIDGET_WEATHER.size > 8) LOCAL_WIDGET_WEATHER.clear();
+  return value;
+}
+
+/** `1,325` / `2,480.54` — 앱의 groupNumber 와 같은 꼴. */
+function widgetGroup(value, digits) {
+  if (!Number.isFinite(value)) return '—';
+  const fixed = Math.abs(value).toFixed(digits);
+  const [whole, frac] = fixed.split('.');
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return `${value < 0 ? '-' : ''}${frac ? `${grouped}.${frac}` : grouped}`;
+}
+
+/** `55,200` / `$135.20` / `2,480.54` — 통화 그대로(앱 formatPriceCompact). */
+function widgetPrice(quote) {
+  const price = Number(quote && quote.price);
+  if (!Number.isFinite(price)) return '—';
+  const symbol = String((quote && quote.symbol) || '');
+  const currency = String((quote && quote.currency) || '').toUpperCase();
+  if (symbol.startsWith('^')) return widgetGroup(price, 2);
+  if (currency === 'USD') return `$${widgetGroup(price, 2)}`;
+  return widgetGroup(price, price >= 1000 ? 0 : 2);
+}
+
+/** `▲1.3%` / `▼5.9%` / `0.0%` — 앱 arrowPercent 와 같은 꼴. */
+function widgetArrow(percent) {
+  const n = Number(percent);
+  if (!Number.isFinite(n)) return '';
+  const rounded = Math.round(n * 10) / 10;
+  if (rounded === 0) return '0.0%';
+  return `${rounded > 0 ? '▲' : '▼'}${Math.abs(rounded).toFixed(1)}%`;
+}
+
+/**
+ * 위젯이 그릴 줄. 카드는 네 줄(세 종목 + 날씨·환율), 펼친 뷰는 여덟 줄
+ * (시각, 네 종목, 하늘·습도, 오늘 기온, 환율). 없는 값은 빼고 이어 붙인다.
+ * 한 칸은 UTF-8 32바이트까지라, 긴 하늘 이름(구름 조금)이 오면 지레 이름을
+ * 줄이지 않고 후보를 차례로 재어 들어가는 첫 줄을 쓴다.
+ */
+const WIDGET_LINE_BYTES = 32;
+
+function fitWidgetLine(candidates) {
+  for (const candidate of candidates) {
+    const text = String(candidate || '').trim();
+    if (text && Buffer.byteLength(text, 'utf8') <= WIDGET_LINE_BYTES) return text;
+  }
+  return String(candidates[candidates.length - 1] || '').trim();
+}
+
+function buildWidgetLines(quotes, fx, weather, nowMs) {
+  const bySymbol = new Map((Array.isArray(quotes) ? quotes : []).map((q) => [q.symbol, q]));
+  const quoteLine = (symbol) => {
+    const quote = bySymbol.get(symbol);
+    const label = String((quote && quote.label) || SYMBOL_LABELS[symbol] || symbol).trim();
+    if (!quote || quote.ok === false || !Number.isFinite(Number(quote.price))) return `${label} —`;
+    const arrow = widgetArrow(quote.changePercent);
+    return `${label} ${widgetPrice(quote)}${arrow ? ` ${arrow}` : ''}`;
+  };
+
+  const clock = widgetClock(nowMs);
+  const temp = weather && Number.isFinite(Number(weather.tempC)) ? `${weather.tempC}°` : '';
+  const sky = weather && weather.code >= 0 ? widgetSky(weather.code) : '';
+  const place = (weather && weather.place) || WIDGET_PLACE.label;
+  const usd = fx && Number.isFinite(Number(fx.usdKrw)) ? widgetGroup(Number(fx.usdKrw), 0) : '';
+  const vnd = fx && Number.isFinite(Number(fx.vnd100Krw)) ? widgetGroup(Number(fx.vnd100Krw), 2) : '';
+
+  const cardWeather = weather ? [place, temp].filter(Boolean).join(' ').trim() : '';
+  const fullWeather = weather ? [place, sky, temp].filter(Boolean).join(' ').trim() : '';
+  const cardFx = vnd ? `100동 ${vnd}원` : '';
+  const humidity = weather && Number.isFinite(Number(weather.humidity)) ? `습도 ${weather.humidity}%` : '';
+  const expWeather = humidity
+    ? fitWidgetLine([
+        [fullWeather, humidity].filter(Boolean).join(' '),
+        [sky, temp, humidity].filter(Boolean).join(' '),
+        fullWeather,
+      ])
+    : fullWeather;
+  const expToday =
+    weather && Number.isFinite(Number(weather.minC)) && Number.isFinite(Number(weather.maxC))
+      ? `오늘 ${weather.minC}~${weather.maxC}°${Number.isFinite(Number(weather.rain)) ? ` 비 ${weather.rain}%` : ''}`
+      : '';
+  const expFx = fitWidgetLine([
+    [usd ? `달러 ${usd}원` : '', cardFx].filter(Boolean).join(' '),
+    usd ? `달러 ${usd}원` : '',
+    cardFx,
+  ]);
+
+  return {
+    cardLine1: quoteLine(WIDGET_SYMBOLS[0]),
+    cardLine2: quoteLine(WIDGET_SYMBOLS[1]),
+    cardLine3: quoteLine(WIDGET_SYMBOLS[2]),
+    cardLine4:
+      fitWidgetLine([
+        [cardWeather, cardFx].filter(Boolean).join(' · '),
+        cardWeather,
+        cardFx,
+      ]) || '—',
+    expLine1: `시세 ${clock.date} ${clock.time}`.trim(),
+    expLine2: quoteLine(WIDGET_SYMBOLS[0]),
+    expLine3: quoteLine(WIDGET_SYMBOLS[1]),
+    expLine4: quoteLine(WIDGET_SYMBOLS[2]),
+    expLine5: quoteLine(WIDGET_SYMBOLS[3]),
+    expLine6: expWeather || '—',
+    expLine7: expToday || '—',
+    expLine8: expFx || '—',
+  };
+}
+
+async function handleWidget(req, res, store, url) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    fail(req, res, 405, 'method_not_allowed', 'widget 은 GET 으로 호출해 주세요.');
+    return;
+  }
+  const skipCache = flag(url, 'nocache');
+  const [quotesResult, weatherResult] = await Promise.all([
+    loadQuoteSnapshot(store, WIDGET_SYMBOLS, skipCache),
+    fetchWidgetWeather(Date.now(), skipCache).then(
+      (value) => ({ ok: true, value }),
+      (err) => ({ ok: false, error: err }),
+    ),
+  ]);
+
+  const snapshot = quotesResult.payload;
+  if (!snapshot && !weatherResult.ok) {
+    // 위젯은 마지막 성공 값을 그대로 둔다(2xx 가 아닌 응답은 갱식하지 않는다).
+    fail(
+      req,
+      res,
+      502,
+      'upstream_failed',
+      '시세와 날씨를 모두 받지 못했어요. 잠시 뒤 다시 시도해 주세요.',
+      { 'X-Relay-Store': store.kind },
+    );
+    return;
+  }
+
+  const lines = buildWidgetLines(
+    snapshot ? snapshot.quotes : [],
+    snapshot ? snapshot.fx : null,
+    weatherResult.ok ? weatherResult.value : null,
+    Date.now(),
+  );
+  const payload = {
+    ok: true,
+    ...lines,
+    updatedAt: new Date().toISOString(),
+    quotesAt: snapshot ? snapshot.updatedAt : null,
+    partial: !snapshot || !weatherResult.ok || snapshot.partial === true,
+    ...(snapshot ? {} : { quoteError: 'quotes_unavailable' }),
+    ...(weatherResult.ok ? {} : { weatherError: 'weather_unavailable' }),
+    store: store.kind,
+  };
+  sendJson(req, res, 200, payload, { 'X-Relay-Store': store.kind, 'X-Widget-Cache': quotesResult.cached ? 'hit' : 'miss' });
 }
 
 /* ------------------------------------------------------- 📰 뉴스 (news) */
@@ -1863,6 +2173,8 @@ module.exports = async function handler(req, res) {
             'GET  ?action=location&token=...&lat=16.0544&lon=108.2472[&label=]  → 좌표 저장 · 좌표 없이 부르면 지금 저장된 위치',
           news:
             'GET  ?action=news&cat=top|economy|tech|society[&limit=10][&nocache=1]  → { items }  (5분 캐시)',
+          widget:
+            'GET  ?action=widget                                    → { cardLine1..4, expLine1..8 }  (안경 홈 대시보드 위젯 · 시세·날씨·환율)',
         },
       });
       return;
@@ -1875,8 +2187,8 @@ module.exports = async function handler(req, res) {
       return;
     }
 
-    // 시세와 뉴스는 공개 자료라 token 없이도 읽을 수 있다. 나머지는 모두 token 이 방 이름이다.
-    if (action !== 'quote' && action !== 'news') {
+    // 시세·뉴스·위젯은 공개 자료라 token 없이도 읽을 수 있다. 나머지는 모두 token 이 방 이름이다.
+    if (action !== 'quote' && action !== 'news' && action !== 'widget') {
       if (!token) {
         fail(req, res, 400, 'missing_token', 'token 이 필요합니다. ?token=... 또는 X-Relay-Token 헤더로 6자 이상 보내 주세요.');
         return;
@@ -1949,6 +2261,11 @@ module.exports = async function handler(req, res) {
       // 📰 뉴스도 token 이 필요 없다(공개 헤드라인).
       case 'news': {
         await handleNews(req, res, store, url);
+        return;
+      }
+      // 📊 안경 홈 위젯도 공개 시세·날씨·환율만 담는다.
+      case 'widget': {
+        await handleWidget(req, res, store, url);
         return;
       }
       default:

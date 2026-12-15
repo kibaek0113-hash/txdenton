@@ -1,0 +1,58 @@
+{
+  "layout": "layout.json",
+  "config": {},
+  "interval": { "seconds": 300 },
+  "data": {
+    "interval": 300,
+    "endpoint": "https://txdenton.vercel.app/api/relay?action=widget",
+    "request": {
+      "method": "GET",
+      "url": "https://txdenton.vercel.app/api/relay?action=widget"
+    },
+    "responseMap": {
+      "stockSamsung": "$.cardLine1",
+      "stockHlb": "$.cardLine2",
+      "stockNvidia": "$.cardLine3",
+      "glance": "$.cardLine4",
+      "head": "$.expLine1",
+      "expSamsung": "$.expLine2",
+      "expHlb": "$.expLine3",
+      "expNvidia": "$.expLine4",
+      "expKospi": "$.expLine5",
+      "expWeather": "$.expLine6",
+      "expToday": "$.expLine7",
+      "expFx": "$.expLine8"
+    }
+  },
+  "defaultData": {
+    "config": {},
+    "response": {
+      "cardLine1": "삼성전자 55,200 ▼1.3%",
+      "cardLine2": "HLB 26,950 ▼4.3%",
+      "cardLine3": "엔비디아 $135.20 ▼1.8%",
+      "cardLine4": "다낭 30° · 100동 5.09원",
+      "expLine1": "시세 12.15 (화) 11:26",
+      "expLine2": "삼성전자 55,200 ▼1.3%",
+      "expLine3": "HLB 26,950 ▼4.3%",
+      "expLine4": "엔비디아 $135.20 ▼1.8%",
+      "expLine5": "코스피 2,480.54 ▼0.7%",
+      "expLine6": "다낭 맑음 30° 습도 72%",
+      "expLine7": "오늘 25~32° 비 20%",
+      "expLine8": "달러 1,325원 100동 5.09원"
+    }
+  },
+  "bindings": {
+    "stockSamsung": { "from": "data.stockSamsung" },
+    "stockHlb": { "from": "data.stockHlb" },
+    "stockNvidia": { "from": "data.stockNvidia" },
+    "glance": { "from": "data.glance" },
+    "head": { "from": "data.head" },
+    "expSamsung": { "from": "data.expSamsung" },
+    "expHlb": { "from": "data.expHlb" },
+    "expNvidia": { "from": "data.expNvidia" },
+    "expKospi": { "from": "data.expKospi" },
+    "expWeather": { "from": "data.expWeather" },
+    "expToday": { "from": "data.expToday" },
+    "expFx": { "from": "data.expFx" }
+  }
+}
