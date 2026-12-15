@@ -12,6 +12,10 @@ import { isCoordinate, type LatLon } from './geo'
 
 export interface GeoFix extends LatLon {
   accuracy?: number
+  /** GPS 가 알려 준 이동 방향(0..360, 북 기준). 모르면 없거나 -1. */
+  heading?: number
+  /** 이동 속도(m/s) — 서 있으면 방향을 믿지 않는다. */
+  speed?: number
   source: 'gps' | 'relay'
   updatedAt: number
 }
@@ -120,17 +124,24 @@ export function parseRelayFix(json: unknown, now: number = Date.now()): GeoFix |
 
 /** 브라우저 위치 → 좌표. */
 export function fixFromPosition(
-  position: { coords?: { latitude?: number; longitude?: number; accuracy?: number } } | null | undefined,
+  position:
+    | { coords?: { latitude?: number; longitude?: number; accuracy?: number; heading?: number; speed?: number } }
+    | null
+    | undefined,
   now: number = Date.now(),
 ): GeoFix | null {
   const lat = position?.coords?.latitude
   const lon = position?.coords?.longitude
   if (!isCoordinate(lat, lon)) return null
   const acc = position?.coords?.accuracy
+  const heading = position?.coords?.heading
+  const speed = position?.coords?.speed
   return {
     lat: lat as number,
     lon: lon as number,
     ...(typeof acc === 'number' && Number.isFinite(acc) && acc >= 0 ? { accuracy: Math.round(acc) } : {}),
+    ...(typeof heading === 'number' && Number.isFinite(heading) && heading >= 0 ? { heading } : {}),
+    ...(typeof speed === 'number' && Number.isFinite(speed) && speed >= 0 ? { speed } : {}),
     source: 'gps',
     updatedAt: now,
   }

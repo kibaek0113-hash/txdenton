@@ -10,6 +10,7 @@ import {
   maneuverLine,
   mapLinks,
   nextStep,
+  parseGeometry,
   parseRoute,
   parseStep,
   remaining,
@@ -25,6 +26,15 @@ const OSRM = {
     {
       distance: 620,
       duration: 95,
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [106.698, 10.7725],
+          [106.7, 10.773],
+          [106.705, 10.776],
+          [106.71, 10.78],
+        ],
+      },
       legs: [
         {
           steps: [
@@ -161,6 +171,36 @@ describe('parseRoute', () => {
     expect(parseRoute({ code: 'NoRoute', routes: [] }, { mode: 'foot', to: { lat: 1, lon: 1 }, destinationName: 'x' })).toBeNull()
     expect(parseRoute(null, { mode: 'foot', to: { lat: 1, lon: 1 }, destinationName: 'x' })).toBeNull()
   })
+
+  it('경로의 선(geometry)을 순서대로 담는다 — 안경 그림에 그린다', () => {
+    const route = buildRoute()
+    expect(route.points).toHaveLength(4)
+    expect(route.points[0]).toEqual({ lat: 10.7725, lon: 106.698 })
+    expect(route.points[3]).toEqual({ lat: 10.78, lon: 106.71 })
+  })
+
+  it('선이 없으면 회전 지점들로라도 길을 만든다', () => {
+    const withoutGeometry = {
+      ...OSRM,
+      routes: [{ ...OSRM.routes[0], geometry: undefined }],
+    }
+    const route = parseRoute(withoutGeometry, { mode: 'foot', to: { lat: 10.78, lon: 106.71 }, destinationName: '미케비치' })
+    expect(route).not.toBeNull()
+    expect(route!.points).toHaveLength(4)
+    expect(route!.points[0]).toEqual({ lat: 10.7725, lon: 106.698 })
+  })
+})
+
+describe('parseGeometry', () => {
+  it('[경도,위도] 를 LatLon 으로, 이상한 값은 버린다', () => {
+    expect(parseGeometry({ type: 'LineString', coordinates: [[1, 2], [3, 4]] })).toEqual([
+      { lat: 2, lon: 1 },
+      { lat: 4, lon: 3 },
+    ])
+    expect(parseGeometry({ coordinates: [[1], [3, 4], ['x', 'y']] })).toEqual([{ lat: 4, lon: 3 }])
+    expect(parseGeometry(null)).toEqual([])
+    expect(parseGeometry({})).toEqual([])
+  })
 })
 
 describe('routeUrl', () => {
@@ -168,6 +208,9 @@ describe('routeUrl', () => {
     const url = routeUrl({ mode: 'foot', from: { lat: 10.7, lon: 106.69 }, to: { lat: 10.8, lon: 106.71 } })
     expect(url).toContain('/route/v1/foot/106.690000,10.700000;106.710000,10.800000')
     expect(url).toContain('steps=true')
+    // 안경 그림에 길을 그리려면 경로의 선이 필요하다(1.1.0).
+    expect(url).toContain('overview=full')
+    expect(url).toContain('geometries=geojson')
   })
 
   it('차량은 driving 프로필', () => {

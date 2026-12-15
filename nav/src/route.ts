@@ -55,6 +55,11 @@ export interface Route {
   distance: number
   duration: number
   steps: RouteStep[]
+  /**
+   * 경로의 실제 선(OSRM geometry, 순서대로). 안경 그림 칸에 길을 그리는 데 쓴다.
+   * 응답에 선이 없으면 step 의 회전 지점들로 대신한다.
+   */
+  points: LatLon[]
 }
 
 /** 안경에 그리는 아이콘(ASCII — 렌즈 폰트에 화살표 글자가 없다). */
@@ -215,10 +220,27 @@ export function routeUrl(req: RouteRequest, base = OSRM_BASE): string {
   const profile = req.mode === 'foot' ? 'foot' : 'driving'
   const from = `${req.from.lon.toFixed(6)},${req.from.lat.toFixed(6)}`
   const to = `${req.to.lon.toFixed(6)},${req.to.lat.toFixed(6)}`
+  // overview=full + geojson: 안경 그림에 길을 그리려면 선이 필요하다(1.1.0).
   return (
     `${base.replace(/\/+$/, '')}/route/v1/${profile}/${from};${to}` +
-    '?overview=false&steps=true&alternatives=false&annotations=false&geometries=polyline'
+    '?overview=full&steps=true&alternatives=false&annotations=false&geometries=geojson'
   )
+}
+
+/** OSRM GeoJSON geometry 의 coordinates([경도,위도] 배열) → LatLon 배열. */
+export function parseGeometry(raw: unknown): LatLon[] {
+  if (!raw || typeof raw !== 'object') return []
+  const coordinates = (raw as { coordinates?: unknown }).coordinates
+  if (!Array.isArray(coordinates)) return []
+  const points: LatLon[] = []
+  for (const pair of coordinates) {
+    if (!Array.isArray(pair) || pair.length < 2) continue
+    const lon = Number(pair[0])
+    const lat = Number(pair[1])
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue
+    points.push({ lat, lon })
+  }
+  return points
 }
 
 /** 도보 시간은 4.8km/h 로 다시 계산한다(데모 서버가 차량 시간을 주기 때문). */
@@ -254,12 +276,15 @@ export function parseRoute(json: unknown, req: RouteSource): Route | null {
     Number(first.distance) || steps.reduce((sum, s) => sum + s.distance, 0),
   )
   const osrmDuration = Math.max(0, Number(first.duration) || 0)
+  const line = parseGeometry(first.geometry)
   return {
     mode: req.mode,
     destination: { name: req.destinationName, lat: req.to.lat, lon: req.to.lon },
     distance,
     duration: travelDuration(distance, req.mode, osrmDuration),
     steps,
+    // 선이 없으면(옛 응답·데모 서버 설정) 회전 지점들로라도 길을 그린다.
+    points: line.length >= 2 ? line : steps.map((s) => s.location),
   }
 }
 

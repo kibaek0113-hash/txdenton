@@ -1,11 +1,18 @@
-// Even Hub SDK 위의 얇은 층: 안경 HUD 세 칸과 입력.
+// Even Hub SDK 위의 얇은 층: 안경 HUD 세 칸 + 그림 한 칸(미니 지도) + 입력.
 //
-// 화면은 TextContainer 세 개다(목록 컴포넌트가 아니다 — HUD 는 고정된 세 칸이고,
-// 쓸기는 안경 펌웨어가 아니라 이 앱이 "구간 넘기기"로 해석한다).
+// 화면은 TextContainer 세 개와 ImageContainer 하나다(목록 컴포넌트가 아니다 —
+// HUD 는 고정된 칸이고, 쓸기는 안경 펌웨어가 아니라 이 앱이 "구간 넘기기"로
+// 해석한다).
 //
-//   ┌ TOP     0 …  68   목적지 / 남은 거리·시간
-//   ├ CENTER 70 … 220   아이콘 · 다음 회전 · 도로명 · 구간
-//   └ BOTTOM 222 … 286  그다음 회전 · 조작 안내
+//   ┌ TOP     0 …  64   목적지 / 남은 거리·시간                (576 폭)
+//   ├ MAP     4 … 204 ┐  미니 지도·나침반 (200×144)
+//   │        y 72 … 216┘
+//   │ CENTER 208 … 576   아이콘 · 다음 회전 · 도로명 · 구간   (368 폭)
+//   └ BOTTOM 222 … 288  그다음 회전 · 조작 안내               (576 폭)
+//
+// 그림 칸은 SDK 0.0.16 의 ImageContainerProperty 제약(가로 20~288, 세로 20~144)을
+// 지켰고, 그리는 내용은 minimap-draw.encodeSketch 가 만든 PNG 다(호스트가 4bit
+// 회색으로 바꾼다). 페이지 컨테이너는 모두 네 개 — SDK 상한(그림 4 + 나머지 8) 안.
 //
 // 쓸기(SCROLL_TOP/BOTTOM)는 내용이 넘치지 않아도 이벤트로 온다(ai 1.3.1 에서
 // 확인). 펌웨어가 같은 이벤트를 몰아 보내므로 문 하나(250ms)를 두고, 한 번
@@ -13,6 +20,9 @@
 
 import {
   CreateStartUpPageContainer,
+  ImageContainerProperty,
+  ImageRawDataUpdate,
+  ImageRawDataUpdateResult,
   OsEventTypeList,
   RebuildPageContainer,
   StartUpPageCreateResult,
@@ -22,6 +32,8 @@ import {
   type EvenAppBridge,
 } from '@evenrealities/even_hub_sdk'
 import type { HudTexts } from './hud'
+import { encodeSketch, drawSketch, type SketchCtx } from './minimap-draw'
+import type { SketchModel } from './minimap'
 
 export const LENS_W = 576
 export const LENS_H = 288
@@ -34,6 +46,16 @@ export const CENTER_ID = 2
 export const CENTER_NAME = 'center'
 export const BOTTOM_ID = 3
 export const BOTTOM_NAME = 'bottom'
+
+/** 그림 칸(미니 지도·나침반) — SDK 제약: 가로 20~288, 세로 20~144. */
+export const MAP_ID = 4
+export const MAP_NAME = 'map'
+export const MAP_X = 4
+export const MAP_Y = 72
+export const MAP_W = 200
+export const MAP_H = 144
+/** 안경 그림 한 장을 기다리는 시간(넘으면 건너뛰고 글자부터 보낸다). */
+export const IMAGE_TIMEOUT_MS = 5000
 
 export interface HudBox {
   id: number
@@ -48,12 +70,15 @@ export interface HudBox {
   textColor?: number
 }
 
-/** 세 칸의 자리 — 폰 미리보기도 같은 숫자로 그린다. */
+/** 세 글자 칸의 자리 — 폰 미리보기도 같은 숫자로 그린다. */
 export const HUD_BOXES: readonly HudBox[] = [
-  { id: TOP_ID, name: TOP_NAME, x: 0, y: 0, width: LENS_W, height: 68, padding: PAD, borderWidth: 0, capture: false, textColor: 2 },
-  { id: CENTER_ID, name: CENTER_NAME, x: 0, y: 70, width: LENS_W, height: 150, padding: PAD, borderWidth: 0, capture: true },
+  { id: TOP_ID, name: TOP_NAME, x: 0, y: 0, width: LENS_W, height: 64, padding: PAD, borderWidth: 0, capture: false, textColor: 2 },
+  { id: CENTER_ID, name: CENTER_NAME, x: 208, y: 66, width: 368, height: 156, padding: PAD, borderWidth: 0, capture: true },
   { id: BOTTOM_ID, name: BOTTOM_NAME, x: 0, y: 222, width: LENS_W, height: 64, padding: PAD, borderWidth: 0, capture: false, textColor: 2 },
 ]
+
+/** 그림 칸의 자리(테스트·폰 미리보기용). */
+export const MAP_BOX = { x: MAP_X, y: MAP_Y, width: MAP_W, height: MAP_H } as const
 
 /** 한 상자의 글자 영역: 폭과 줄 수. */
 export function boxGeometry(box: HudBox) {
@@ -83,10 +108,12 @@ export interface Glasses {
   readonly isReal: boolean
   getItem(key: string): Promise<string>
   setItem(key: string, value: string): Promise<void>
-  /** 세 칸을 모두 새로 그린다(처음 한 번, 또는 배치가 바뀔 때). */
-  showHud(texts: HudTexts): Promise<boolean>
+  /** 네 칸을 모두 새로 그린다(처음 한 번, 또는 배치가 바뀔 때). */
+  showHud(texts: HudTexts, sketch?: SketchModel | null): Promise<boolean>
   /** 칸 안의 글자만 바꾼다(걷는 동안 매 초 — 깜빡임 없이). */
   updateHud(texts: HudTexts): Promise<void>
+  /** 그림 칸에 미니 지도를 새로 보낸다. 안경에 못 보냈으면 false. */
+  updateMap(sketch: SketchModel | null): Promise<boolean>
   onInput(cb: (input: GlassesInput) => void): void
   exit(): Promise<void>
 }
@@ -126,13 +153,26 @@ function boxModel(box: HudBox, content: string) {
   })
 }
 
-/** 세 칸짜리 페이지 모델. */
+/** 그림 칸 모델 — 자리만 잡고 내용은 updateImageRawData 로 채운다. */
+export function mapModel() {
+  return new ImageContainerProperty({
+    xPosition: MAP_X,
+    yPosition: MAP_Y,
+    width: MAP_W,
+    height: MAP_H,
+    containerID: MAP_ID,
+    containerName: MAP_NAME,
+  })
+}
+
+/** 네 칸짜리 페이지 모델. */
 export function hudPage(texts: HudTexts) {
   return {
-    containerTotalNum: HUD_BOXES.length,
+    containerTotalNum: HUD_BOXES.length + 1,
     textObject: HUD_BOXES.map((box) =>
       boxModel(box, box.id === TOP_ID ? texts.top : box.id === CENTER_ID ? texts.center : texts.bottom),
     ),
+    imageObject: [mapModel()],
   }
 }
 
@@ -190,12 +230,55 @@ export function createScrollGate(ms = SCROLL_COOLDOWN_MS): (now?: number) => boo
   }
 }
 
+/** 폰 미리보기의 그림 칸 크기(안경 200×144 의 두 배로 또렷하게). */
+export const PREVIEW_MAP_W = MAP_W * 2
+export const PREVIEW_MAP_H = MAP_H * 2
+
+/**
+ * 폰 화면의 "안경 화면 미리보기"에 같은 내용을 그린다.
+ * Even 앱 안(RealGlasses)에서도 같은 함수로 그려 미리보기가 비지 않게 한다.
+ */
+export function drawLensPreview(texts: HudTexts, sketch?: SketchModel | null): void {
+  if (typeof document === 'undefined') return
+  for (const [cls, key] of [
+    ['lens-top', 'top'],
+    ['lens-center', 'center'],
+    ['lens-bottom', 'bottom'],
+  ] as const) {
+    const node = document.querySelector(`#lens-preview .${cls}`)
+    if (node) node.textContent = texts[key]
+  }
+  drawPreviewMap(sketch)
+}
+
+/** 미리보기 그림 칸(canvas) — 캔버스가 없는 곳(happy-dom)에서는 조용히 넘어간다. */
+export function drawPreviewMap(sketch: SketchModel | null | undefined): void {
+  if (!sketch || typeof document === 'undefined') return
+  const canvas = document.querySelector('#lens-preview .lens-map') as HTMLCanvasElement | null
+  if (!canvas) return
+  let ctx: CanvasRenderingContext2D | null = null
+  try {
+    canvas.width = PREVIEW_MAP_W
+    canvas.height = PREVIEW_MAP_H
+    ctx = canvas.getContext('2d')
+  } catch {
+    return
+  }
+  if (!ctx) return
+  drawSketch(ctx as unknown as SketchCtx, sketch, PREVIEW_MAP_W, PREVIEW_MAP_H)
+}
+
 export class RealGlasses implements Glasses {
   readonly isReal = true
   private serial = makeQueue()
   private inputCbs: ((input: GlassesInput) => void)[] = []
   private created = false
   private allowScroll = createScrollGate()
+  private lastTexts: HudTexts = { top: '', center: '', bottom: '' }
+  private lastSketch: SketchModel | null = null
+  /** 그림 칸을 계속 보낼 수 있는가(거부가 거듭되면 글자만 쓴다). */
+  private imageOk = true
+  private imageFails = 0
 
   constructor(private bridge: EvenAppBridge) {
     bridge.onEvenHubEvent((event) => {
@@ -218,13 +301,16 @@ export class RealGlasses implements Glasses {
     await this.bridge.setLocalStorage(key, value)
   }
 
-  async showHud(texts: HudTexts): Promise<boolean> {
+  async showHud(texts: HudTexts, sketch?: SketchModel | null): Promise<boolean> {
+    this.lastTexts = { ...texts }
+    if (sketch !== undefined) this.lastSketch = sketch
     const model = hudPage(texts)
     if (this.created) {
       try {
         const ok = await this.serial('rebuild', () =>
           this.bridge.rebuildPageContainer(new RebuildPageContainer(model as never)),
         )
+        if (ok !== false && this.lastSketch) void this.updateMap(this.lastSketch)
         return ok !== false
       } catch (err) {
         console.warn('[glasses] rebuild failed', err)
@@ -236,6 +322,7 @@ export class RealGlasses implements Glasses {
         this.bridge.createStartUpPageContainer(new CreateStartUpPageContainer(model as never)),
       )
       this.created = res === StartUpPageCreateResult.success
+      if (!this.created) console.warn('[glasses] create result', res)
       return this.created
     } catch (err) {
       console.warn('[glasses] create failed', err)
@@ -244,6 +331,8 @@ export class RealGlasses implements Glasses {
   }
 
   async updateHud(texts: HudTexts): Promise<void> {
+    this.lastTexts = { ...texts }
+    drawLensPreview(texts, this.lastSketch)
     const entries: [HudBox, string][] = [
       [HUD_BOXES[0], texts.top],
       [HUD_BOXES[1], texts.center],
@@ -263,6 +352,53 @@ export class RealGlasses implements Glasses {
     }
   }
 
+  /**
+   * 그림 칸에 미니 지도를 보낸다. 한 번에 하나만(serial), 그리고 5초를 넘기면
+   * 건너뛴다 — 그림이 느리다고 글자 갱신이 막히면 안 된다.
+   */
+  async updateMap(sketch: SketchModel | null): Promise<boolean> {
+    if (!sketch) return false
+    this.lastSketch = sketch
+    drawLensPreview(this.lastTexts, sketch)
+    if (!this.created || !this.imageOk) return false
+    const bytes = await encodeSketch(sketch, MAP_W, MAP_H)
+    if (!bytes) {
+      this.imageOk = false
+      return false
+    }
+    try {
+      const result = await this.serial(
+        'map',
+        () =>
+          this.bridge.updateImageRawData(
+            new ImageRawDataUpdate({
+              containerID: MAP_ID,
+              containerName: MAP_NAME,
+              imageData: bytes,
+            }),
+          ),
+        IMAGE_TIMEOUT_MS,
+      )
+      const ok = ImageRawDataUpdateResult.normalize(result) === ImageRawDataUpdateResult.success
+      if (ok) {
+        this.imageFails = 0
+        return true
+      }
+      this.imageFails += 1
+      console.warn('[glasses] image update rejected', result)
+      if (this.imageFails >= 3) {
+        this.imageOk = false
+        console.warn('[glasses] 그림 칸을 그만 보냅니다 — 글자만 계속')
+      }
+      return false
+    } catch (err) {
+      this.imageFails += 1
+      console.warn('[glasses] image update failed', err)
+      if (this.imageFails >= 3) this.imageOk = false
+      return false
+    }
+  }
+
   onInput(cb: (input: GlassesInput) => void) {
     this.inputCbs.push(cb)
   }
@@ -272,11 +408,12 @@ export class RealGlasses implements Glasses {
   }
 }
 
-/** 브라우저 미리보기: #lens-preview 에 같은 세 칸을 그리고 클릭·휠을 입력으로. */
+/** 브라우저 미리보기: #lens-preview 에 같은 네 칸을 그리고 클릭·휠을 입력으로. */
 class PreviewGlasses implements Glasses {
   readonly isReal = false
   private inputCbs: ((input: GlassesInput) => void)[] = []
   private texts: HudTexts = { top: '', center: '', bottom: '' }
+  private sketch: SketchModel | null = null
   private allowScroll = createScrollGate()
 
   async getItem(key: string) {
@@ -295,8 +432,9 @@ class PreviewGlasses implements Glasses {
     }
   }
 
-  async showHud(texts: HudTexts): Promise<boolean> {
+  async showHud(texts: HudTexts, sketch?: SketchModel | null): Promise<boolean> {
     this.texts = { ...texts }
+    if (sketch !== undefined) this.sketch = sketch
     this.bind()
     this.draw()
     return true
@@ -305,6 +443,12 @@ class PreviewGlasses implements Glasses {
   async updateHud(texts: HudTexts): Promise<void> {
     this.texts = { ...texts }
     this.draw()
+  }
+
+  async updateMap(sketch: SketchModel | null): Promise<boolean> {
+    this.sketch = sketch
+    this.draw()
+    return !!sketch
   }
 
   private bind() {
@@ -331,14 +475,7 @@ class PreviewGlasses implements Glasses {
   }
 
   private draw() {
-    for (const [id, key] of [
-      ['lens-top', 'top'],
-      ['lens-center', 'center'],
-      ['lens-bottom', 'bottom'],
-    ] as const) {
-      const node = document.querySelector(`#lens-preview .${id}`)
-      if (node) node.textContent = this.texts[key]
-    }
+    drawLensPreview(this.texts, this.sketch)
   }
 
   onInput(cb: (input: GlassesInput) => void) {

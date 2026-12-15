@@ -27,6 +27,17 @@ const OSRM = {
     {
       distance: 2400,
       duration: 400,
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [108.2472, 16.0544],
+          [108.245, 16.058],
+          [108.24, 16.06],
+          [108.235, 16.063],
+          [108.23, 16.065],
+          [108.2243, 16.0684],
+        ],
+      },
       legs: [
         {
           steps: [
@@ -106,6 +117,8 @@ describe('Even Navi 폰 화면', () => {
     expect(text('#lens-preview .lens-top')).toContain('Even Navi')
     expect(text('#lens-preview .lens-center')).toContain('목적지 없음')
     expect(text('#lens-preview .lens-bottom')).toContain('톡: 위치 갱신')
+    // 그림 칸(미니 지도·나침반) 자리도 함께 있다 — 안경의 200×144 자리.
+    expect(document.querySelector('#lens-preview .lens-map')).toBeTruthy()
   })
 
   it('검색하면 결과가 뜨고, 고르면 경로와 단계가 나온다', async () => {

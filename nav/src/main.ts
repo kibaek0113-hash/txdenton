@@ -1,10 +1,14 @@
-// Even Navi 1.0.1 의 두뇌: 위치 · 목적지 · 경로 · 안경 HUD · 이어폰 안내.
+// Even Navi 1.1.0 의 두뇌: 위치 · 목적지 · 경로 · 안경 HUD · 그림 칸 · 이어폰 안내.
 //
 //   위치(GPS + MacroDroid 중계)
 //        │ 12초마다 / 걸을 때마다
 //        ▼
-//   구간 자동 전환(haversine)  ──▶  안경 세 칸 HUD
+//   구간 자동 전환(haversine)  ──▶  안경 세 글자 칸 HUD
 //        │                          (목적지·남은 거리 / 아이콘·회전 / 그다음 회전·조작)
+//        │
+//   폰 나침반(deviceorientationabsolute) ──▶ 안경 그림 칸(200×144)
+//        │                          내가 보는 방향이 위(heading-up)인 미니 지도
+//        │                          + 다음 회전 큰 화살표 + N
 //        ▼
 //   회전 120m 전 ──▶ 이어폰 한 마디(MacroDroid 웹훅 또는 폰 음성)
 //
@@ -12,8 +16,10 @@
 // 쓸기: 다음·이전 구간 미리보기.
 
 import './styles.css'
-import { connectGlasses } from './glasses'
+import { connectGlasses, MAP_H, MAP_W } from './glasses'
 import { hudTexts, startLine, STOP_LINE, type HudInput } from './hud'
+import { angleDelta, HeadingTracker, pickHeading } from './heading'
+import { bearingAhead, buildSketch, type SketchModel } from './minimap'
 import { LocationMonitor, isFresh, type GeoFix } from './location'
 import {
   advance,
@@ -44,7 +50,7 @@ import { PlaceStore, parseLastFix, saveLastFix, LAST_FIX_KEY, type SavedPlace } 
 import * as ui from './ui'
 import { normalizeWebhookUrl, sendSpeech, sendStopWebhook } from './webhook'
 import { speak, speechAvailable, stopSpeaking } from './tts'
-import { ageText } from './geo'
+import { ageText, haversine } from './geo'
 
 const glasses = await connectGlasses()
 
@@ -121,6 +127,79 @@ let firstFix = true
 
 const PAINT_MIN_GAP_MS = 800
 
+// ── 그림 칸(미니 지도·나침반) ─────────────────────────────────────────────────
+// 나침반은 폰이 들려 준 방위를 쓴다. 없으면 GPS 이동 방향, 그것도 없으면 경로가
+// 뻗은 방위 — 그래서 걸을 때는 언제나 "내가 보는 쪽이 위"가 된다.
+const headingTracker = new HeadingTracker()
+headingTracker.start()
+
+/** 그림은 1초에 한 번까지만 보낸다(BLE 로 그림 한 장이 100ms 넘게 걸린다). */
+export const MAP_MIN_GAP_MS = 1100
+/** 방위가 이만큼 돌면 다시 그린다. */
+export const MAP_TURN_DEG = 10
+/** 이만큼 걸으면 다시 그린다. */
+export const MAP_MOVE_M = 8
+
+let mapAt = 0
+let mapHeading: number | null = null
+let mapKey = ''
+let mapFix: { lat: number; lon: number } | null = null
+let mapSending = false
+
+/** 지금 안경 그림 칸에 그릴 재료. */
+function sketchFor(): SketchModel {
+  const mode: TravelMode = route?.mode ?? settings.mode
+  const input = hudInput()
+  const step = input.step
+  const turn =
+    step && step.kind !== 'depart' && step.kind !== 'arrive' ? { at: step.location, kind: step.kind } : null
+  const routeBearing = route && fix ? bearingAhead(route.points, fix, 25) : null
+  const gpsHeading = fix && typeof fix.heading === 'number' ? fix.heading : null
+  return buildSketch({
+    points: route?.points ?? [],
+    here: fix,
+    heading: pickHeading(headingTracker.heading(), gpsHeading, routeBearing),
+    turn,
+    ...(route ? { destination: route.destination } : {}),
+    arrived,
+    mode,
+    aspect: MAP_W / MAP_H,
+  })
+}
+
+/** 이번에 그림을 새로 보낼 이유가 있는가(없으면 BLE 를 아낀다). */
+function shouldSendMap(sketch: SketchModel, key: string, force: boolean): boolean {
+  if (force) return true
+  if (key !== mapKey) return true
+  // 나침반이 돌면 위치가 그대로여도 다시 그린다.
+  if (sketch.northKnown && (mapHeading === null || angleDelta(sketch.heading, mapHeading) >= MAP_TURN_DEG)) {
+    return true
+  }
+  // 위치가 오면 8m 이상 걸었을 때만.
+  if (fix) return !mapFix || haversine(mapFix, fix) >= MAP_MOVE_M
+  // 위치를 잃었으면 한 번은 그 사실을 그린다.
+  return mapFix !== null
+}
+
+async function paintMap(force = false): Promise<void> {
+  if (mapSending) return
+  const now = Date.now()
+  if (!force && now - mapAt < MAP_MIN_GAP_MS) return
+  const sketch = sketchFor()
+  const key = route ? `${route.mode}:${progress.index}/${route.steps.length}` : 'none'
+  if (!shouldSendMap(sketch, key, force)) return
+  mapAt = now
+  mapKey = key
+  mapHeading = sketch.northKnown ? sketch.heading : null
+  mapFix = fix ? { lat: fix.lat, lon: fix.lon } : null
+  mapSending = true
+  try {
+    await glasses.updateMap(sketch)
+  } finally {
+    mapSending = false
+  }
+}
+
 // ── 안경에 그리기 ─────────────────────────────────────────────────────────
 function hudInput(): HudInput {
   const mode: TravelMode = route?.mode ?? settings.mode
@@ -168,10 +247,12 @@ async function paint(force = false): Promise<void> {
   paintAt = now
   const texts = hudTexts(hudInput(), geo)
   if (!hudShown) {
-    hudShown = await glasses.showHud(texts)
+    hudShown = await glasses.showHud(texts, sketchFor())
+    if (hudShown) void paintMap(true)
     return
   }
   await glasses.updateHud(texts)
+  void paintMap(force)
 }
 
 // ── 위치 ─────────────────────────────────────────────────────────────────
@@ -636,11 +717,16 @@ async function start(): Promise<void> {
   ui.setStatus('busy', '위치 확인 중…')
   ui.setPlaces({ favorites: store.favoriteList, recent: store.recentList })
   ui.showHere(null)
-  const created = await glasses.showHud(hudTexts(hudInput(), geo))
+  const created = await glasses.showHud(hudTexts(hudInput(), geo), sketchFor())
   hudShown = created
   if (!created && glasses.isReal) ui.setStatus('error', '안경 화면을 만들지 못했습니다. 안경 연결을 확인하세요.')
   startMonitor()
   void paint(true)
+  // 그림 칸: 방위가 돌았거나 걸었을 때만 1초에 한 번까지 새로 보낸다.
+  setInterval(() => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+    void paintMap()
+  }, 1000)
   // 폰 GPS 도 중계도 12초 안에 답하지 않으면 그 사실을 말한다(영원히 "확인 중"이면 고장으로 보인다).
   setTimeout(() => {
     if (!fix) {
