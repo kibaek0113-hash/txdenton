@@ -10,6 +10,11 @@
 //
 // 1.2.1 puts every tab on the lens itself (`modeBar`), because a tab the wearer
 // can only see on the phone is a tab they forget is there.
+//
+// 1.3.1 adds the temple's own tab switch: on the idle screen a swipe walks the bar
+// (`stepMode`) and points at a tab (`modeBarMarked`), and one tap opens it. The
+// bar is the whole map — the highlight and the open tab are the only two states a
+// wearer has to be able to tell apart on a monochrome lens.
 
 export type Mode = 'assistant' | 'photo' | 'trans' | 'news' | 'sound'
 
@@ -88,10 +93,64 @@ export function modeBar(active: Mode, gap = ' '): string {
   return MODES.map((m) => (m === active ? `[${MODE_INFO[m].tag}]` : MODE_INFO[m].tag)).join(gap)
 }
 
+/**
+ * The same bar with the tab a temple swipe has reached (1.3.1): the open tab keeps
+ * its brackets and the chosen one is pointed at — `[비서] >사진< 통역 뉴스 소리`.
+ *
+ * Rounded or triangular markers (`»사진`, `▶사진`, `【사진】`) are not used: the
+ * lens font is only known for ASCII, Hangul and CJK punctuation, and `>` `<` are
+ * the one pair that is certain to be drawn on the hardware.
+ */
+export function modeBarMarked(active: Mode, cursor: Mode | null, gap = ' '): string {
+  if (!cursor) return modeBar(active, gap)
+  return MODES.map((m) => {
+    const tag = MODE_INFO[m].tag
+    if (m === cursor) return `>${tag}<`
+    return m === active ? `[${tag}]` : tag
+  }).join(gap)
+}
+
 /** The next tab in the row; the last one wraps to the first. */
 export function nextMode(mode: Mode): Mode {
   const i = MODES.indexOf(mode)
   return MODES[(i + 1) % MODES.length]
+}
+
+/** The tab one step back; the first one wraps to the last. */
+export function prevMode(mode: Mode): Mode {
+  const i = MODES.indexOf(mode)
+  return MODES[(i - 1 + MODES.length) % MODES.length]
+}
+
+/**
+ * The tab a temple swipe lands on (1.3.1): `next` is the way the bar is read
+ * (비서 → 사진 → …), `prev` the way back. Pure, so the cycle is pinned by tests
+ * without a lens.
+ */
+export function stepMode(from: Mode, dir: 'next' | 'prev'): Mode {
+  return dir === 'prev' ? prevMode(from) : nextMode(from)
+}
+
+/** What one tap runs when the swipe has chosen this tab — the lens's two words. */
+export const TAP_RUNS: Record<Mode, string> = {
+  assistant: '말하기',
+  photo: '사진 대기',
+  trans: '통역 시작',
+  news: '뉴스 열기',
+  sound: '6초 듣기',
+}
+
+export function tapRunsLabel(mode: Mode): string {
+  return TAP_RUNS[mode] ?? TAP_RUNS.assistant
+}
+
+/**
+ * The line under a tab the swipe has chosen (1.3.1): what a tap will do, and the
+ * way to let the choice go. The wearer has not switched tabs yet — this screen is
+ * the invitation of the tab they are pointing at, not the tab itself.
+ */
+export function cursorHint(mode: Mode): string {
+  return `톡: ${tapRunsLabel(mode)} · 두 번 톡: 취소`
 }
 
 /** A mode named by its own index — the R1 ring's mode-cycle lands here too. */
@@ -114,6 +173,36 @@ export function modeAt(index: number): Mode {
 export function modeFromCommand(text: string): Mode | null {
   const q = text.trim().replace(/[.!?~]+$/, '').replace(/\s+/g, ' ')
   if (!q) return null
+  const direct = matchCommand(q)
+  if (direct) return direct
+  // 1.3.1: Whisper heard "통역" as "동역" on a windy clip. The correction is
+  // tried only when the phrase already looks like a tab command, so a real
+  // sentence about a 동역 ("동역은 토요일에도 운영돼요") stays a question.
+  const fixed = fixTabWords(q)
+  return fixed === q ? null : matchCommand(fixed)
+}
+
+/**
+ * Whisper's Korean mishearings of the tab words (1.3.1), replaced only in front
+ * of a command verb: `동역 열어줘` → `통역 열어줘`, while `동역은 …` is left
+ * alone. `ㅗ`/`ㅜ` confusion is what makes 통역 come out as 동역 on a quiet,
+ * wind-blown clip, and the same confusion turns 번역 into 번녁.
+ */
+const MISHEARD_TAB_WORDS: readonly [RegExp, string][] = [
+  [/(?:동역|동녁|똥역|통녁|둉역)(?=\s*(?:모드|탭|을|를|좀|열어|켜|틀어|보여|띄워|시작|전환|해))/g, '통역'],
+  [/(?:번녁|벙역)(?=\s*(?:모드|탭|을|를|좀|열어|켜|틀어|보여|띄워|시작|전환|해))/g, '번역'],
+  [/(?:늉스|뉸스|뉴쓰)(?=\s*(?:모드|탭|을|를|좀|열어|켜|보여|띄워|시작|전환|해))/g, '뉴스'],
+]
+
+/** The tab words as Whisper would have written them properly. */
+export function fixTabWords(text: string): string {
+  let out = text
+  for (const [pattern, word] of MISHEARD_TAB_WORDS) out = out.replace(pattern, word)
+  return out
+}
+
+/** One already-normalised phrase, read as a tab command or not. */
+function matchCommand(q: string): Mode | null {
   const bare: Record<string, Mode> = {
     사진: 'photo',
     카메라: 'photo',
@@ -126,6 +215,10 @@ export function modeFromCommand(text: string): Mode | null {
     통역: 'trans',
     번역: 'trans',
     통역기: 'trans',
+    // A lone mishearing is never a question the wearer could have meant: the
+    // interpreter is opened by that one word, so it is read as the word.
+    동역: 'trans',
+    동녁: 'trans',
   }
   const only = bare[q]
   if (only) return only

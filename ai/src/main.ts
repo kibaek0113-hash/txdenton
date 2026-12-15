@@ -43,7 +43,18 @@ import {
   type LivePlayer,
 } from './live'
 import { currentLocation, isFresh as locationIsFresh, type GeoFix } from './location'
-import { isMode, modeBar, modeFromCommand, modeInfo, nextMode, type Mode } from './modes'
+import {
+  cursorHint,
+  isMode,
+  modeBar,
+  modeBarMarked,
+  modeFromCommand,
+  modeInfo,
+  nextMode,
+  stepMode,
+  tapRunsLabel,
+  type Mode,
+} from './modes'
 import {
   catFromText,
   catInfo,
@@ -286,6 +297,20 @@ let answerLensText = ''
 /** The shape on the glasses (1.1.1), and every box's text, to skip rewrites. */
 let lensLayout: LensLayout | null = null
 let lensTexts: Record<number, string> = {}
+/**
+ * True when what the lens is showing is taller than its box (1.3.1), so Even G2
+ * scrolls it itself on a temple swipe. On a lens that fits, that same swipe is
+ * free to walk the tab bar — that is the whole reason this is tracked.
+ */
+let lensScrollable = false
+/**
+ * The tab a temple swipe has reached, or null (1.3.1). It is a highlight, not a
+ * switch: the lens shows that tab's invitation and the bar points at it, and the
+ * open tab stays open until the wearer taps. So walking across five tabs costs
+ * nothing — no news fetch, no microphone — and a lap back to the open tab lets
+ * the choice go.
+ */
+let tabCursor: Mode | null = null
 /** A double tap in the idle dashboard folds it to a clear lens (1.1.1). */
 let dashFolded = false
 let phase: ui.Phase = 'idle'
@@ -533,7 +558,7 @@ let popupTimer: ReturnType<typeof setTimeout> | null = null
 let pendingNotify: NotifyItem | null = null
 
 const HINT =
-  '안경 다리 한 번 톡: 말하기 · 답이 뜬 뒤 한 번 톡: 또 묻기 · 안경테를 위아래로 쓸면 스크롤 · 두 번 톡: 답 접기(읽는 중엔 정지).'
+  '안경 다리 한 번 톡: 말하기 · 답이 뜬 뒤 한 번 톡: 또 묻기 · 안경테를 위아래로 쓸면 스크롤(첫 화면에선 탭 고르기, 톡하면 열려요) · 두 번 톡: 답 접기(읽는 중엔 정지).'
 
 // ── Lens ────────────────────────────────────────────────────────────────────
 /** The text area of one box of `layout`, in lens pixels. */
@@ -555,7 +580,10 @@ async function paintPage(layout: LensLayout, texts: Record<number, string>): Pro
   // 1.2.1: the four tabs ride at the head of the status bar on every screen the
   // wearer can be looking at. The slim strip has no status box — its header
   // carries the bar instead (see `showDashboardLens`).
-  if (layout === 'page' || layout === 'cols2') wanted[STATUS_ID] = modeStatus(wanted[STATUS_ID])
+  if (layout === 'page' || layout === 'cols2') wanted[STATUS_ID] = modeStatus(wanted[STATUS_ID] ?? '')
+  // 1.3.1: a body taller than its box is scrolled by the firmware, so that lens
+  // owns the swipe and the tab bar does not move under the wearer's finger.
+  const scrollable = overflowsBox(layout, wanted)
   if (layout !== lensLayout) {
     const ok = await glasses.setPage(layout, wanted)
     // 🔗 The header's badge follows the bridge's own answer (1.3.0): a create or
@@ -564,6 +592,7 @@ async function paintPage(layout: LensLayout, texts: Record<number, string>): Pro
     if (ok) {
       lensLayout = layout
       lensTexts = wanted
+      lensScrollable = scrollable
     } else if (layout !== 'page' && layout !== 'blank') {
       // A rebuild the glasses refused: keep the old page, say so on the phone,
       // and try the shape again at the next refresh.
@@ -578,9 +607,24 @@ async function paintPage(layout: LensLayout, texts: Record<number, string>): Pro
     await glasses.setText(box.id, box.name, text)
     lensTexts = { ...lensTexts, [box.id]: text }
   }
+  lensScrollable = scrollable
   if (glasses.isReal) ui.setGlassesLink('connected')
   ui.previewLens(layout, lensTexts)
   return true
+}
+
+/**
+ * True when a box on this page holds more lines than it can show (1.3.1). Even G2
+ * only scrolls text it has to, and only a scrollable page owns the wearer's
+ * swipe — every other page is free for the tab bar.
+ */
+function overflowsBox(layout: LensLayout, texts: Record<number, string>): boolean {
+  for (const box of lensContainers(layout)) {
+    const text = texts[box.id] ?? ''
+    if (!text) continue
+    if (text.split('\n').length > boxGeometry(box).maxLines) return true
+  }
+  return false
 }
 
 /**
@@ -598,7 +642,7 @@ const STATUS_ROOM = LENS_W - 2 * PAD
  * is the whole point of putting it there.
  */
 function modeStatus(status: string | undefined): string {
-  const bar = modeBar(mode)
+  const bar = modeBarMarked(mode, tabCursor)
   const state = String(status ?? '')
     .trim()
     .split(' · ')
@@ -624,6 +668,29 @@ function tabHint(which: Mode): string {
             ? '톡: 다음 뉴스 탭'
             : '톡: 말하기'
   return `${run} · ${doubleTapHint(which)}`
+}
+
+/**
+ * The line on the invitation of a tab the swipe is pointing at (1.3.1): one tap
+ * runs it, two taps let it go. The wearer's own gesture setting does not apply
+ * here — they picked this tab on purpose, so a tap must open it.
+ */
+function cursorBody(which: Mode): string {
+  return `${modeInfo(which).idle}\n\n${cursorHint(which)}`
+}
+
+/**
+ * The screen of the tab the temple's swipe has reached (1.3.1): that tab's own
+ * invitation, the bar pointing at it, and the words for what a tap runs. Nothing
+ * is fetched and nothing starts until the tap.
+ */
+async function paintCursorLens(which: Mode): Promise<void> {
+  if (!idleNow()) return
+  answerLensText = ''
+  await paintPage('page', {
+    [STATUS_ID]: lensStatus(['쓸기: 탭 고르기']),
+    [BODY_ID]: cursorBody(which),
+  })
 }
 
 /**
@@ -702,8 +769,10 @@ function dashboardLive(): boolean {
 async function showDashboardLens(): Promise<void> {
   if (!idleNow()) return
   // The dashboard belongs to 🎙️ 비서: the news list, the camera's invitation and
-  // the ear's invitation are the other tabs' idle screens (1.2.0).
-  if (mode !== 'assistant') return
+  // the ear's invitation are the other tabs' idle screens (1.2.0). A tab the swipe
+  // is pointing at owns the lens too (1.3.1), so a price tick never paints over
+  // the choice being made.
+  if (mode !== 'assistant' || tabCursor) return
   if (!dashboardLive()) {
     await (lastAnswer ? showHiddenLens() : showIdleLens())
     return
@@ -762,6 +831,18 @@ async function refreshDashboard(force = false): Promise<void> {
 }
 
 /**
+ * Idle-screen paints go through this queue (1.3.1): the firmware can deliver one
+ * swipe as two events, and two repaints racing would leave the lens showing the
+ * tab the wearer already walked past. Each job paints whatever is true when it
+ * runs, so the last one always wins.
+ */
+let idlePaintQueue: Promise<void> = Promise.resolve()
+function queueIdlePaint(job: () => Promise<void>): Promise<void> {
+  idlePaintQueue = idlePaintQueue.then(job).catch(() => undefined)
+  return idlePaintQueue
+}
+
+/**
  * What belongs on the idle lens: a notification that was waiting, else the
  * open tab's own screen (the dashboard, the camera's invitation, the headlines,
  * the ear's invitation), else the blank invitation. One place, so every way back
@@ -774,6 +855,12 @@ async function restoreIdleLens(): Promise<void> {
     const item = pendingNotify
     pendingNotify = null
     await showNotification(item)
+    return
+  }
+  // 1.3.1: a tab the swipe has pointed at keeps the lens until it is opened or let
+  // go, so a countdown, a notification or a returning screen never loses it.
+  if (tabCursor) {
+    await paintCursorLens(tabCursor)
     return
   }
   if (mode === 'photo') {
@@ -949,6 +1036,9 @@ async function setMode(
   announce = false,
   opts: { load?: boolean; open?: boolean; start?: boolean } = {},
 ): Promise<void> {
+  // 1.3.1: any other way of reaching a tab (a word, the phone, a notification)
+  // ends whatever the swipe was pointing at.
+  tabCursor = null
   const previous = mode
   const changed = mode !== next
   mode = next
@@ -995,6 +1085,80 @@ async function setMode(
   await restoreIdleLens()
 }
 
+/**
+ * Can a temple swipe walk the tab bar right now (1.3.1)? Only on a screen with
+ * nothing to lose and nothing to scroll: the idle screen, with no room open, no
+ * six-second listen running, no interpreter session and no notification on the
+ * lens — and only when the body fits its box, because a body taller than the lens
+ * is scrolled by the firmware and owns the swipe (an answer, the headline list,
+ * the article and the subtitle all keep it).
+ */
+function swipeWalksTabs(): boolean {
+  return idleNow() && !photoTimer && !soundRecorder && !trans && !popupTimer && !lensScrollable
+}
+
+/**
+ * One swipe on the temple (1.3.1): the highlight walks the tab bar — down to the
+ * next tab, up to the previous one — and the lens shows that tab's invitation.
+ * Coming back around to the tab that is already open lets the choice go, so a
+ * wearer who changes their mind can always come home.
+ */
+async function handleTabSwipe(dir: 'next' | 'prev'): Promise<void> {
+  if (!swipeWalksTabs()) return
+  const next = stepMode(tabCursor ?? mode, dir)
+  // The tab that is already open is not a choice: landing on it releases the
+  // highlight and gives the wearer the screen they were on.
+  tabCursor = next === mode ? null : next
+  if (!tabCursor) {
+    ui.setAskNote('탭 고르기를 그만뒀어요.')
+    await queueIdlePaint(() => restoreIdleLens())
+    return
+  }
+  const chosen = modeInfo(tabCursor)
+  ui.setAskNote(
+    `안경에서 ${chosen.tab}을(를) 골랐어요 — 톡하면 ${tapRunsLabel(tabCursor)}. 두 번 톡이면 취소, 쓸기로 다른 탭.`,
+  )
+  await queueIdlePaint(async () => {
+    if (!idleNow()) return
+    if (tabCursor) await paintCursorLens(tabCursor)
+    else await restoreIdleLens()
+  })
+}
+
+/**
+ * Opens the tab the swipe has pointed at (1.3.1) — the tap that makes the choice
+ * real. Each tab is entered the way its own press on the phone would enter it:
+ * 비서 listens, 사진 opens the room, 통역 starts translating, 뉴스 loads its
+ * headlines, and 소리 listens to the room for six seconds.
+ */
+async function activateCursorTab(): Promise<void> {
+  const which = tabCursor
+  tabCursor = null
+  if (!which) return
+  ui.setAskNote(modeInfo(which).hint)
+  if (which === 'assistant') {
+    if (mode !== 'assistant') await setMode('assistant', true, { open: true })
+    await startListening()
+    return
+  }
+  if (which === 'photo') {
+    await startPhotoWait()
+    return
+  }
+  if (which === 'trans') {
+    // Entering the tab starts the interpreter (setMode's own default): a wearer
+    // who picked 통역 on the glasses is being spoken to now.
+    await setMode('trans', true, { open: true })
+    return
+  }
+  if (which === 'news') {
+    await setMode('news', true, { open: true })
+    return
+  }
+  await setMode('sound', true, { open: true })
+  await startSoundCapture()
+}
+
 /** One temple tap (or one press of the R1 ring). */
 async function handleTap(): Promise<void> {
   if (phase === 'listening') {
@@ -1017,6 +1181,13 @@ async function handleTap(): Promise<void> {
   // minutes instead of starting something else.
   if (photoTimer) {
     await extendPhotoWait()
+    return
+  }
+  // 1.3.1: a tab the swipe has pointed at is opened by this tap, whatever the
+  // wearer's own tap gesture says — they picked that tab on purpose, and this is
+  // the tap that opens it.
+  if (tabCursor) {
+    await activateCursorTab()
     return
   }
   // A gesture the wearer chose by name wins in every tab; the default (음성 질문)
@@ -1079,6 +1250,14 @@ async function handleDoubleTap(): Promise<void> {
   // back on the lens.
   if (mode === 'trans') {
     await leaveTrans()
+    return
+  }
+  // 1.3.1: a tab the swipe pointed at is let go first — two taps never open a tab
+  // and never fold a dashboard the wearer is not looking at.
+  if (tabCursor) {
+    tabCursor = null
+    ui.setAskNote('탭 고르기를 그만뒀어요.')
+    await restoreIdleLens()
     return
   }
   // The named gesture wins everywhere.
@@ -1602,6 +1781,12 @@ async function finishSoundCapture(): Promise<void> {
 // ── 📰 뉴스 ─────────────────────────────────────────────────────────────────
 /** The list on the lens, from what this tab already holds. */
 async function paintNewsLens(): Promise<void> {
+  // 1.3.1: a tab the swipe is pointing at owns the lens — a load that lands while
+  // the wearer is walking the bar must not paint its list over that choice.
+  if (tabCursor) {
+    await paintCursorLens(tabCursor)
+    return
+  }
   const cat = settings.newsCat
   const bar = newsCatBar(cat)
   const label = catInfo(cat).label
@@ -2305,6 +2490,8 @@ async function transcribeAndAsk(pcm: Int16Array): Promise<void> {
 async function ask(text: string, viaVoice: boolean): Promise<void> {
   const question = text.trim()
   if (!question) return
+  // 1.3.1: a question ends a swipe's choice — the answer owns the lens now.
+  tabCursor = null
 
   // ── 📰 1.2.2: a short word in the news tab belongs to the tab ─────────────
   // "경제" moves the bracket to 경제 on the glasses, "경제 뉴스 읽어 줘" moves it
@@ -2452,7 +2639,15 @@ glasses.onInput((input) => {
     // glasses firmware (1.0.8); the state is already on screen. The event only
     // says the wearer is reading — and that they are at the top or the bottom —
     // so the countdown to an empty lens starts over.
-    if (phase === 'answer') armAutoClear()
+    if (phase === 'answer') {
+      armAutoClear()
+      return
+    }
+    // 1.3.1: on a lens with nothing to scroll, the same swipe walks the tab bar
+    // (down: next tab, up: previous). "첫화면에서 말로 통역안열고 탭기능으로
+    // 할수없나?" — the home screen is where the wearer has both hands busy.
+    if (input === 'scrollDown') void handleTabSwipe('next')
+    else void handleTabSwipe('prev')
   } else if (input === 'foregroundExit') {
     void cancelListening()
     // The room must survive the screen going away: that is exactly when

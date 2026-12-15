@@ -310,14 +310,26 @@ describe('the lens answer toggle and auto-clear', () => {
     expect(phase()).toBe('idle')
   })
 
-  it('ignores a swipe when there is no answer on the lens', async () => {
+  it('walks the tab bar on a swipe when there is no answer on the lens', async () => {
+    // 1.3.1: on an idle lens there is nothing to scroll, so the temple's swipe is
+    // the tab bar's — "첫화면에서 말로 통역안열고 탭기능으로 할수없나?" — and the idly
+    // showing screen never turns like a page.
     await boot({ ttsOn: false })
     await settle()
     tap('scrollDown')
-    tap('scrollUp')
     await settle()
     expect(phase()).toBe('idle')
+    // The next tab is pointed at, not opened: its invitation, and what 톡 runs.
+    expect(lensBody()).toContain('무엇이든 찍어 보세요')
+    expect(lensBody()).toContain('톡: 사진 대기')
+    expect(bridge.status).toContain('>사진<')
+    expect(bridge.status).toContain('[비서]')
+
+    // Swiping back the way it came lets the choice go: the same screen as before.
+    tap('scrollUp')
+    await settle()
     expect(lensBody()).toContain('안경 다리를 톡 누르고')
+    expect(bridge.status).not.toContain('>')
   })
 
   it('leaves the lens alone when the wearer chooses 끄기', async () => {

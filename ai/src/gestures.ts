@@ -17,7 +17,7 @@ export interface GestureChoice<T> {
 /** 한 번 톡 (CLICK_EVENT) */
 export const TAP_ACTIONS: readonly GestureChoice<TapAction>[] = [
   { id: 'ask', label: '음성 질문 (기본)', hint: '톡 하고 말하면 알아듣고 답해요' },
-  { id: 'modes', label: '모드 전환 (비서→사진→뉴스→소리)', hint: '톡할 때마다 다음 탭으로 넘어가요' },
+  { id: 'modes', label: '모드 전환 (비서→사진→통역→뉴스→소리)', hint: '톡할 때마다 다음 탭으로 넘어가요. 안경테 쓸기로도 고를 수 있어요' },
   { id: 'photo', label: '사진 대기 켜기', hint: '톡하면 안경 카메라가 사진을 받을 준비를 해요' },
 ]
 

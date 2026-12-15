@@ -29,8 +29,15 @@ export const STT_LANGUAGE = 'ko'
  * names and dishes that come up there are exactly the ones it mishears most
  * ("단학" for 다낭). The hint is deliberately short: a long prompt invites
  * Whisper to repeat it on a quiet clip, which is what 1.0.2 had to undo.
+ *
+ * 1.3.1 adds the five tab words. "통역 열어줘" said into the glasses came back as
+ * "동역은 토요일에도 운영돼요" — the one word the whole interpreter tab waits for
+ * was the one word Whisper had no reason to expect. A plain vocabulary list (and
+ * no command phrase, which a quiet clip would echo as a command) is what keeps the
+ * hint short while making those five words likely.
  */
-export const STT_PROMPT = '다낭, 호치민, 하노이, 날씨, 환율, 맛집, 쌀국수'
+export const STT_PROMPT =
+  '다낭, 호치민, 하노이, 날씨, 환율, 맛집, 쌀국수, 통역, 번역, 뉴스, 사진, 소리, 비서'
 /** A 20-second clip uploads in a moment; this only stops a dead connection. */
 export const STT_TIMEOUT_MS = 30000
 
