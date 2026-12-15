@@ -35,9 +35,15 @@ export const STT_LANGUAGE = 'ko'
  * was the one word Whisper had no reason to expect. A plain vocabulary list (and
  * no command phrase, which a quiet clip would echo as a command) is what keeps the
  * hint short while making those five words likely.
+ *
+ * 1.4.1 adds the player words. "음악 멈춰" heard as "으막 멈춰" misses the very
+ * command that was meant, and the four player signals leave for MacroDroid on
+ * their own. 곡 and 일시정지 are not listed: both are ordinary Korean Whisper
+ * already knows, and the hint has to stay short enough that a quiet clip cannot
+ * echo it back as a sentence.
  */
 export const STT_PROMPT =
-  '다낭, 호치민, 하노이, 날씨, 환율, 맛집, 쌀국수, 통역, 번역, 뉴스, 사진, 소리, 비서'
+  '다낭, 호치민, 하노이, 날씨, 환율, 맛집, 쌀국수, 통역, 번역, 뉴스, 사진, 소리, 비서, 음악, 노래, 재생, 멈춰'
 /** A 20-second clip uploads in a moment; this only stops a dead connection. */
 export const STT_TIMEOUT_MS = 30000
 

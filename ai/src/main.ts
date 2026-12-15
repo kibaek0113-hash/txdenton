@@ -133,7 +133,17 @@ import {
 } from './stt'
 import { NO_TTS_TEXT, TTS_SAMPLE, isSpeaking, speak, speechAvailable, stopSpeaking, testSpeak } from './tts'
 import * as ui from './ui'
-import { normalizeWebhookUrl, sendSpeechWebhook, sendStopWebhook } from './webhook'
+import { normalizeWebhookUrl, postWebhook, sendSpeechWebhook, sendStopWebhook } from './webhook'
+import {
+  CAMERA_BODY,
+  MEDIA_BODIES,
+  MEDIA_LABELS,
+  MEDIA_LENS_BODY,
+  MEDIA_NEEDS_WEBHOOK,
+  mediaCommand,
+  type MediaAction,
+} from './media'
+import { SPEECH_MAX_CHARS, SPEECH_MAX_WHOLE } from './spoken'
 import { startWebSpeech, webSpeechSupported, type WebSpeechHandle } from './web-speech'
 import {
   setLensMeasure,
@@ -421,12 +431,13 @@ function speakTransLine(text: string): void {
   const line = text.trim()
   if (!line || !settings.transTts) return
   stopVoice()
-  if (speechAvailable() && speak(line, settings.ttsRate)) {
+  // A translation is read whole: cutting its end would lose what was said.
+  if (speechAvailable() && speak(line, settings.ttsRate, SPEECH_MAX_WHOLE)) {
     watchVoice()
     return
   }
   const hook = normalizeWebhookUrl(settings.ttsWebhookUrl)
-  if (hook) void speakThroughWebhook(line)
+  if (hook) void speakThroughWebhook(line, SPEECH_MAX_WHOLE)
 }
 
 // ── 🗂️ 네 모드 (1.2.0) ────────────────────────────────────────────────────
@@ -1562,6 +1573,9 @@ async function startPhotoWait(question?: string): Promise<void> {
   }
   photoDeadline = Date.now() + PHOTO_ARM_SECONDS * 1000
   photoPolling = false
+  // 1.4.1: the room is open, so MacroDroid may open the camera app now. One
+  // signal per entry — extending the wait below sends nothing.
+  sendCameraSignal()
   ui.setPhotoWaiting(true, '사진 대기 중…')
   await paintPhotoWait()
   startPhotoCountdown()
@@ -2030,11 +2044,14 @@ function markWebhookSpeaking(text: string): void {
   ui.setTtsBusy(true)
 }
 
-async function speakThroughWebhook(text: string): Promise<void> {
+async function speakThroughWebhook(text: string, maxChars = SPEECH_MAX_CHARS): Promise<void> {
   const hook = normalizeWebhookUrl(settings.ttsWebhookUrl)
   if (!hook) return
   const epoch = voiceEpoch
-  const result = await sendSpeechWebhook(hook, text)
+  // 1.4.1: the webhook module cleans the line for speech (no markdown, links,
+  // emoji, and no more than a couple of sentences), and hands back exactly what
+  // it sent so the reading estimate below matches the spoken line.
+  const result = await sendSpeechWebhook(hook, text, undefined, { maxChars })
   if (!result.ok) {
     ui.showTtsTest({ ok: false, message: result.message ?? 'MacroDroid 웹훅을 부르지 못했어요.' })
     return
@@ -2045,7 +2062,7 @@ async function speakThroughWebhook(text: string): Promise<void> {
     void sendStopWebhook(hook)
     return
   }
-  markWebhookSpeaking(text)
+  markWebhookSpeaking(result.spoken ?? text)
 }
 
 /**
@@ -2089,6 +2106,76 @@ function replay(): void {
   if (!lastAnswer) return
   stopVoice()
   speakAnswer(lastAnswer)
+}
+
+// ── 🎵 말로 하는 음악 제어 (1.4.1) ──────────────────────────────────────────
+/** How long the confirmation stays on the lens before its own screen returns. */
+const MEDIA_LENS_MS = 6000
+
+/**
+ * “음악 틀어줘” is not a question: it is one POST to the wearer's own trigger, so
+ * the phone plays, pauses or skips without a model, a key or a wait. The lens and
+ * the phone say which signal went out; with no trigger saved the wearer is told
+ * where to put one instead of getting a silent nothing.
+ */
+async function runMediaCommand(action: MediaAction): Promise<void> {
+  const label = MEDIA_LABELS[action]
+  const hook = normalizeWebhookUrl(settings.ttsWebhookUrl)
+  // The ear belongs to what was just asked for: a line MacroDroid is reading is
+  // cut (__STOP__) before the player hears anything.
+  stopVoice()
+  busy = false
+  setPhase('idle')
+  autoClear.cancel()
+  clearPopup()
+  if (!hook) {
+    ui.setStatus('idle', '음악 제어 꺼짐')
+    ui.setAskNote(MEDIA_NEEDS_WEBHOOK, 'error')
+    await paintPage(
+      'page',
+      {
+        [STATUS_ID]: lensStatus(['음악 제어 꺼짐']),
+        [BODY_ID]: '설정 → MacroDroid 이어폰 읽기 웹훅 주소를\n넣고 저장하면\n말로 음악을 제어할 수 있어요.',
+      },
+      { swipeTabs: true },
+    )
+    popupTimer = setTimeout(() => {
+      popupTimer = null
+      void restoreIdleLens()
+    }, MEDIA_LENS_MS)
+    return
+  }
+  const result = await postWebhook(hook, MEDIA_BODIES[action])
+  if (!result.ok) {
+    ui.setStatus('error', '음악 제어 실패')
+    ui.setAskNote(result.message ?? 'MacroDroid 웹훅을 부르지 못했어요.', 'error')
+    await restoreIdleLens()
+    return
+  }
+  ui.setStatus('ok', label)
+  ui.setAskNote(
+    `${label} — MacroDroid로 신호를 보냈어요. “다음 곡” · “이전 곡” · “음악 멈춰”도 그대로 말하면 돼요.`,
+  )
+  await paintPage(
+    'page',
+    { [STATUS_ID]: lensStatus([label]), [BODY_ID]: MEDIA_LENS_BODY[action] },
+    { swipeTabs: true },
+  )
+  popupTimer = setTimeout(() => {
+    popupTimer = null
+    void restoreIdleLens()
+  }, MEDIA_LENS_MS)
+}
+
+/**
+ * 📷 The photo room is open: one `__CAMERA__`, so the wearer's macro can open the
+ * camera app itself. Sent once per entry — a tap that only extends the wait sends
+ * nothing — and not at all without a trigger, where the album path works as before.
+ */
+function sendCameraSignal(): void {
+  const hook = normalizeWebhookUrl(settings.ttsWebhookUrl)
+  if (!hook) return
+  void postWebhook(hook, CAMERA_BODY)
 }
 
 // ── Errors and keys ─────────────────────────────────────────────────────────
@@ -2543,6 +2630,16 @@ async function ask(text: string, viaVoice: boolean): Promise<void> {
   if (!question) return
   // 1.3.1: a question ends a swipe's choice — the answer owns the lens now.
   tabCursor = null
+
+  // ── 🎵 1.4.1: a player command is not a question ────────────────────────
+  // Read first: “음악 틀어줘” used to look like a tab command (🎵 소리) because
+  // the word 음악 is the tab's own name. A command the wearer says while walking
+  // is about the song already playing, so it goes to MacroDroid as a signal.
+  const media = mediaCommand(question)
+  if (media) {
+    await runMediaCommand(media)
+    return
+  }
 
   // ── 📰 1.2.2: a short word in the news tab belongs to the tab ─────────────
   // "경제" moves the bracket to 경제 on the glasses, "경제 뉴스 읽어 줘" moves it

@@ -114,4 +114,18 @@ describe('the answer goes over as a POST body', () => {
     expect(calls(f)[0][1].body).toBe(STOP_BODY)
     expect(calls(f)[0][1].method).toBe('POST')
   })
+
+  it('cleans the answer for the ear and says what it sent (1.4.1)', async () => {
+    const f = stubFetch([{ ok: true }])
+    const r = await sendSpeechWebhook(hook, '## 날씨\n**오늘**은 [맑음](https://example.com) ☀', f)
+    expect(r.ok).toBe(true)
+    expect(r.spoken).toBe('날씨 오늘은 맑음')
+    expect(calls(f)[0][1].body).toBe('날씨 오늘은 맑음')
+    // A line that must be read whole (a translation) is not cut.
+    const long = '상대가 길게 말한 문장을 통역한 결과입니다. '.repeat(12)
+    const whole = await sendSpeechWebhook(hook, long, f, { maxChars: Number.POSITIVE_INFINITY })
+    expect(whole.spoken).toBe(long.trim())
+    const cut = await sendSpeechWebhook(hook, long, f)
+    expect((cut.spoken ?? '').length).toBeLessThanOrEqual(180)
+  })
 })

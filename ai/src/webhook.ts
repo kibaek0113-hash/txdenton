@@ -12,6 +12,8 @@
 // body stays a simple request (no preflight) and the macro's
 // “문자열 변수에 본문 저장” receives the clean UTF-8 text.
 
+import { SPEECH_MAX_CHARS, speechText } from './spoken'
+
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
 /** The body that asks MacroDroid to stop the line it is reading. */
@@ -62,6 +64,8 @@ export function normalizeWebhookUrl(raw: unknown): string {
 export interface WebhookAnswer {
   ok: boolean
   message?: string
+  /** The line that was posted, when the answer was cleaned for speech first. */
+  spoken?: string
 }
 
 /** True when a trigger address is saved, so MacroDroid can read for this app. */
@@ -93,15 +97,26 @@ export async function postWebhook(
   }
 }
 
-/** Hands one answer to MacroDroid as the POST body. */
+/**
+ * Hands one answer to MacroDroid as the POST body.
+ *
+ * 1.4.1: the answer is read, not displayed, so it goes out as speech: markdown,
+ * links, emoji and a tail past a couple of sentences are dropped (spoken.ts).
+ * `maxChars` is for a caller whose line must be read whole (a translated
+ * sentence), which passes `SPEECH_MAX_WHOLE`. The signals (`__STOP__`,
+ * `__MEDIA_*`, `__CAMERA__`) never pass through here — every one of them is
+ * posted as it is by `postWebhook`.
+ */
 export async function sendSpeechWebhook(
   url: unknown,
   text: string,
   f: FetchLike = defaultFetch,
+  opts: { maxChars?: number } = {},
 ): Promise<WebhookAnswer> {
-  const line = text.trim()
+  const line = speechText(text, opts.maxChars ?? SPEECH_MAX_CHARS)
   if (!line) return { ok: false, message: '읽을 답변이 없어요.' }
-  return postWebhook(url, line, f)
+  const answer = await postWebhook(url, line, f)
+  return answer.ok ? { ...answer, spoken: line } : answer
 }
 
 /** Cuts a line MacroDroid is already reading. */

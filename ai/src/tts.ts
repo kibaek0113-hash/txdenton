@@ -6,6 +6,12 @@
 // Only finished answers are ever passed here, so a half-built reply never talks
 // over the question. The queue keeps one waiting line at most — a fast second
 // question should replace the first answer's tail rather than queue behind it.
+//
+// 1.4.1: the line is spoken as speech, not as markup — `speechText` drops the
+// markdown, links, emoji and the tail past a couple of sentences, so the local
+// voice and the MacroDroid route read the same clean line (see spoken.ts).
+
+import { SPEECH_MAX_CHARS, speechText } from './spoken'
 
 export const DEFAULT_TTS_RATE = 1.0
 export const MIN_TTS_RATE = 0.6
@@ -92,12 +98,13 @@ export function isSpeaking(): boolean {
 /**
  * Reads one finished answer. Returns false only when speech synthesis is
  * unavailable; a missing Korean voice still speaks with the system default
- * rather than swallowing the answer silently.
+ * rather than swallowing the answer silently. `maxChars` is `SPEECH_MAX_WHOLE`
+ * for a line that must be read whole (a translated sentence).
  */
-export function speak(text: string, rate = DEFAULT_TTS_RATE): boolean {
-  const trimmed = text.trim()
-  if (!trimmed || !speechAvailable()) return false
-  const item: Item = { text: trimmed, rate: clampTtsRate(rate) }
+export function speak(text: string, rate = DEFAULT_TTS_RATE, maxChars = SPEECH_MAX_CHARS): boolean {
+  const cleaned = speechText(text, maxChars)
+  if (!cleaned || !speechAvailable()) return false
+  const item: Item = { text: cleaned, rate: clampTtsRate(rate) }
   if (current) {
     // Busy: keep only the newest line waiting. The one already playing finishes.
     pending = item

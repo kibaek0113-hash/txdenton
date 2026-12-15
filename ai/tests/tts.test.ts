@@ -165,4 +165,17 @@ describe('voice reading', () => {
     expect(r.ok).toBe(true)
     expect(r.message).toContain('기본 음성')
   })
+
+  it('reads the answer as speech, and a translation whole', () => {
+    // 1.4.1: markup is not read out, and an answer stops at a couple of sentences.
+    speak('## 다낭 **날씨**\n- 낮 27도')
+    expect(synth.spoken[0].text).toBe('다낭 날씨 낮 27도')
+    stopSpeaking()
+    const long = '상대가 아주 길게 말한 한 문장을 통역한 결과입니다. '.repeat(10)
+    speak(long, 1, Number.POSITIVE_INFINITY)
+    expect(synth.spoken[synth.spoken.length - 1].text).toBe(long.trim())
+    stopSpeaking()
+    speak(long)
+    expect(synth.spoken[synth.spoken.length - 1].text.length).toBeLessThanOrEqual(180)
+  })
 })
