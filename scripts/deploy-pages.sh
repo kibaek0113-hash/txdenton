@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build every Even G2 app, publish the source to main, and the built sites
-# (+ .ehpk) to gh-pages under guide/, ai/ and news/.
+# (+ .ehpk) to gh-pages under guide/, ai/, news/, nav/ and transit/.
 #
 #   ./scripts/deploy-pages.sh [owner/repo]
 #
@@ -24,7 +24,7 @@ fi
 command -v npm >/dev/null 2>&1 || { echo "npm not found: install node 20+ or add it to PATH" >&2; exit 1; }
 
 # app folder : bundle name
-APPS=("guide:ai-lens-guide.ehpk" "ai:even-ai-voice.ehpk" "news:even-news.ehpk" "nav:even-navi.ehpk")
+APPS=("guide:ai-lens-guide.ehpk" "ai:even-ai-voice.ehpk" "news:even-news.ehpk" "nav:even-navi.ehpk" "transit:even-transit.ehpk")
 
 for entry in "${APPS[@]}"; do
   app="${entry%%:*}"
@@ -49,6 +49,14 @@ git push origin main
 
 # ---- built site to gh-pages ----------------------------------------------
 TMP="$(mktemp -d)"
+# 기존 gh-pages 를 먼저 받아 둔다 — 이 저장소에 없는 앱(예전 빌드)까지 지우지 않고,
+# 이번 빌드가 만든 것만 덮어쓰기 위해서다.
+if git clone -q --depth 1 -b gh-pages "https://github.com/$REPO.git" "$TMP" 2>/dev/null; then
+  rm -rf "$TMP/.git"
+  echo "gh-pages: 기존 사이트 위에 덮어씁니다"
+else
+  echo "gh-pages: 기존 브랜치가 없어 새로 만듭니다"
+fi
 cp -r site/. "$TMP/"
 for entry in "${APPS[@]}"; do
   app="${entry%%:*}"
@@ -75,7 +83,7 @@ gh api -X POST "repos/$REPO/pages/builds" >/dev/null 2>&1 || true
 
 BASE="https://${REPO%%/*}.github.io/${REPO##*/}/"
 echo "Waiting for $BASE"
-for path in "" "guide/" "guide/ai-lens-guide.ehpk" "ai/" "ai/even-ai-voice.ehpk" "news/" "news/even-news.ehpk" "nav/" "nav/even-navi.ehpk"; do
+for path in "" "guide/" "guide/ai-lens-guide.ehpk" "ai/" "ai/even-ai-voice.ehpk" "news/" "news/even-news.ehpk" "nav/" "nav/even-navi.ehpk" "transit/" "transit/even-transit.ehpk"; do
   code=""
   for _ in $(seq 1 40); do
     code="$(curl -s -o /dev/null -w '%{http_code}' "$BASE$path")"

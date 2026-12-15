@@ -30,7 +30,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const SERVICE = 'txdenton-relay';
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 
 const MAX_PHOTO_BYTES = 4 * 1024 * 1024; // 4MB (Vercel 요청 본문 한도 4.5MB)
 const PHOTO_TTL_SECONDS = 180;
@@ -888,6 +888,9 @@ async function handleHealth(req, res, store) {
         // 1.3.0: 위젯이 있는 빌드인지 확인하는 값.
         widgetSeconds: WIDGET_CACHE_SECONDS,
         widgetWeatherTtlSeconds: WIDGET_WEATHER_TTL_SECONDS,
+        // 1.4.0: 버스·지하철 실시간 도착(Even Transit)이 있는 빌드인지 확인하는 값.
+        transitTtlSeconds: TRANSIT_TTL_SECONDS,
+        transitMaxArrivals: TRANSIT_MAX_ARRIVALS,
       },
       now: new Date().toISOString(),
     },
@@ -2137,6 +2140,730 @@ async function handleLocation(req, res, store, token, url) {
 
 /* ---------------------------------------------------------------- handler */
 
+/* ══════════════════════════════════════════════ 🚌 버스·지하철 (1.4.0)
+ *
+ *   Even Transit 이 읽는 실시간 도착. 셋 다 키가 없다.
+ *     · 서울 버스   m.bus.go.kr 모바일 — 정류소 도착(getStationByUid) · 근처 정류소(getStationByPos)
+ *     · 지하철       서울 열린데이터광장 realtimeStationArrival (k-skill-proxy 경유, 키 없음)
+ *     · 지방 버스   daero(TAGO) — 서울 밖 도시의 버스. 실시간이 없는 도시는 enabled=false
+ *   정류소·역 이름 검색과 "내 주변" 은 daero 의 GTFS 색인(전국 22만 정류소)을 쓴다.
+ *   사용자가 공공데이터포털 TAGO 키를 넣으면 그 키로 TAGO 를 직접 부른다(선택).
+ *
+ *   왜 중계를 거치나: m.bus.go.kr·k-skill-proxy·daero 모두 CORS 를 열어 주지 않아
+ *   안경 앱(WebView)이 직접 부를 수 없다. 공개 자료라 token 은 필요 없다.
+ *
+ *   ?action=transit&op=search&q=강남역            → 정류소·역 후보
+ *   ?action=transit&op=near&lat=37.49&lon=127.02  → 내 주변 정류소·역(도보 초)
+ *   ?action=transit&op=arrive&kind=bus&id=BS_1100_102000104&lat=..&lon=..&name=서울역
+ *   ?action=transit&op=arrive&kind=bus&arsId=22339&stId=121000262
+ *   ?action=transit&op=arrive&kind=bus&cityCode=21&nodeId=BSB509950000[&key=TAGO키]
+ *   ?action=transit&op=arrive&kind=subway&station=강남
+ */
+
+const TRANSIT_TTL_SECONDS = 15;
+/** 캐시가 지나도 잠깐의 장애에는 지난 값을 돌려준다(안경이 빈 화면이 되지 않게). */
+const TRANSIT_KEEP_SECONDS = 10 * 60;
+const TRANSIT_FETCH_TIMEOUT_MS = 8000;
+const TRANSIT_MAX_ARRIVALS = 8;
+const TRANSIT_SEARCH_LIMIT = 12;
+const TRANSIT_DEFAULT_RADIUS = 500;
+const TRANSIT_MAX_RADIUS = 1000;
+/** m.bus.go.kr 은 브라우저 같은 UA 가 없으면 빈 답을 준다. */
+const TRANSIT_UA =
+  'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+/** TAGO 정류소 ID 앞 세 글자 → 도시 코드(행정표준 시도 코드). */
+const TAGO_CITY = {
+  SEL: { code: 11, name: '서울' },
+  BSB: { code: 21, name: '부산' },
+  DGB: { code: 22, name: '대구' },
+  ICB: { code: 23, name: '인천' },
+  GJB: { code: 24, name: '광주' },
+  DJB: { code: 25, name: '대전' },
+  ULB: { code: 26, name: '울산' },
+  SJB: { code: 29, name: '세종' },
+  GGB: { code: 31, name: '경기' },
+  GWB: { code: 32, name: '강원' },
+  CGB: { code: 33, name: '충북' },
+  CNB: { code: 34, name: '충남' },
+  JBB: { code: 35, name: '전북' },
+  JNB: { code: 36, name: '전남' },
+  KBB: { code: 37, name: '경북' },
+  KNB: { code: 38, name: '경남' },
+  JJB: { code: 39, name: '제주' },
+};
+
+/** 서울 지하철 호선 이름(subwayId). 모르는 값은 숫자만 남겨 "1077호선" 처럼 쓰지 않는다. */
+const SUBWAY_LINES = {
+  1001: '1호선',
+  1002: '2호선',
+  1003: '3호선',
+  1004: '4호선',
+  1005: '5호선',
+  1006: '6호선',
+  1007: '7호선',
+  1008: '8호선',
+  1009: '9호선',
+  1061: '중앙선',
+  1063: '경의중앙',
+  1065: '공항철도',
+  1067: '경춘선',
+  1071: '수인분당',
+  1075: '신분당',
+  1077: '신림선',
+  1081: '경강선',
+  1091: '서해선',
+  1092: 'GTX-A',
+};
+
+function transitBase(kind) {
+  const env = {
+    seoul: 'TXDENTON_TRANSIT_SEOUL_BASE',
+    tago: 'TXDENTON_TRANSIT_TAGO_BASE',
+    subway: 'TXDENTON_TRANSIT_SUBWAY_BASE',
+    data: 'TXDENTON_TRANSIT_DATA_BASE',
+  }[kind];
+  const fallback = {
+    seoul: 'http://m.bus.go.kr',
+    tago: 'https://daero.duckdns.org',
+    subway: 'https://k-skill-proxy.nomadamas.org',
+    data: 'https://apis.data.go.kr',
+  }[kind];
+  return String((env && process.env[env]) || fallback).replace(/\/+$/, '');
+}
+
+/** 이 프로세스 안의 작은 캐시 — 같은 정류소를 15초 안에 다시 부르지 않는다. */
+const TRANSIT_CACHE = new Map();
+
+function transitCacheGet(key) {
+  const row = TRANSIT_CACHE.get(key);
+  if (!row) return null;
+  const ttl = row.ok ? TRANSIT_TTL_SECONDS : 20;
+  if (Date.now() - row.at > ttl * 1000) return null;
+  return row.payload;
+}
+
+function transitCacheStale(key) {
+  const row = TRANSIT_CACHE.get(key);
+  if (!row || !row.ok) return null;
+  if (Date.now() - row.at > TRANSIT_KEEP_SECONDS * 1000) return null;
+  return row.payload;
+}
+
+function transitCacheSet(key, payload, ok) {
+  TRANSIT_CACHE.set(key, { at: Date.now(), payload, ok });
+  if (TRANSIT_CACHE.size > 300) {
+    const old = [...TRANSIT_CACHE.entries()]
+      .sort((a, b) => a[1].at - b[1].at)
+      .slice(0, 100);
+    for (const [k] of old) TRANSIT_CACHE.delete(k);
+  }
+}
+
+async function transitGetJson(target, headers) {
+  const res = await fetch(target, {
+    headers: { 'User-Agent': TRANSIT_UA, Accept: 'application/json', ...(headers || {}) },
+    redirect: 'follow',
+    signal: AbortSignal.timeout(TRANSIT_FETCH_TIMEOUT_MS),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`upstream ${res.status}`);
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error('upstream not json');
+  }
+}
+
+function transitNumber(raw, min, max) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < min || n > max) return null;
+  return n;
+}
+
+/** "3분후[2번째 전]" 같은 버스 도착 문구 → 초·남은 정거장. */
+function transitParseEta(raw) {
+  const text = String(raw === null || raw === undefined ? '' : raw).replace(/\s+/g, '');
+  if (!text) return { etaSec: null, stops: null, state: '' };
+  const stopMatch = text.match(/\[(\d+)번째전\]/);
+  const stops = stopMatch ? Number(stopMatch[1]) : null;
+  if (/운행종료|금일운행종료/.test(text)) return { etaSec: null, stops, state: 'end' };
+  if (/출발대기/.test(text)) return { etaSec: 0, stops: 0, state: 'wait' };
+  if (/곧도착|진입|^도착/.test(text)) return { etaSec: 30, stops: stops === null ? 0 : stops, state: 'soon' };
+  const min = text.match(/(\d+)분/);
+  if (min) return { etaSec: Number(min[1]) * 60, stops, state: 'moving' };
+  const sec = text.match(/(\d+)초/);
+  if (sec) return { etaSec: Number(sec[1]), stops, state: 'moving' };
+  return { etaSec: null, stops, state: '' };
+}
+
+/** 초 → 안경에 쓸 짧은 말. */
+function transitEtaLabel(etaSec, state) {
+  if (state === 'end') return '운행 종료';
+  if (state === 'wait') return '출발 대기';
+  if (etaSec === null || etaSec === undefined) return '';
+  const sec = Number(etaSec);
+  if (!Number.isFinite(sec)) return '';
+  if (sec <= 30) return '곧 도착';
+  const min = Math.round(sec / 60);
+  if (min <= 0) return '곧 도착';
+  if (min >= 60) {
+    const h = Math.floor(min / 60);
+    const m = min % 60;
+    return m ? `${h}시간 ${m}분 후` : `${h}시간 후`;
+  }
+  return `${min}분 후`;
+}
+
+function transitSortArrivals(list) {
+  return list.slice().sort((a, b) => {
+    const x = a.etaSec === null || a.etaSec === undefined ? Number.MAX_SAFE_INTEGER : Number(a.etaSec);
+    const y = b.etaSec === null || b.etaSec === undefined ? Number.MAX_SAFE_INTEGER : Number(b.etaSec);
+    return x - y;
+  });
+}
+
+function transitLimit(list) {
+  return transitSortArrivals(list).slice(0, TRANSIT_MAX_ARRIVALS);
+}
+
+/** daero GTFS 색인의 정류소 한 줄 → 앱이 쓰는 모양.
+ *  near 응답에는 좌표가 없다(이름·도보 초만) — 좌표는 있는 것만 넣는다. */
+function transitStopItem(row) {
+  if (!row || typeof row !== 'object') return null;
+  const id = String(row.stopId || '').trim();
+  const name = tidyText(String(row.name || ''));
+  const lat = Number(row.lat);
+  const lon = Number(row.lon);
+  if (!id || !name) return null;
+  const hasPos = Number.isFinite(lat) && Number.isFinite(lon);
+  let kind = 'bus';
+  let region = '';
+  let cityCode = null;
+  let nodeId = '';
+  let stId = '';
+  if (id.startsWith('RS_')) {
+    kind = 'subway';
+  } else if (id.startsWith('BS_1100_')) {
+    region = '서울';
+    stId = id.slice('BS_1100_'.length);
+  } else if (id.startsWith('BS_TAGO_')) {
+    nodeId = id.slice('BS_TAGO_'.length);
+    const city = TAGO_CITY[nodeId.slice(0, 3)];
+    if (city) {
+      region = city.name;
+      cityCode = city.code;
+    }
+  } else if (id.startsWith('BS_')) {
+    const parts = id.split('_');
+    stId = parts[2] || '';
+  }
+  const walk = Number(row.walkSec);
+  return {
+    kind,
+    id,
+    name,
+    ...(hasPos ? { lat, lon } : {}),
+    region,
+    ...(stId ? { stId } : {}),
+    ...(nodeId ? { nodeId } : {}),
+    ...(cityCode ? { cityCode } : {}),
+    ...(Number.isFinite(walk) && walk >= 0 ? { walkSec: Math.round(walk) } : {}),
+  };
+}
+
+function transitFail(req, res, status, error, message) {
+  fail(req, res, status, error, message, { 'X-Relay-Transit': 'error' });
+}
+
+/** 정류소·역 이름 검색 — daero 의 전국 GTFS 색인(무료·키 없음). */
+async function transitSearch(query, opts = {}) {
+  const url = new URL(`${transitBase('tago')}/api/plan/search`);
+  url.searchParams.set('q', query);
+  url.searchParams.set('limit', String(TRANSIT_SEARCH_LIMIT));
+  const rows = await transitGetJson(url.toString());
+  const items = (Array.isArray(rows) ? rows : []).map(transitStopItem).filter(Boolean);
+  const here = opts.lat !== null && opts.lat !== undefined && opts.lon !== null && opts.lon !== undefined;
+  if (here) {
+    for (const item of items) {
+      if (item.lat === undefined) continue;
+      item.distance = Math.round(transitMeters(opts.lat, opts.lon, item.lat, item.lon));
+    }
+  }
+  return items;
+}
+
+function transitMeters(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const toRad = (v) => (v * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
+/** 내 주변 정류소·역 — 서울 버스(좌표·ARS 번호까지)와 daero(전국 색인)를 합친다. */
+async function transitNear(lat, lon, radius) {
+  const seoulUrl = new URL(`${transitBase('seoul')}/mBus/bus/getStationByPos.bms`);
+  seoulUrl.searchParams.set('tmX', String(lon));
+  seoulUrl.searchParams.set('tmY', String(lat));
+  seoulUrl.searchParams.set('radius', String(Math.min(radius, 500)));
+  const daeroUrl = new URL(`${transitBase('tago')}/api/plan/near`);
+  daeroUrl.searchParams.set('lat', String(lat));
+  daeroUrl.searchParams.set('lon', String(lon));
+  daeroUrl.searchParams.set('radius', String(radius));
+
+  const [seoulJson, daeroRows] = await Promise.all([
+    transitGetJson(seoulUrl.toString()).catch(() => null),
+    transitGetJson(daeroUrl.toString()).catch(() => null),
+  ]);
+
+  const items = [];
+  const seoulStops = new Set();
+  const seoulRows = Array.isArray(seoulJson && seoulJson.resultList) ? seoulJson.resultList : [];
+  for (const row of seoulRows) {
+    const stationId = String((row && row.stationId) || '').trim();
+    const name = tidyText(String((row && row.stationNm) || ''));
+    const arsId = String((row && row.arsId) || '').trim();
+    const gx = Number(row.gpsX);
+    const gy = Number(row.gpsY);
+    if (!stationId || !name) continue;
+    seoulStops.add(stationId);
+    const dist = Number(row.dist);
+    items.push({
+      kind: 'bus',
+      id: `BS_1100_${stationId}`,
+      name,
+      ...(Number.isFinite(gx) && Number.isFinite(gy) ? { lat: gy, lon: gx } : {}),
+      region: '서울',
+      stId: stationId,
+      ...(arsId && arsId !== '0' ? { arsId } : { noArs: true }),
+      ...(Number.isFinite(dist) ? { walkSec: Math.round(dist / 1.2) } : {}),
+    });
+  }
+
+  const seoulIds = items.map((item) => item.id);
+  for (const raw of Array.isArray(daeroRows) ? daeroRows : []) {
+    const item = transitStopItem(raw);
+    if (!item) continue;
+    // 이미 서울 정류소로 받은 것은 좌표까지 있는 쪽을 남긴다.
+    if (item.stId && seoulStops.has(item.stId)) continue;
+    items.push(item);
+  }
+  return seoulIds.length || items.length ? items : [];
+}
+
+/** 서울 정류소의 ARS 번호 — 근처 좌표에서 같은 정류소 ID 를 찾아 뽑는다. */
+async function transitSeoulArsId(stId, lat, lon, name) {
+  if (!stId || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  const url = new URL(`${transitBase('seoul')}/mBus/bus/getStationByPos.bms`);
+  url.searchParams.set('tmX', String(lon));
+  url.searchParams.set('tmY', String(lat));
+  url.searchParams.set('radius', '1000');
+  const json = await transitGetJson(url.toString());
+  const rows = Array.isArray(json && json.resultList) ? json.resultList : [];
+  const want = String(stId).trim();
+  const exact = rows.find((row) => String(row && row.stationId) === want);
+  const byName =
+    !exact && name
+      ? rows.find((row) => tidyText(String(row.stationNm || '')).startsWith(String(name).slice(0, 6)))
+      : null;
+  const hit = exact || byName;
+  if (!hit) return null;
+  const arsId = String(hit.arsId || '').trim();
+  if (!arsId || arsId === '0') return null;
+  return { arsId, stId: String(hit.stationId || want), name: tidyText(String(hit.stationNm || name || '')) };
+}
+
+/** 서울 버스 도착 — m.bus.go.kr 의 정류소 도착(키 없음, 정류소의 모든 노선). */
+async function transitSeoulBus(arsId, stId) {
+  const url = new URL(`${transitBase('seoul')}/mBus/bus/getStationByUid.bms`);
+  url.searchParams.set('arsId', String(arsId));
+  const json = await transitGetJson(url.toString());
+  const code = json && json.error ? String(json.error.errorCode || '') : '';
+  if (code && code !== '0000') throw new Error(`seoul ${code}`);
+  const rows = Array.isArray(json && json.resultList) ? json.resultList : [];
+  // ARS 번호는 다른 도시에서 다시 쓰인다 — 정류소 ID 가 있으면 그 정류소만 남긴다.
+  const atStop = stId ? rows.filter((row) => String(row && row.stId) === String(stId)) : [];
+  const use = atStop.length ? atStop : rows;
+  const stopName = use.length ? tidyText(String(use[0].stNm || '')) : '';
+  const seen = new Set();
+  const arrivals = [];
+  for (const row of use) {
+    const route = tidyText(String((row && row.rtNm) || ''));
+    if (!route || seen.has(route)) continue;
+    const eta = transitParseEta(row.arrmsg1);
+    if (eta.state === 'end') continue;
+    seen.add(route);
+    arrivals.push({
+      kind: 'bus',
+      route,
+      dir: tidyText(String(row.stationNm1 || row.adirection || '')),
+      etaSec: eta.etaSec,
+      etaText: transitEtaLabel(eta.etaSec, eta.state),
+      stops: eta.stops,
+      last: String(row.isLast1) === '1',
+      secondText: tidyText(String(row.arrmsg2 || '')),
+      routeType: String(row.routeType || ''),
+    });
+  }
+  return { stopName, arrivals: transitLimit(arrivals) };
+}
+
+/** 지방 버스 도착 — daero 가 TAGO 를 대신 불러 준다(도시별 실시간 BIS). */
+async function transitTagoBus(cityCode, nodeId) {
+  const url = new URL(`${transitBase('tago')}/api/realtime`);
+  url.searchParams.set('cityCode', String(cityCode));
+  url.searchParams.set('nodeId', String(nodeId));
+  const json = await transitGetJson(url.toString());
+  const rows = Array.isArray(json && json.arrivals) ? json.arrivals : [];
+  const seen = new Set();
+  const arrivals = [];
+  for (const row of rows) {
+    const route = tidyText(String((row && row.routeNo) || ''));
+    if (!route || seen.has(route)) continue;
+    seen.add(route);
+    const etaSec = Number(row.etaSec);
+    const stops = Number(row.stopsLeft);
+    arrivals.push({
+      kind: 'bus',
+      route,
+      dir: '',
+      etaSec: Number.isFinite(etaSec) ? etaSec : null,
+      etaText: transitEtaLabel(Number.isFinite(etaSec) ? etaSec : null, Number.isFinite(etaSec) ? 'moving' : ''),
+      stops: Number.isFinite(stops) ? stops : null,
+      last: false,
+      routeType: tidyText(String((row && row.routeType) || '')),
+    });
+  }
+  return { stopName: '', enabled: json && json.enabled !== false, arrivals: transitLimit(arrivals) };
+}
+
+/** 공공데이터포털 TAGO 키로 직접 — 사용자가 키를 넣었을 때만(선택). */
+async function transitTagoDirect(cityCode, nodeId, key) {
+  const url = new URL(
+    `${transitBase('data')}/1613000/ArvlInfoInqireService/getSttnAcctoArvlPrearngeInfoList`,
+  );
+  url.searchParams.set('serviceKey', key);
+  url.searchParams.set('cityCode', String(cityCode));
+  url.searchParams.set('nodeId', String(nodeId));
+  url.searchParams.set('numOfRows', '12');
+  url.searchParams.set('pageNo', '1');
+  url.searchParams.set('_type', 'json');
+  const json = await transitGetJson(url.toString());
+  const body = json && json.response && json.response.body ? json.response.body : null;
+  const items = body && body.items ? body.items.item : null;
+  const rows = Array.isArray(items) ? items : items ? [items] : [];
+  const arrivals = rows.map((row) => {
+    const etaSec = Number(row.arrtime);
+    const stops = Number(row.arrprevstationcnt);
+    return {
+      kind: 'bus',
+      route: tidyText(String(row.routeno || '')),
+      dir: tidyText(String(row.routeid ? '' : '')),
+      etaSec: Number.isFinite(etaSec) ? etaSec : null,
+      etaText: transitEtaLabel(Number.isFinite(etaSec) ? etaSec : null, 'moving'),
+      stops: Number.isFinite(stops) ? stops : null,
+      last: false,
+      routeType: tidyText(String(row.routetp || '')),
+    };
+  });
+  return { stopName: '', enabled: true, arrivals: transitLimit(arrivals.filter((a) => a.route)) };
+}
+
+/** 지하철 도착 — 서울 열린데이터광장(수도권). 역 이름으로 바로 묻는다.
+ *  자료의 역 이름에는 끝의 "역"이 없다("서울역" ✗, "서울" ✓) — 한 번 더 시도한다. */
+async function transitSubwayRows(station) {
+  const url = new URL(`${transitBase('subway')}/v1/seoul-subway/arrival`);
+  url.searchParams.set('stationName', station);
+  const json = await transitGetJson(url.toString());
+  return Array.isArray(json && json.realtimeArrivalList) ? json.realtimeArrivalList : [];
+}
+
+async function transitSubway(station) {
+  const tries = [station];
+  const trimmed = String(station).replace(/\s*역$/, '').trim();
+  if (trimmed && trimmed !== station) tries.push(trimmed);
+  let rows = [];
+  for (const name of tries) {
+    try {
+      rows = await transitSubwayRows(name);
+    } catch {
+      rows = [];
+    }
+    if (rows.length) break;
+  }
+  const arrivals = [];
+  for (const row of rows) {
+    const line = SUBWAY_LINES[String(row.subwayId || '').trim()] || `${String(row.subwayId || '').slice(-2)}호선`;
+    const trainLine = tidyText(String(row.trainLineNm || ''));
+    const head = trainLine.split('-')[0] ? tidyText(trainLine.split('-')[0]) : '';
+    const dir = head || tidyText(String(row.bstatnNm || ''));
+    const rawSec = Number(row.barvlDt);
+    const eta = transitParseEta(row.arvlMsg2);
+    const arrived = String(row.arvlCd || '') === '1';
+    const etaSec = arrived ? 0 : Number.isFinite(rawSec) ? rawSec : eta.etaSec;
+    arrivals.push({
+      kind: 'subway',
+      route: line,
+      dir,
+      etaSec,
+      etaText: arrived ? '도착' : eta.etaSec !== null ? tidyText(String(row.arvlMsg2 || '')) : transitEtaLabel(etaSec, ''),
+      stops: null,
+      last: String(row.lstcarAt || '') === '1',
+      where: tidyText(String(row.arvlMsg3 || '')),
+      updn: tidyText(String(row.updnLine || '')),
+      trainKind: tidyText(String(row.btrainSttus || '')),
+      receivedAt: tidyText(String(row.recptnDt || '')),
+    });
+  }
+  return { arrivals: transitLimit(arrivals) };
+}
+
+async function handleTransit(req, res, store, url) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    transitFail(req, res, 405, 'method_not_allowed', 'transit 은 GET 으로 호출해 주세요.');
+    return;
+  }
+  const op = String(url.searchParams.get('op') || 'arrive').trim().toLowerCase();
+  const q = String(url.searchParams.get('q') || url.searchParams.get('station') || '').trim();
+  const lat = transitNumber(url.searchParams.get('lat'), -90, 90);
+  const lon = transitNumber(url.searchParams.get('lon'), -180, 180);
+
+  if (op === 'search' || op === 'find') {
+    if (!q) {
+      transitFail(req, res, 400, 'missing_query', 'q(정류소·역 이름)가 필요합니다.');
+      return;
+    }
+    const key = `search:${q}:${lat === null ? '' : lat.toFixed(3)}:${lon === null ? '' : lon.toFixed(3)}`;
+    const hit = transitCacheGet(key);
+    if (hit) {
+      sendJson(req, res, 200, { ...hit, cached: true }, { 'X-Relay-Transit': 'hit' });
+      return;
+    }
+    try {
+      const items = await transitSearch(q, { lat, lon });
+      const payload = {
+        ok: true,
+        op: 'search',
+        query: q,
+        items,
+        count: items.length,
+        source: 'daero GTFS 색인',
+        updatedAt: new Date().toISOString(),
+      };
+      transitCacheSet(key, payload, true);
+      sendJson(req, res, 200, payload, { 'X-Relay-Transit': 'miss' });
+    } catch (err) {
+      transitTransitUpstreamFail(req, res, key, 'search', err);
+    }
+    return;
+  }
+
+  if (op === 'near') {
+    if (lat === null || lon === null) {
+      transitFail(req, res, 400, 'missing_position', 'lat·lon 이 필요합니다.');
+      return;
+    }
+    const radius = transitNumber(url.searchParams.get('radius'), 50, TRANSIT_MAX_RADIUS) || TRANSIT_DEFAULT_RADIUS;
+    const key = `near:${lat.toFixed(3)}:${lon.toFixed(3)}:${radius}`;
+    const hit = transitCacheGet(key);
+    if (hit) {
+      sendJson(req, res, 200, { ...hit, cached: true }, { 'X-Relay-Transit': 'hit' });
+      return;
+    }
+    try {
+      const items = await transitNear(lat, lon, radius);
+      const payload = {
+        ok: true,
+        op: 'near',
+        lat,
+        lon,
+        radius,
+        items,
+        count: items.length,
+        source: 'daero GTFS 색인',
+        updatedAt: new Date().toISOString(),
+      };
+      transitCacheSet(key, payload, true);
+      sendJson(req, res, 200, payload, { 'X-Relay-Transit': 'miss' });
+    } catch (err) {
+      transitTransitUpstreamFail(req, res, key, 'near', err);
+    }
+    return;
+  }
+
+  if (op !== 'arrive') {
+    transitFail(req, res, 400, 'unknown_op', `알 수 없는 op 입니다: ${op} (search · near · arrive)`);
+    return;
+  }
+
+  const kind = String(url.searchParams.get('kind') || '').trim().toLowerCase();
+  const id = String(url.searchParams.get('id') || '').trim();
+  const name = String(url.searchParams.get('name') || '').trim();
+  const arsId = String(url.searchParams.get('arsId') || '').trim();
+  const stIdParam = String(url.searchParams.get('stId') || '').trim();
+  const nodeId = String(url.searchParams.get('nodeId') || '').trim();
+  const cityCodeParam = transitNumber(url.searchParams.get('cityCode'), 1, 99);
+  const userKey = String(url.searchParams.get('key') || '').trim();
+
+  const isSubway = kind === 'subway' || id.startsWith('RS_') || (!kind && !!q && !id && !arsId);
+
+  if (isSubway) {
+    const station = tidyText(name || q || '');
+    if (!station) {
+      transitFail(req, res, 400, 'missing_station', 'station(역 이름)이 필요합니다.');
+      return;
+    }
+    const key = `subway:${station}`;
+    const hit = transitCacheGet(key);
+    if (hit) {
+      sendJson(req, res, 200, { ...hit, cached: true }, { 'X-Relay-Transit': 'hit' });
+      return;
+    }
+    try {
+      const { arrivals } = await transitSubway(station);
+      const payload = {
+        ok: true,
+        op: 'arrive',
+        kind: 'subway',
+        stop: { id, name: station, kind: 'subway' },
+        arrivals,
+        count: arrivals.length,
+        source: '서울 열린데이터광장 실시간 도착',
+        ...(arrivals.length ? {} : { note: '이 역의 실시간 도착이 없습니다(수도권 지하철만 지원).' }),
+        updatedAt: new Date().toISOString(),
+      };
+      transitCacheSet(key, payload, arrivals.length > 0);
+      sendJson(req, res, 200, payload, { 'X-Relay-Transit': 'miss' });
+    } catch (err) {
+      transitTransitUpstreamFail(req, res, key, 'subway', err);
+    }
+    return;
+  }
+
+  // ── 버스 ────────────────────────────────────────────────────────────────
+  const isSeoul = !!arsId || id.startsWith('BS_1100_') || (!!stIdParam && !nodeId);
+  const tagoCity = cityCodeParam || (() => {
+    const node = nodeId || (id.startsWith('BS_TAGO_') ? id.slice('BS_TAGO_'.length) : '');
+    const city = TAGO_CITY[node.slice(0, 3)];
+    return city ? city.code : null;
+  })();
+  const tagoNode = nodeId || (id.startsWith('BS_TAGO_') ? id.slice('BS_TAGO_'.length) : '');
+
+  if (!isSeoul && !tagoNode) {
+    transitFail(req, res, 400, 'missing_stop', 'id · arsId · nodeId 중 하나가 필요합니다.');
+    return;
+  }
+
+  const cacheKey = isSeoul
+    ? `bus:seoul:${arsId || stIdParam || id}:${stIdParam}`
+    : `bus:tago:${tagoCity || ''}:${tagoNode}:${userKey ? 'k' : ''}`;
+  const hit = transitCacheGet(cacheKey);
+  if (hit) {
+    sendJson(req, res, 200, { ...hit, cached: true }, { 'X-Relay-Transit': 'hit' });
+    return;
+  }
+
+  try {
+    let stopName = name;
+    let stopArsId = arsId;
+    let stopStId = stIdParam || (id.startsWith('BS_1100_') ? id.slice('BS_1100_'.length) : '');
+    let result = null;
+    let source = '';
+
+    if (isSeoul) {
+      if (!stopArsId) {
+        const resolved = await transitSeoulArsId(stopStId, lat, lon, name);
+        if (!resolved) {
+          transitFail(
+            req,
+            res,
+            404,
+            'stop_not_found',
+            '이 정류소의 ARS 번호를 찾지 못했습니다. 위치를 갱신하거나 "내 주변"에서 다시 골라 주세요.',
+          );
+          return;
+        }
+        stopArsId = resolved.arsId;
+        stopStId = resolved.stId || stopStId;
+        stopName = stopName || resolved.name;
+      }
+      result = await transitSeoulBus(stopArsId, stopStId);
+      source = '서울시 버스정보(m.bus.go.kr)';
+    } else if (userKey && tagoCity) {
+      result = await transitTagoDirect(tagoCity, tagoNode, userKey);
+      source = '공공데이터포털 TAGO(내 키)';
+    } else {
+      if (!tagoCity) {
+        transitFail(
+          req,
+          res,
+          400,
+          'missing_city',
+          '이 정류소의 도시 코드를 알 수 없습니다. cityCode 를 함께 보내 주세요.',
+        );
+        return;
+      }
+      result = await transitTagoBus(tagoCity, tagoNode);
+      source = 'daero TAGO 실시간 도착';
+    }
+
+    const arrivals = result.arrivals || [];
+    const payload = {
+      ok: true,
+      op: 'arrive',
+      kind: 'bus',
+      stop: {
+        id,
+        kind: 'bus',
+        name: tidyText(result.stopName || stopName || ''),
+        ...(stopArsId ? { arsId: stopArsId } : {}),
+        ...(stopStId ? { stId: stopStId } : {}),
+        ...(tagoCity ? { cityCode: tagoCity } : {}),
+        ...(tagoNode ? { nodeId: tagoNode } : {}),
+      },
+      arrivals,
+      count: arrivals.length,
+      source,
+      ...(arrivals.length
+        ? {}
+        : {
+            note:
+              result.enabled === false
+                ? '이 도시는 실시간 버스 도착을 주지 않습니다.'
+                : '지금 도착 예정인 버스가 없습니다(운행 시간이 아닐 수 있어요).',
+          }),
+      updatedAt: new Date().toISOString(),
+    };
+    transitCacheSet(cacheKey, payload, true);
+    sendJson(req, res, 200, payload, { 'X-Relay-Transit': 'miss' });
+  } catch (err) {
+    transitTransitUpstreamFail(req, res, cacheKey, 'arrive', err);
+  }
+}
+
+/** 원천이 잠깐 죽어도 지난 값을 보여 준다 — 안경이 "정보 없음"으로 굳지 않게. */
+function transitTransitUpstreamFail(req, res, key, op, err) {
+  // eslint-disable-next-line no-console
+  console.warn('[txdenton-relay] transit', op, err && err.message ? err.message : err);
+  const stale = transitCacheStale(key);
+  if (stale) {
+    sendJson(
+      req,
+      res,
+      200,
+      { ...stale, cached: true, stale: true, warning: '실시간 자료에 잠깐 닿지 못해 지난 값을 보여 줍니다.' },
+      { 'X-Relay-Transit': 'stale' },
+    );
+    return;
+  }
+  transitFail(req, res, 502, 'transit_unavailable', '실시간 도착 정보를 받지 못했어요. 잠시 뒤 다시 시도해 주세요.');
+}
+
 module.exports = async function handler(req, res) {
   setBaseHeaders(res);
 
@@ -2175,6 +2902,8 @@ module.exports = async function handler(req, res) {
             'GET  ?action=news&cat=top|economy|tech|society[&limit=10][&nocache=1]  → { items }  (5분 캐시)',
           widget:
             'GET  ?action=widget                                    → { cardLine1..4, expLine1..8 }  (안경 홈 대시보드 위젯 · 시세·날씨·환율)',
+          transit:
+            'GET  ?action=transit&op=search|near|arrive            → 버스·지하철 실시간 도착(무료·키 없음, 15초 캐시)',
         },
       });
       return;
@@ -2187,8 +2916,8 @@ module.exports = async function handler(req, res) {
       return;
     }
 
-    // 시세·뉴스·위젯은 공개 자료라 token 없이도 읽을 수 있다. 나머지는 모두 token 이 방 이름이다.
-    if (action !== 'quote' && action !== 'news' && action !== 'widget') {
+    // 시세·뉴스·위젯·버스도착은 공개 자료라 token 없이도 읽을 수 있다. 나머지는 모두 token 이 방 이름이다.
+    if (action !== 'quote' && action !== 'news' && action !== 'widget' && action !== 'transit') {
       if (!token) {
         fail(req, res, 400, 'missing_token', 'token 이 필요합니다. ?token=... 또는 X-Relay-Token 헤더로 6자 이상 보내 주세요.');
         return;
@@ -2266,6 +2995,11 @@ module.exports = async function handler(req, res) {
       // 📊 안경 홈 위젯도 공개 시세·날씨·환율만 담는다.
       case 'widget': {
         await handleWidget(req, res, store, url);
+        return;
+      }
+      // 🚌 버스·지하철 실시간 도착도 공개 자료다(서울 버스·수도권 지하철·지방 TAGO).
+      case 'transit': {
+        await handleTransit(req, res, store, url);
         return;
       }
       default:

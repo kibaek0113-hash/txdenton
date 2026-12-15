@@ -13,6 +13,8 @@
  *   1.1.2 추가: ?action=location (GET·POST 좌표 저장·읽기, 범위 검증, 24시간 TTL, 토큰 분리)
  *      Yahoo/환율은 진짜 인터넷을 부르지 않는다: TXDENTON_YAHOO_BASE · TXDENTON_FX_BASE 로
  *      이 스크립트가 띄운 가짜 서버를 가리킨다.
+ *   1.4.0 추가: ?action=transit (서울 버스 도착 · 수도권 지하철 · TAGO 지방 버스, 15초 캐시)
+ *      — TXDENTON_TRANSIT_* 로 가짜 원천을 가리킨다.
  *   1.2.0 추가: ?action=news (카테고리 4개 · 제목/출처/시각/링크/3줄 · 5분 캐시 · 토큰 없이 ·
  *      구글이 죽으면 지난 헤드라인) — TXDENTON_NEWS_BASE 로 가짜 구글 뉴스를 가리킨다.
  */
@@ -1447,6 +1449,409 @@ async function testLocationLocal(base) {
   });
 }
 
+/* --------------------------------------------------- fake transit upstream */
+
+function startMockTransit() {
+  const hits = [];
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url || '/', 'http://transit.local');
+    hits.push(url.pathname);
+    const send = (payload, status = 200) => {
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(payload));
+    };
+
+    // ── 서울 버스 (m.bus.go.kr 모바일) ────────────────────────────────────
+    if (url.pathname === '/seoul/mBus/bus/getStationByPos.bms') {
+      send({
+        error: { errorCode: '0000' },
+        resultList: [
+          { stationId: '121000262', arsId: '22339', stationNm: '강남역8번출구', gpsX: '127.0268', gpsY: '37.4975', dist: '66' },
+          { stationId: '121900088', arsId: '22388', stationNm: '강남역9번출구', gpsX: '127.0265', gpsY: '37.4977', dist: '40' },
+          { stationId: '277102911', arsId: '0', stationNm: '강남역10번출구(미정차)', gpsX: '127.0270', gpsY: '37.4985', dist: '79' },
+        ],
+      });
+      return;
+    }
+    if (url.pathname === '/seoul/mBus/bus/getStationByUid.bms') {
+      const arsId = url.searchParams.get('arsId');
+      if (arsId !== '22339') {
+        send({ error: { errorCode: '1002', errorMessage: '없는 정류소' } });
+        return;
+      }
+      send({
+        error: { errorCode: '0000' },
+        resultList: [
+          {
+            stId: '121000262',
+            stNm: '강남역8번출구',
+            arsId: '22339',
+            rtNm: 'N61',
+            stationNm1: '남부터미널',
+            adirection: '강남역',
+            arrmsg1: '9분후[6번째 전]',
+            arrmsg2: '29분17초후[20번째 전]',
+            isLast1: '0',
+            routeType: '15',
+          },
+          {
+            stId: '121000262',
+            stNm: '강남역8번출구',
+            arsId: '22339',
+            rtNm: '360',
+            stationNm1: ' ',
+            adirection: '강남역',
+            arrmsg1: '곧 도착',
+            arrmsg2: '',
+            isLast1: '1',
+            routeType: '3',
+          },
+          {
+            stId: '121000262',
+            stNm: '강남역8번출구',
+            arsId: '22339',
+            rtNm: '360',
+            stationNm1: '',
+            adirection: '강남역',
+            arrmsg1: '15분후[12번째 전]',
+            arrmsg2: '',
+            isLast1: '0',
+            routeType: '3',
+          },
+          {
+            stId: '121000262',
+            stNm: '강남역8번출구',
+            arsId: '22339',
+            rtNm: '143',
+            stationNm1: '정릉',
+            adirection: '강남역',
+            arrmsg1: '운행종료',
+            arrmsg2: '',
+            isLast1: '0',
+            routeType: '3',
+          },
+          // 다른 도시의 같은 ARS 번호 — 정류소 ID 로 걸러져야 한다.
+          {
+            stId: '221000178',
+            stNm: '구리역7번출구',
+            arsId: '22339',
+            rtNm: '1남양주',
+            stationNm1: '구리역',
+            adirection: '강변역',
+            arrmsg1: '3분후[2번째 전]',
+            isLast1: '0',
+            routeType: '8',
+          },
+        ],
+      });
+      return;
+    }
+
+    // ── daero (전국 GTFS 색인 · TAGO 실시간) ─────────────────────────────
+    if (url.pathname === '/tago/api/plan/search') {
+      send([
+        { stopId: 'BS_1100_121000262', name: '강남역8번출구', lat: 37.4975, lon: 127.0268 },
+        { stopId: 'RS_ACC1_S-1-0222', name: '강남', lat: 37.4979, lon: 127.0276 },
+        { stopId: 'BS_TAGO_BSB509950000', name: '부산역', lat: 35.1155, lon: 129.04 },
+        { stopId: 'RS_ACC4_014445', name: '부산', lat: 35.1152, lon: 129.0397 },
+      ]);
+      return;
+    }
+    if (url.pathname === '/tago/api/plan/near') {
+      send([
+        { stopId: 'RS_ACC1_S-1-0222', prefix: 'RS', name: '강남', walkSec: 3 },
+        { stopId: 'BS_1100_121000262', prefix: 'BS', name: '강남역', walkSec: 66 },
+        { stopId: 'BS_TAGO_BSB509950000', prefix: 'BS', name: '부산역', walkSec: 109 },
+      ]);
+      return;
+    }
+    if (url.pathname === '/tago/api/realtime') {
+      const cityCode = url.searchParams.get('cityCode');
+      if (cityCode === '22') {
+        send({ enabled: false, cityCode, nodeId: url.searchParams.get('nodeId'), count: 0, arrivals: [] });
+        return;
+      }
+      send({
+        enabled: true,
+        cityCode,
+        nodeId: url.searchParams.get('nodeId'),
+        count: 2,
+        arrivals: [
+          { routeNo: '1003', routeType: '일반버스', stopsLeft: 8, etaSec: 990, etaMin: 17 },
+          { routeNo: '1004(심야)', routeType: '일반버스', stopsLeft: 4, etaSec: 320, etaMin: 5 },
+        ],
+      });
+      return;
+    }
+
+    // ── 서울 열린데이터광장 실시간 지하철 (k-skill-proxy) ───────────────
+    if (url.pathname === '/subway/v1/seoul-subway/arrival') {
+      const station = url.searchParams.get('stationName');
+      // 자료에는 끝의 '역'이 없다 — '서울역' 은 500, '서울' 은 값이 온다(실제와 같게).
+      if (station === '서울역') {
+        send({ status: 500, code: 'INFO-200', message: '해당하는 데이터가 없습니다.' }, 500);
+        return;
+      }
+      if (station === '서울') {
+        send({
+          errorMessage: { code: 'INFO-000' },
+          realtimeArrivalList: [
+            {
+              subwayId: '1001',
+              updnLine: '상행',
+              trainLineNm: '소요산행 - 남영방면',
+              arvlMsg2: '3분 후',
+              arvlMsg3: '시청',
+              barvlDt: '180',
+              arvlCd: '99',
+              lstcarAt: '1',
+            },
+          ],
+        });
+        return;
+      }
+      if (station !== '강남') {
+        send({ errorMessage: { code: 'INFO-200' }, realtimeArrivalList: null });
+        return;
+      }
+      send({
+        errorMessage: { code: 'INFO-000' },
+        realtimeArrivalList: [
+          {
+            subwayId: '1002',
+            updnLine: '외선',
+            trainLineNm: '삼성행 - 역삼방면',
+            bstatnNm: '삼성',
+            arvlMsg2: '7분 후',
+            arvlMsg3: '사당',
+            barvlDt: '420',
+            arvlCd: '99',
+            btrainSttus: '일반',
+            lstcarAt: '0',
+            recptnDt: '2026-12-16 01:07:40',
+          },
+          {
+            subwayId: '1077',
+            updnLine: '상행',
+            trainLineNm: '신사행 - 신논현방면',
+            bstatnNm: '신사',
+            arvlMsg2: '강남 도착',
+            arvlMsg3: '강남',
+            barvlDt: '0',
+            arvlCd: '1',
+            btrainSttus: '일반',
+            lstcarAt: '0',
+            recptnDt: '2026-12-16 01:07:41',
+          },
+        ],
+      });
+      return;
+    }
+
+    // ── 공공데이터포털 TAGO 직접(사용자 키) ──────────────────────────────
+    if (url.pathname === '/data/1613000/ArvlInfoInqireService/getSttnAcctoArvlPrearngeInfoList') {
+      if (url.searchParams.get('serviceKey') !== 'USER-TAGO-KEY') {
+        send({ response: { header: { resultCode: '30' }, body: {} } });
+        return;
+      }
+      send({
+        response: {
+          header: { resultCode: '00' },
+          body: {
+            items: {
+              item: [
+                { routeno: 51, arrtime: 240, arrprevstationcnt: 3, routetp: '일반버스' },
+                { routeno: 77, arrtime: 600, arrprevstationcnt: 7, routetp: '일반버스' },
+              ],
+            },
+          },
+        },
+      });
+      return;
+    }
+
+    send({ error: 'not found' }, 404);
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () =>
+      resolve({ server, hits, url: `http://127.0.0.1:${server.address().port}` }),
+    );
+  });
+}
+
+/* --------------------------------------------------- 🚌 버스·지하철 도착 */
+
+async function testTransitLocal(base, transit) {
+  console.log('\n[6] ?action=transit (가짜 서울버스 · 지하철 · TAGO)');
+  const transitHits = () => transit.hits.length;
+
+  await check('op=search: 정류소·역 후보를 종류·지역까지 준다', async () => {
+    const r = await call(base, `?action=transit&op=search&q=${encodeURIComponent('강남역')}&lat=37.4979&lon=127.0276`);
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.ok, true);
+    assert.equal(r.json.items.length, 4);
+    const subway = r.json.items.find((item) => item.kind === 'subway');
+    assert.equal(subway.name, '강남');
+    const seoul = r.json.items.find((item) => item.id === 'BS_1100_121000262');
+    assert.equal(seoul.stId, '121000262');
+    assert.equal(seoul.region, '서울');
+    assert.equal(typeof seoul.distance, 'number');
+    const busan = r.json.items.find((item) => item.id === 'BS_TAGO_BSB509950000');
+    assert.equal(busan.cityCode, 21);
+    assert.equal(busan.region, '부산');
+    return `${r.json.items.length}곳`;
+  });
+
+  await check('op=near: 서울 정류소(좌표·ARS)와 지방 정류소를 함께 준다', async () => {
+    const r = await call(base, '?action=transit&op=near&lat=37.4979&lon=127.0276&radius=500');
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.ok, true);
+    const ids = r.json.items.map((item) => item.id);
+    assert.ok(ids.includes('BS_1100_121000262'), ids.join(','));
+    assert.ok(ids.includes('BS_TAGO_BSB509950000'), ids.join(','));
+    const seoul = r.json.items.find((item) => item.id === 'BS_1100_121000262');
+    assert.equal(seoul.arsId, '22339');
+    assert.equal(seoul.lat, 37.4975);
+    // ARS 번호가 없는 정류소는 그렇다고 표시한다.
+    const noArs = r.json.items.find((item) => item.stId === '277102911');
+    assert.equal(noArs.noArs, true);
+    // 같은 정류소를 두 번 넣지 않는다.
+    assert.equal(ids.filter((id) => id === 'BS_1100_121000262').length, 1);
+    return `${r.json.items.length}곳`;
+  });
+
+  await check('op=arrive 서울 버스: 같은 ARS 의 다른 도시 정류소는 걸러지고, 노선마다 한 줄', async () => {
+    const r = await call(base, '?action=transit&op=arrive&kind=bus&arsId=22339&stId=121000262&name=' + encodeURIComponent('강남역8번출구'));
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.ok, true);
+    assert.equal(r.json.kind, 'bus');
+    assert.equal(r.json.stop.arsId, '22339');
+    const routes = r.json.arrivals.map((a) => a.route);
+    assert.deepEqual(routes, ['360', 'N61'], routes.join(','));
+    assert.equal(r.json.arrivals[0].etaText, '곧 도착');
+    assert.equal(r.json.arrivals[0].last, true);
+    assert.equal(r.json.arrivals[1].stops, 6);
+    assert.equal(r.json.arrivals[1].etaText, '9분 후');
+    assert.equal(r.json.arrivals[1].dir, '남부터미널');
+    assert.equal(r.json.source, '서울시 버스정보(m.bus.go.kr)');
+    return routes.join(' · ');
+  });
+
+  await check('op=arrive 서울 버스: ARS 번호가 없으면 위치로 한 번 찾아 온다', async () => {
+    const r = await call(
+      base,
+      '?action=transit&op=arrive&kind=bus&id=BS_1100_121000262&lat=37.4975&lon=127.0268',
+    );
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.stop.arsId, '22339');
+    assert.equal(r.json.stop.name, '강남역8번출구');
+    assert.ok(r.json.arrivals.length > 0);
+    return `ARS ${r.json.stop.arsId}`;
+  });
+
+  await check('op=arrive 서울 버스: ARS 를 못 찾으면 404 와 안내', async () => {
+    const r = await call(base, '?action=transit&op=arrive&kind=bus&id=BS_1100_999999999&lat=37.4975&lon=127.0268');
+    assert.equal(r.status, 404, r.text);
+    assert.equal(r.json.ok, false);
+    assert.ok(r.json.message.includes('ARS'), r.json.message);
+  });
+
+  await check('op=arrive 지하철: 호선 이름·행선지·도착 문구', async () => {
+    const r = await call(base, `?action=transit&op=arrive&kind=subway&station=${encodeURIComponent('강남')}`);
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.kind, 'subway');
+    const lines = r.json.arrivals.map((a) => a.route);
+    assert.deepEqual(lines, ['신림선', '2호선'], lines.join(','));
+    const first = r.json.arrivals[0];
+    assert.equal(first.etaText, '도착');
+    assert.equal(first.etaSec, 0);
+    const second = r.json.arrivals[1];
+    assert.equal(second.dir, '삼성행');
+    assert.equal(second.etaSec, 420);
+    assert.equal(second.where, '사당');
+    return lines.join(' · ');
+  });
+
+  await check("op=arrive 지하철: '서울역' 처럼 '역'이 붙으면 한 번 더 시도한다", async () => {
+    const r = await call(base, `?action=transit&op=arrive&kind=subway&station=${encodeURIComponent('서울역')}`);
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.arrivals.length, 1);
+    assert.equal(r.json.arrivals[0].route, '1호선');
+    assert.equal(r.json.arrivals[0].dir, '소요산행');
+    assert.equal(r.json.arrivals[0].last, true);
+    return '서울역 → 서울';
+  });
+
+  await check('op=arrive 지하철: 수도권 밖이면 빈 목록과 안내', async () => {
+    const r = await call(base, `?action=transit&op=arrive&kind=subway&station=${encodeURIComponent('부산역')}`);
+    assert.equal(r.status, 200, r.text);
+    assert.deepEqual(r.json.arrivals, []);
+    assert.ok(r.json.note.includes('수도권'), r.json.note);
+  });
+
+  await check('op=arrive 지방 버스(TAGO): 노선·남은 정거장', async () => {
+    const r = await call(base, '?action=transit&op=arrive&kind=bus&id=BS_TAGO_BSB509950000');
+    assert.equal(r.status, 200, r.text);
+    const routes = r.json.arrivals.map((a) => a.route);
+    assert.deepEqual(routes, ['1004(심야)', '1003'], routes.join(','));
+    assert.equal(r.json.arrivals[0].stops, 4);
+    assert.equal(r.json.source, 'daero TAGO 실시간 도착');
+    return routes.join(' · ');
+  });
+
+  await check('op=arrive 지방 버스: 실시간이 없는 도시는 그렇게 말한다', async () => {
+    const r = await call(base, '?action=transit&op=arrive&kind=bus&cityCode=22&nodeId=DGB123456789');
+    assert.equal(r.status, 200, r.text);
+    assert.deepEqual(r.json.arrivals, []);
+    assert.ok(r.json.note.includes('실시간'), r.json.note);
+  });
+
+  await check('op=arrive 지방 버스: 사용자 TAGO 키가 있으면 직접 묻는다', async () => {
+    const r = await call(base, '?action=transit&op=arrive&kind=bus&cityCode=21&nodeId=BSB509950000&key=USER-TAGO-KEY');
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.source, '공공데이터포털 TAGO(내 키)');
+    const routes = r.json.arrivals.map((a) => a.route);
+    assert.deepEqual(routes, ['51', '77'], routes.join(','));
+    assert.equal(r.json.arrivals[0].etaSec, 240);
+    return routes.join(' · ');
+  });
+
+  await check('같은 정류소를 다시 부르면 15초 캐시로 답한다(원천은 한 번만)', async () => {
+    const url = '?action=transit&op=arrive&kind=bus&arsId=22339&stId=121000262';
+    const first = await call(base, url);
+    assert.equal(first.status, 200, first.text);
+    assert.equal(first.json.cached, true, '앞 테스트에서 받아 둔 값이 캐시에 있어야 한다');
+    const before = transitHits();
+    const second = await call(base, url);
+    assert.equal(second.status, 200, second.text);
+    assert.equal(second.json.cached, true);
+    assert.equal(transitHits(), before, '캐시가 살아 있으면 원천을 다시 부르지 않는다');
+    assert.deepEqual(second.json.arrivals.map((a) => a.route), first.json.arrivals.map((a) => a.route));
+    return '원천 1회';
+  });
+
+  await check('op 가 틀리면 400, 정류소가 없으면 400', async () => {
+    const bad = await call(base, '?action=transit&op=nope');
+    assert.equal(bad.status, 400);
+    assert.equal(bad.json.error, 'unknown_op');
+    const none = await call(base, '?action=transit&op=arrive&kind=bus');
+    assert.equal(none.status, 400);
+    assert.equal(none.json.error, 'missing_stop');
+  });
+
+  await check('transit 은 token 없이 GET 만', async () => {
+    const post = await call(base, '?action=transit&op=search&q=강남', { method: 'POST' });
+    assert.equal(post.status, 405);
+  });
+
+  await check('health 가 transit 이 있다는 값을 알려 준다', async () => {
+    const r = await call(base, '?action=health');
+    assert.equal(r.status, 200);
+    assert.equal(r.json.limits.transitTtlSeconds, 15);
+    assert.equal(r.json.limits.transitMaxArrivals, 8);
+  });
+}
+
 /* -------------------------------------------------------------------- run */
 
 const relay = await startRelay();
@@ -1454,6 +1859,7 @@ const base = `http://127.0.0.1:${relay.address().port}`;
 const mock = await startMockKv();
 const upstream = await startMockUpstream();
 const news = await startMockNews();
+const transit = await startMockTransit();
 // 시세 테스트는 이 스크립트가 띄운 가짜 Yahoo/환율 서버만 본다.
 process.env.TXDENTON_YAHOO_BASE = upstream.url;
 process.env.TXDENTON_FX_BASE = upstream.url;
@@ -1461,6 +1867,11 @@ process.env.TXDENTON_FX_BASE = upstream.url;
 process.env.TXDENTON_WEATHER_BASE = upstream.url;
 // 뉴스도 진짜 구글을 부르지 않는다.
 process.env.TXDENTON_NEWS_BASE = news.url;
+// 버스·지하철도 진짜 m.bus.go.kr · daero · k-skill-proxy 를 부르지 않는다.
+process.env.TXDENTON_TRANSIT_SEOUL_BASE = `${transit.url}/seoul`;
+process.env.TXDENTON_TRANSIT_TAGO_BASE = `${transit.url}/tago`;
+process.env.TXDENTON_TRANSIT_SUBWAY_BASE = `${transit.url}/subway`;
+process.env.TXDENTON_TRANSIT_DATA_BASE = `${transit.url}/data`;
 
 console.log('txdenton relay 자체 점검');
 console.log(`relay: ${base}/api/relay`);
@@ -1471,6 +1882,7 @@ try {
   await testQuoteLocal(base, upstream);
   await testWidgetLocal(base, upstream);
   await testNewsLocal(base, news);
+  await testTransitLocal(base, transit);
   await testNotifyLocal(base);
   await testLocationLocal(base);
   await testKvMode(base, mock);
@@ -1479,6 +1891,7 @@ try {
   mock.server.close();
   upstream.server.close();
   news.server.close();
+  transit.server.close();
   fs.rmSync(process.env.TXDENTON_RELAY_TMP, { recursive: true, force: true });
 }
 

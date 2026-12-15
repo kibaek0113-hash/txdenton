@@ -1,0 +1,20 @@
+{
+  "package_id": "com.gyeongmindamu.eventransit",
+  "edition": "202601",
+  "name": "Even Transit",
+  "version": "1.0.0",
+  "min_sdk_version": "0.0.16",
+  "entrypoint": "index.html",
+  "permissions": [
+    {
+      "name": "location",
+      "desc": "Shows the bus stops and subway stations around you. Uses the phone's own GPS, and when the Even WebView blocks it, the last location the wearer's MacroDroid macro pushed to their own relay. Nothing leaves this phone."
+    },
+    {
+      "name": "network",
+      "desc": "Reads live arrival times from the wearer's own relay (txdenton.vercel.app), which asks the Seoul bus information service (m.bus.go.kr), the Seoul open data subway arrivals, and the national TAGO bus data. No account, no API key.",
+      "whitelist": ["https://txdenton.vercel.app"]
+    }
+  ],
+  "supported_languages": ["ko", "en"]
+}

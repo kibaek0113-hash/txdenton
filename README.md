@@ -1,7 +1,7 @@
-# txdenton · 이븐 G2 앱 네 개
+# txdenton · 이븐 G2 앱 다섯 개
 
-이븐 리얼리티즈(Even Realities) **G2 안경**에서 쓰는 앱 네 개를 한 저장소에 담았습니다.
-넷 다 GitHub Pages에서 바로 열리고, `.ehpk` 설치 파일을 내려받아 Even 앱에 넣을 수 있습니다.
+이븐 리얼리티즈(Even Realities) **G2 안경**에서 쓰는 앱 다섯 개를 한 저장소에 담았습니다.
+다섯 다 GitHub Pages에서 바로 열리고, `.ehpk` 설치 파일을 내려받아 Even 앱에 넣을 수 있습니다.
 
 | 앱 | 하는 일 | 앱 주소 | 설치 파일 |
 | --- | --- | --- | --- |
@@ -15,6 +15,7 @@
 | ↳ 📊 **홈 위젯** (1.4.0) | 안경 홈 대시보드 자리에 카드(삼전·HLB·엔비디아·날씨+환율)와 펼친 뷰(코스피·습도·오늘 기온·달러) — 앱을 열지 않아도 5분마다 새로 | Even 앱 → Even Hub → 앱 → **대시보드에 추가** | — |
 | **Even News** (한국어 뉴스) | 안경에 오늘의 헤드라인 5줄 — 쓸기로 고르고 톡으로 열면 제목+핵심 3줄, 두 번 톡이면 읽어 줌 | <https://kibaek0113-hash.github.io/txdenton/news/> | <https://kibaek0113-hash.github.io/txdenton/news/even-news.ehpk> |
 | **Even Navi** (길안내, **1.0.0**) | 목적지를 고르면 안경 세 칸 HUD(목적지·남은 거리 / 다음 회전 아이콘·거리·도로명 / 그다음 회전·조작) — 도보·차량, 구간 자동 전환, 회전 120m 전 이어폰 안내, 즐겨찾기·최근·카카오/네이버/구글지도 버튼 | <https://kibaek0113-hash.github.io/txdenton/nav/> | <https://kibaek0113-hash.github.io/txdenton/nav/even-navi.ehpk> |
+| **Even Transit** (한국 버스·지하철 도착, **1.0.0**) | 즐겨찾기 정류장·역의 실시간 도착을 안경 세 칸 HUD에(이름·갱신 시각 / 도착 4줄 / 조작) — 쓸기로 정류장 넘기기, 톡으로 새로고침, 두 번 톡으로 자동 갱신(20·25·30초). 서울 버스·수도권 지하철·지방 버스 모두 **키 없이** | <https://kibaek0113-hash.github.io/txdenton/transit/> | <https://kibaek0113-hash.github.io/txdenton/transit/even-transit.ehpk> |
 
 입구 페이지: <https://kibaek0113-hash.github.io/txdenton/>
 
@@ -34,8 +35,11 @@ news/                   Even News 소스 (1.0.0)
 nav/                    Even Navi 소스 (1.0.0)
   app.json              패키지 ID com.gyeongmindamu.evennavi
   src/  tests/  index.html  vite.config.ts
-site/index.html         Pages 첫 페이지(네 앱으로 가는 카드)
-scripts/deploy-pages.sh 네 앱을 빌드·패키징해 main 과 gh-pages 로 배포
+transit/                Even Transit 소스 (1.0.0)
+  app.json              패키지 ID com.gyeongmindamu.eventransit
+  src/  tests/  index.html  vite.config.ts
+site/index.html         Pages 첫 페이지(다섯 앱으로 가는 카드)
+scripts/deploy-pages.sh 다섯 앱을 빌드·패키징해 main 과 gh-pages 로 배포
 ```
 
 `main` 에는 소스만 둡니다. `gh-pages` 에는 빌드 결과와 `.ehpk` 가 앱별 폴더로 들어갑니다.
@@ -170,6 +174,57 @@ MacroDroid 쪽은 `HTTP 요청` 으로 위 주소를 그대로 쓰면 됩니다 
 curl -s "https://txdenton.vercel.app/api/relay?action=news&cat=economy" | head -c 600
 ```
 
+## Even Transit 1.0.0 (한국 버스·지하철 도착)
+
+즐겨찾기한 **정류장·역**의 실시간 도착을 안경 세 칸에 띄웁니다. 앱은 원천을 직접 부르지 않고
+이 저장소의 중계(`?action=transit`)만 부릅니다 — 원천 셋 다 CORS 를 열어 주지 않아 WebView 에서는
+막히기 때문입니다. **셋 다 무료이고 인증키가 없습니다.**
+
+| 무엇 | 어디서 | 비고 |
+| --- | --- | --- |
+| 서울 버스 | `m.bus.go.kr` 모바일 — `getStationByUid.bms`(정류소 도착) · `getStationByPos.bms`(근처 정류소·ARS 번호) | 정류소의 모든 노선, 노선마다 다음 버스 한 줄, 남은 정거장 |
+| 수도권 지하철 | 서울 열린데이터광장 `realtimeStationArrival` (k-skill 프록시 경유) | 역 이름으로 바로, 호선·행선지·도착 문구·지금 지나는 역 |
+| 지방 버스 | TAGO (daero GTFS 색인 경유) | 부산·대구·대전 등 실시간 BIS 도시. 없는 도시는 그 사실을 적음 |
+| 정류소·역 검색·내 주변 | daero GTFS 색인(전국 22만 정류소) | 검색은 이름 부분일치, “내 주변”은 서울 정류소에 좌표·ARS 까지 |
+
+**설계에서 지킨 것**
+
+- **ARS 번호는 한 번만 찾는다.** 정류소 ID(`BS_1100_127000077` 의 뒤 9자리)로 `getStationByPos` 를
+  한 번 불러 ARS 번호를 얻으면, 그 값을 즐겨찾기에 저장해 다음부터는 곧바로 묻습니다. ARS 번호는
+  다른 도시에서 다시 쓰이므로 **응답에서 정류소 ID 가 같은 줄만** 남깁니다(구리역 22339 같은 줄이
+  강남역 8번출구에 섞여 오던 문제).
+- **15초 캐시.** 자동 갱신이 20~30초라 같은 정류소를 다시 묻는 일이 잦습니다. 중계가 15초 동안
+  같은 답을 돌려주고, 원천이 잠깐 죽으면 10분까지 지난 값을 `stale` 로 표시해 보여 줍니다.
+- **모르는 것은 모른다고.** 도착 예정이 없으면 “지금 도착 예정인 버스가 없습니다”, 수도권 밖 역이면
+  “수도권 지하철만 지원”, 서울 밖 실시간이 없는 도시면 그 사실을 안경 가운데 칸에 그대로 적습니다.
+- **안경 글자는 글자만.** 이모지·화살표는 지우고(`lens.ts`), 4줄·폭 568px 에 맞춰 자릅니다.
+
+| 조작 | 하는 일 |
+| --- | --- |
+| 안경테 쓸기 | 다음 / 이전 즐겨찾기 정류장(1/4 → 2/4) |
+| 한 번 톡 | 지금 정류장 도착을 바로 새로고침 |
+| 두 번 톡 | 자동 갱신 20 → 25 → 30초 → 끔 |
+
+**선택: 내 TAGO 키.** 공공데이터포털에서 TAGO 인증키를 받아 설정에 넣으면, 서울 밖 버스를 중계의
+daero 대신 `apis.data.go.kr` 에 그 키로 직접 묻습니다. 비워 두면 중계가 대신 읽습니다(기본 동작).
+
+```bash
+# 정류소·역 검색
+curl -s --get "https://txdenton.vercel.app/api/relay" \
+  --data-urlencode 'action=transit' --data-urlencode 'op=search' --data-urlencode 'q=강남역' | head -c 400
+
+# 서울 버스 도착 (ARS 번호 + 정류소 ID)
+curl -s "https://txdenton.vercel.app/api/relay?action=transit&op=arrive&kind=bus&arsId=22339&stId=121000262" | head -c 400
+
+# 수도권 지하철 도착 (역 이름)
+curl -s --get "https://txdenton.vercel.app/api/relay" \
+  --data-urlencode 'action=transit' --data-urlencode 'op=arrive' \
+  --data-urlencode 'kind=subway' --data-urlencode 'station=강남' | head -c 400
+
+# 내 주변 (위도·경도)
+curl -s "https://txdenton.vercel.app/api/relay?action=transit&op=near&lat=37.4979&lon=127.0276&radius=500" | head -c 400
+```
+
 ## 개인정보
 
 - **AI Lens Guide** — 사진은 해설을 만들기 위해 Groq 또는 Gemini 로만 전송됩니다.
@@ -185,4 +240,8 @@ curl -s "https://txdenton.vercel.app/api/relay?action=news&cat=economy" | head -
   옵니다. 중계가 응답하지 않으면 앱이 공개 CORS 프록시로 같은 피드를 한 번 더 받아옵니다. AI 요약 키를
   넣었을 때만 제목과 관련 헤드라인이 Groq 또는 Gemini 로 가고, 읽기는 MacroDroid 웹훅(직접 넣은 주소)으로만
   나갑니다. 무엇을 골랐는지·무엇을 읽었는지는 어디에도 저장하지 않습니다(카테고리·키는 기기 안에만).
-- 세 앱 모두 다른 곳으로 보내거나 저장하지 않고, API 키는 기기 로컬 저장소에만 있습니다.
+- **Even Transit** — 즐겨찾기(정류소 ID·ARS 번호·이름표)와 설정만 기기에 남습니다. 위치는 “내 주변”을
+  누를 때 그때그때 쓰고 저장하지 않으며, 중계로 보내는 것은 정류소 ID·좌표·역 이름뿐입니다(누가 어디
+  사는지 남기지 않음). 공공데이터포털 TAGO 키를 넣으면 그 키는 기기 안에만 있고, 그 키로 물을 때만
+  중계를 거쳐 `apis.data.go.kr` 로 갑니다.
+- 다섯 앱 모두 다른 곳으로 보내거나 저장하지 않고, API 키는 기기 로컬 저장소에만 있습니다.
