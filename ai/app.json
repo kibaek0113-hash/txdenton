@@ -8,11 +8,11 @@
   "permissions": [
     {
       "name": "g2-microphone",
-      "desc": "Listens through the glasses microphone when the wearer taps the temple to ask a question, for the six-second listen of the 🎵 sound tab, and throughout the 🌐 통역 tab once translation is started."
+      "desc": "Listens through the glasses microphone for a temple-tap question, the 🎵 sound tab's six seconds, and throughout 🌐 통역 once translation is started."
     },
     {
       "name": "phone-microphone",
-      "desc": "Default: records the question through the phone microphone, which hears the wearer better in a noisy street. The 🎵 sound tab records six seconds of the room the same way, and 🌐 통역 listens through the same microphone for as long as translation is running."
+      "desc": "Default microphone for questions and the 🎵 sound tab; 🌐 통역 listens through it while translation runs."
     },
     {
       "name": "location",
@@ -20,7 +20,7 @@
     },
     {
       "name": "network",
-      "desc": "Sends the question to Gemini 4 Live, Groq, Deepgram and Gemini; a photo to Gemini or Groq for its explanation; six seconds of sound to Gemini's audio model; and 🌐 통역 speech to the chosen translation engine (Groq, Deepgram or Gemini 4 Live). Weather is free from Open-Meteo; exchange rates for the won note are free from open.er-api.com; prices, news, the photo relay room, the last location and notifications come from the wearer's relay.",
+      "desc": "Sends questions, photos, six seconds of sound and 🌐 통역 speech to Groq, Deepgram and Gemini; weather from Open-Meteo, won exchange rates from open.er-api.com; prices, news, photos and notifications from the wearer's relay.",
       "whitelist": [
         "https://api.deepgram.com",
         "https://api.groq.com",
@@ -40,7 +40,6 @@
   ],
   "supported_languages": [
     "en",
-    "ko",
-    "vi"
+    "ko"
   ]
 }
