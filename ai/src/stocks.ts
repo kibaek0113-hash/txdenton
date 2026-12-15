@@ -424,6 +424,15 @@ export function weatherLine(
   return trimTo(plain, geo)
 }
 
+/** The sky without its word: "다낭 맑음 28°" → "다낭 28°" (the slim header). */
+function plainWeather(input: DashboardInput): string {
+  const place = (input.weather?.place?.name || String(input.city || '').trim() || '').trim()
+  const tempC = input.weather?.tempC
+  const temp =
+    typeof tempC === 'number' && Number.isFinite(tempC) ? `${Math.round(tempC)}°` : ''
+  return [place, temp].filter(Boolean).join(' ')
+}
+
 /** `$ 1,325원` — dollars in the money the wearer actually spends. */
 export function usdLine(fx: FxLike | null | undefined): string {
   const usd = fx && typeof fx.usdKrw === 'number' && Number.isFinite(fx.usdKrw) ? fx.usdKrw : null
@@ -532,9 +541,15 @@ export function buildDashboardStatus(gesture = '두 번 톡: 접기'): string {
 export function slimHeader(input: DashboardInput, geo: DashboardGeometry): string {
   const place = weatherLine(input.weather, input.city)
   const tabs = String(input.tabs ?? '').trim()
+  // 1.3.0: five tabs are 15 px wider than four. The strip is only three lines,
+  // and the clock, both rates and the tab row are the reason it exists, so the
+  // sky loses its word first ("다낭 맑음 28°" → "다낭 28°"), which is enough to
+  // keep all five; without a sky to lose, the place itself goes next.
+  const plain = plainWeather(input)
   const variants = [
     [tabs, clockText(input.now), place, usdTight(input.fx), vndTight(input.fx)],
-    [tabs, clockText(input.now), place, usdTight(input.fx)],
+    [tabs, clockText(input.now), plain, usdTight(input.fx), vndTight(input.fx)],
+    [tabs, clockText(input.now), usdTight(input.fx), vndTight(input.fx)],
     [tabs, clockText(input.now), place],
     [tabs, clockText(input.now)],
     [clockText(input.now)],

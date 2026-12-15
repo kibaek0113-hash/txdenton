@@ -9,6 +9,8 @@ import {
   type TapAction,
 } from './gestures'
 import { DEFAULT_LIVE_VOICE } from './live'
+import { DEFAULT_TARGET_LANG, isLanguageCode } from './trans/languages'
+import { isTransEngine, type Engine as TransEngine } from './trans/settings'
 import { DEFAULT_NEWS_CAT, isNewsCat, type NewsCat } from './news'
 import { DEFAULT_NOTIFY_SEC, clampNotifySec } from './notify'
 import {
@@ -107,6 +109,25 @@ export interface Settings {
   photoToken: string
   /** The news category the 📰 tab opens on. */
   newsCat: NewsCat
+  // ── 1.3.0: 🌐 통역 ──────────────────────────────────────────────────────
+  /** Which translation engine the 통역 tab runs. */
+  transEngine: TransEngine
+  /** The language the other person speaks (`vi`, `en`, `ja`, `zh`, `auto` …). */
+  transLang: string
+  /** Conversation at the table, or a TV/stage heard from far away. */
+  transScene: 'conversation' | 'broadcast'
+  /** The lens shows the original above its Korean translation. */
+  transBilingual: boolean
+  /** Translate the wearer's own Korean for the other person (both ways). */
+  transBoth: boolean
+  /** Append `(약 1.8만 원)` after a price on the phone's transcript. */
+  transKrw: boolean
+  /**
+   * Read the Korean translation aloud through the earphones. Its own switch, off by default:
+   * the 통역 tab shares the phone with a live conversation, and a voice in the
+   * wearer's ear mid-sentence is worse than a silent subtitle.
+   */
+  transTts: boolean
 }
 
 export const SETTINGS_KEY = 'even-ai-voice.settings.v1'
@@ -157,6 +178,15 @@ export const DEFAULT_SETTINGS: Settings = {
   // Empty: the photo room uses this device's notification secret (see photo.ts).
   photoToken: '',
   newsCat: DEFAULT_NEWS_CAT,
+  // 1.3.0: the Vietnamese interpreter this app grew out of is the default, on
+  // the free Groq key the wearer already has; nothing new has to be typed.
+  transEngine: 'groq',
+  transLang: DEFAULT_TARGET_LANG,
+  transScene: 'conversation',
+  transBilingual: true,
+  transBoth: false,
+  transKrw: true,
+  transTts: false,
 }
 
 /**
@@ -246,6 +276,15 @@ export function parseSettings(raw: string | null | undefined): Settings {
     s.doubleTap = isDoubleTapAction(obj.doubleTap) ? obj.doubleTap : DEFAULT_DOUBLE_TAP_ACTION
     s.photoToken = text(obj.photoToken)
     s.newsCat = isNewsCat(obj.newsCat) ? obj.newsCat : DEFAULT_NEWS_CAT
+    // 1.3.0 🌐 통역. An install from 1.2.x has none of these and gets the
+    // defaults, so the tab works the moment it is opened.
+    s.transEngine = isTransEngine(obj.transEngine) ? obj.transEngine : DEFAULT_SETTINGS.transEngine
+    s.transLang = isLanguageCode(obj.transLang) ? String(obj.transLang) : DEFAULT_TARGET_LANG
+    s.transScene = obj.transScene === 'broadcast' ? 'broadcast' : 'conversation'
+    s.transBilingual = obj.transBilingual !== false
+    s.transBoth = obj.transBoth === true
+    s.transKrw = obj.transKrw !== false
+    s.transTts = obj.transTts === true
     return s
   } catch {
     return { ...DEFAULT_SETTINGS }

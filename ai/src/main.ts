@@ -28,6 +28,7 @@ import {
   type LensLayout,
 } from './glasses'
 import { buildAnswerDoc, buildFullLensText, lensStatus } from './lens'
+import { lensErrorNote } from './lenserror'
 import {
   LIVE_COOLDOWN_MS,
   LIVE_HINT,
@@ -62,6 +63,7 @@ import {
 import {
   PHOTO_ARM_SECONDS,
   PHOTO_POLL_MS,
+  waitCountdown,
   armPhotoWait,
   disarmPhotoWait,
   fetchRelayPhoto,
@@ -122,6 +124,15 @@ import { NO_TTS_TEXT, TTS_SAMPLE, isSpeaking, speak, speechAvailable, stopSpeaki
 import * as ui from './ui'
 import { normalizeWebhookUrl, sendSpeechWebhook, sendStopWebhook } from './webhook'
 import { startWebSpeech, webSpeechSupported, type WebSpeechHandle } from './web-speech'
+import {
+  setLensMeasure,
+  startTransSession,
+  transEngineLabel,
+  transMissingKey,
+  transReady,
+  type TransLine,
+  type TransSession,
+} from './trans/session'
 
 const glasses = await connectGlasses()
 const conversation = new Conversation()
@@ -286,6 +297,107 @@ let voiceTimer: ReturnType<typeof setInterval> | null = null
 let lastPcmAt = 0
 let micStartedAt = 0
 
+// ── 🌐 통역 (1.3.0) ────────────────────────────────────────────────────────
+// One live session: the glasses (or phone) microphone in, Korean subtitles on
+// the lens and in the phone's list. Everything it owns — socket, segmenter,
+// render timer, microphone — is ended by stopTrans(), which is why leaving the
+// tab is enough to make 비서 and 사진 light again.
+/** The interpreter's invitation, on the lens while nothing is running. */
+async function showTransIdleLens(): Promise<void> {
+  await paintPage('page', { [STATUS_ID]: '', [BODY_ID]: idleBody('trans') })
+}
+
+async function startTrans(): Promise<void> {
+  if (trans) return
+  stopVoice()
+  clearPopup()
+  if (phase === 'listening') await cancelListening()
+  if (phase === 'answer') await putAnswerAway(false)
+  setPhase('idle')
+  // The engine's own key is what a session needs; without it the tab says which
+  // key to add instead of opening a microphone that can do nothing.
+  if (!transReady(settings)) {
+    const msg = transMissingKey(settings)
+    ui.setTransNote(msg, 'error')
+    ui.setStatus('error', '통역 키가 필요해요')
+    ui.openSettings()
+    await paintPage('page', {
+      [STATUS_ID]: lensStatus(['설정이 필요해요']),
+      [BODY_ID]: `통역에 쓸 키가 없어요.\n\n${msg}`,
+    })
+    return
+  }
+  const engine = transEngineLabel(settings)
+  ui.setTransState('listening')
+  ui.setTransNote(`${engine}로 듣습니다. 상대에게 말을 걸어 보세요.`, 'ok')
+  ui.setStatus('busy', `통역 중 · ${engine}`)
+  const session = startTransSession({
+    app: settings,
+    glasses,
+    onLens: (body, status) => {
+      void paintPage('page', { [STATUS_ID]: lensStatus([status]), [BODY_ID]: body })
+    },
+    onStatus: (kind, text) => {
+      ui.setTransNote(text, kind === 'error' ? 'error' : undefined)
+      ui.setStatus(kind, text)
+    },
+    onList: (lines: readonly TransLine[]) => ui.showTransLines(lines),
+    onSpeak: (text) => speakTransLine(text),
+    onStopCommand: () => void leaveTrans(),
+  })
+  trans = session
+  const mic = await glasses.startMic(settings.micSource)
+  // The wearer may have ended the tab while the microphone was opening.
+  if (!trans) return
+  if (!mic.ok) {
+    await stopTrans(mic.error ?? '마이크를 열지 못했어요.')
+    ui.setTransNote(
+      `${mic.error ?? '마이크를 열지 못했어요.'} 설정에서 마이크를 “휴대폰 마이크”로 바꿔 보세요.`,
+      'error',
+    )
+  }
+}
+
+/** Ends the session and everything it holds. Safe when nothing is running. */
+async function stopTrans(note?: string): Promise<void> {
+  const session = trans
+  trans = null
+  session?.stop()
+  stopVoice()
+  ui.setTransState('idle')
+  if (note) ui.setTransNote(note, 'ok')
+  if (idleNow() && mode === 'trans') await restoreIdleLens()
+}
+
+/** “그만”, 비서, or two taps: end the interpreter and land back in 비서. */
+async function leaveTrans(): Promise<void> {
+  await stopTrans('통역을 끝냈어요. 비서로 돌아왔어요.')
+  await setMode('assistant', true, { open: true })
+}
+
+/** One tap in 통역: pause, or pick the conversation up again. */
+async function toggleTransPause(): Promise<void> {
+  if (!trans) {
+    await startTrans()
+    return
+  }
+  const paused = trans.togglePause()
+  ui.setTransState(paused ? 'paused' : 'listening')
+}
+
+/** Reads one translated line through the earphones (its own switch). */
+function speakTransLine(text: string): void {
+  const line = text.trim()
+  if (!line || !settings.transTts) return
+  stopVoice()
+  if (speechAvailable() && speak(line, settings.ttsRate)) {
+    watchVoice()
+    return
+  }
+  const hook = normalizeWebhookUrl(settings.ttsWebhookUrl)
+  if (hook) void speakThroughWebhook(line)
+}
+
 // ── 🗂️ 네 모드 (1.2.0) ────────────────────────────────────────────────────
 /** The tab that is open. It decides what a tap means and what an idle lens shows. */
 let mode: Mode = isMode(settings.mode) ? settings.mode : 'assistant'
@@ -295,6 +407,14 @@ let photoTimer: ReturnType<typeof setInterval> | null = null
 let photoDeadline = 0
 let photoPolling = false
 let photoPollStartedAt = 0
+/** The photo wait's countdown: one lens repaint every ten seconds. */
+let photoCountdownTimer: ReturnType<typeof setInterval> | null = null
+export const PHOTO_COUNTDOWN_MS = 10_000
+/** Tests shorten the countdown; the app keeps ten seconds. */
+let photoCountdownMs = PHOTO_COUNTDOWN_MS
+export function setPhotoCountdownMs(ms: number): void {
+  photoCountdownMs = Math.max(5, Math.round(ms))
+}
 /** The question the waiting photo will be explained for. */
 let photoQuestion = ''
 /** When that question was asked: a written one older than ten minutes is dropped. */
@@ -315,6 +435,10 @@ let soundRecorder: Recorder | null = null
 let soundTimer: ReturnType<typeof setInterval> | null = null
 let soundDeadline = 0
 let soundQuestion = ''
+
+// 🌐 통역 (1.3.0): one live session, and nothing else while it runs — leaving
+// the tab stops its socket and its microphone (see trans/session.ts).
+let trans: TransSession | null = null
 
 // 📰 The headlines the tab currently holds.
 let newsDigest: NewsDigest | null = null
@@ -434,6 +558,9 @@ async function paintPage(layout: LensLayout, texts: Record<number, string>): Pro
   if (layout === 'page' || layout === 'cols2') wanted[STATUS_ID] = modeStatus(wanted[STATUS_ID])
   if (layout !== lensLayout) {
     const ok = await glasses.setPage(layout, wanted)
+    // 🔗 The header's badge follows the bridge's own answer (1.3.0): a create or
+    // rebuild that comes back false is the glasses not answering.
+    ui.setGlassesLink(glasses.isReal ? (ok ? 'connected' : 'disconnected') : 'preview')
     if (ok) {
       lensLayout = layout
       lensTexts = wanted
@@ -451,6 +578,7 @@ async function paintPage(layout: LensLayout, texts: Record<number, string>): Pro
     await glasses.setText(box.id, box.name, text)
     lensTexts = { ...lensTexts, [box.id]: text }
   }
+  if (glasses.isReal) ui.setGlassesLink('connected')
   ui.previewLens(layout, lensTexts)
   return true
 }
@@ -659,6 +787,19 @@ async function restoreIdleLens(): Promise<void> {
     await paintNewsLens()
     return
   }
+  if (mode === 'trans') {
+    // A running session owns the lens; leaving and coming back must not wipe
+    // the subtitle that is being read.
+    if (trans) {
+      trans.repaint()
+      return
+    }
+    await paintPage('page', {
+      [STATUS_ID]: '',
+      [BODY_ID]: idleBody('trans'),
+    })
+    return
+  }
   if (mode === 'sound') {
     await paintPage('page', {
       [STATUS_ID]: '',
@@ -806,8 +947,9 @@ function answerHint(): string {
 async function setMode(
   next: Mode,
   announce = false,
-  opts: { load?: boolean; open?: boolean } = {},
+  opts: { load?: boolean; open?: boolean; start?: boolean } = {},
 ): Promise<void> {
+  const previous = mode
   const changed = mode !== next
   mode = next
   if (changed) {
@@ -818,6 +960,11 @@ async function setMode(
     if (next !== 'photo') stopPhotoWait()
   }
   ui.setMode(next)
+  // 🌐 통역 is a live session, not a screen: the moment another tab comes
+  // forward its socket, segmenter and microphone go.
+  if (previous === 'trans' && next !== 'trans' && trans) {
+    await stopTrans('통역을 끝냈어요.')
+  }
   if (announce || changed) ui.setAskNote(ui.modeHint(next))
   if (opts.open === true && !idleNow()) {
     // A spoken tab command is a deliberate move: the answer gives the lens up.
@@ -830,6 +977,14 @@ async function setMode(
     return
   }
   if (!idleNow()) return
+  if (next === 'trans') {
+    // Opening the tab starts listening (a strap word, a tap on the phone, or
+    // “통역” said out loud) — a wearer whose counterpart has begun talking
+    // should not have to press anything else.
+    if (opts.start === false) await showTransIdleLens()
+    else await startTrans()
+    return
+  }
   if (next === 'news') {
     // Entering the tab opens its own category; a caller that already knows the
     // category asked for ("경제 뉴스 읽어 줘") loads that one instead.
@@ -851,6 +1006,13 @@ async function handleTap(): Promise<void> {
     return
   }
   if (phase === 'thinking') return
+  // 🌐 통역 (1.3.0): one tap is 멈춤/다시, never a new question — the
+  // conversation is the point of the tab. Only the invitation itself (a tab
+  // reached by cycling, with nothing running) leaves the tap to the tab.
+  if (mode === 'trans' && trans) {
+    await toggleTransPause()
+    return
+  }
   // While the room is open the phone may be in a pocket: a tap buys two
   // minutes instead of starting something else.
   if (photoTimer) {
@@ -861,8 +1023,9 @@ async function handleTap(): Promise<void> {
   // leaves the tap to the tab, so 📷 takes a photo and 🎵 listens.
   if (settings.tap === 'modes') {
     // Cycling is a tab move, so the next tab's own screen comes up even when an
-    // answer was being read (1.2.1).
-    await setMode(nextMode(mode), true, { open: true })
+    // answer was being read (1.2.1). 1.3.0: passing through 🌐 shows its
+    // invitation rather than opening a live session behind the wearer's back.
+    await setMode(nextMode(mode), true, { open: true, start: false })
     return
   }
   if (settings.tap === 'photo') {
@@ -881,6 +1044,11 @@ async function handleTap(): Promise<void> {
     // 1.2.2: "뉴스도 탭을 넣어야지 핸드폰에 탭을 넣으면 아무소용없고" — one tap
     // moves the bracket on the glasses itself: [주요] → [경제] → [IT] → [사회].
     await nextNewsCategory()
+    return
+  }
+  // The interpreter's invitation: a tap starts listening.
+  if (mode === 'trans') {
+    await startTrans()
     return
   }
   await startListening()
@@ -905,6 +1073,12 @@ async function handleDoubleTap(): Promise<void> {
   }
   if (photoTimer) {
     await stopPhotoWait('사진 대기를 껐어요.')
+    return
+  }
+  // 🌐 통역 (1.3.0): two taps are the way out — the session ends and 비서 is
+  // back on the lens.
+  if (mode === 'trans') {
+    await leaveTrans()
     return
   }
   // The named gesture wins everywhere.
@@ -1097,17 +1271,33 @@ async function checkPendingRelayPhoto(opts: { force?: boolean } = {}): Promise<b
 
 /** What the lens says while the room is open. */
 async function paintPhotoWait(extra?: string): Promise<void> {
-  const sec = Math.max(0, Math.ceil((photoDeadline - Date.now()) / 1000))
-  const mm = Math.floor(sec / 60)
-  const ss = String(sec % 60).padStart(2, '0')
+  const left = waitCountdown(photoDeadline - Date.now())
   const lines = ['카메라로 찍어 주세요', '(대기 중)', '']
   if (photoQuestion) lines.push(`질문: ${photoQuestion}`, '')
-  lines.push(`${mm}:${ss} 남음 · 톡: 2분 더`)
+  lines.push(`${left} 남음 · 톡: 2분 더`)
   if (extra) lines.unshift(extra, '')
   await paintPage('page', {
-    [STATUS_ID]: lensStatus(['대기 중', `${mm}:${ss}`, '톡: 2분 더']),
+    [STATUS_ID]: lensStatus(['대기 중', left, '톡: 2분 더']),
     [BODY_ID]: lines.join('\n'),
   })
+}
+
+/**
+ * The countdown on the photo wait (1.3.0): the lens says 2:00 → 1:50 → … so a
+ * wearer standing in front of a menu can see the app is alive. One repaint per
+ * ten seconds, and only the two boxes that changed go over Bluetooth.
+ */
+function startPhotoCountdown(): void {
+  if (photoCountdownTimer) clearInterval(photoCountdownTimer)
+  photoCountdownTimer = setInterval(() => {
+    if (!photoTimer || !idleNow() || popupTimer) return
+    void paintPhotoWait()
+  }, photoCountdownMs)
+}
+
+function stopPhotoCountdown(): void {
+  if (photoCountdownTimer) clearInterval(photoCountdownTimer)
+  photoCountdownTimer = null
 }
 
 /** Opens the room for two minutes, and watches it. */
@@ -1152,6 +1342,7 @@ async function startPhotoWait(question?: string): Promise<void> {
   photoPolling = false
   ui.setPhotoWaiting(true, '사진 대기 중…')
   await paintPhotoWait()
+  startPhotoCountdown()
   if (photoTimer) clearInterval(photoTimer)
   photoTimer = setInterval(() => void pollPhotoOnce(), PHOTO_POLL_MS)
   void pollPhotoOnce()
@@ -1166,6 +1357,7 @@ async function extendPhotoWait(): Promise<void> {
   }
   photoDeadline = Date.now() + PHOTO_ARM_SECONDS * 1000
   await paintPhotoWait('2분 더 기다립니다')
+  startPhotoCountdown()
 }
 
 /** Closes the room (and says why, when there is something to say). */
@@ -1173,6 +1365,7 @@ async function stopPhotoWait(note?: string): Promise<void> {
   const wasOpen = photoTimer !== null
   if (photoTimer) clearInterval(photoTimer)
   photoTimer = null
+  stopPhotoCountdown()
   photoDeadline = 0
   photoPolling = false
   ui.setPhotoWaiting(false)
@@ -1684,7 +1877,9 @@ async function fail(message: string): Promise<void> {
   ui.setAskNote(message, 'error')
   await paintPage('page', {
     [STATUS_ID]: lensStatus(['문제가 생겼어요']),
-    [BODY_ID]: '휴대폰 화면을 확인해 주세요.',
+    // 1.3.0: the lens carries the one-line reason (한도 초과 · 네트워크 …), so a
+    // wearer mid-sentence knows whether to wait; the phone has the full sentence.
+    [BODY_ID]: `${lensErrorNote(message)}\n\n폰 화면에 자세히 적었어요.`,
   })
 }
 
@@ -2201,6 +2396,12 @@ async function ask(text: string, viaVoice: boolean): Promise<void> {
 
 // ── Mic input ───────────────────────────────────────────────────────────────
 glasses.onAudio((pcm) => {
+  // 🌐 통역 keeps the microphone open; every chunk is the conversation.
+  if (trans) {
+    lastPcmAt = Date.now()
+    trans.pushPcm(pcm)
+    return
+  }
   if (phase !== 'listening') return
   // 🎵 The six-second listen has its own recorder: the chunk is only collected.
   if (soundRecorder) {
@@ -2323,6 +2524,25 @@ ui.mountUi(settings, glasses.isReal, {
       pendingNotify = null
       if (idleNow()) void restoreIdleLens()
     }
+    // 🌐 통역 switches. A different engine, language or listening scene needs a
+    // new session; the display switches only repaint what is already there.
+    if (
+      patch.transEngine !== undefined ||
+      patch.transLang !== undefined ||
+      patch.transScene !== undefined ||
+      patch.transBoth !== undefined
+    ) {
+      if (trans) {
+        void (async () => {
+          await stopTrans('설정을 바꿔 통역을 다시 시작했어요.')
+          if (mode === 'trans') await startTrans()
+        })()
+      }
+    } else if (patch.transBilingual !== undefined || patch.transKrw !== undefined) {
+      trans?.repaint()
+    }
+    if (patch.transTts === false) stopVoice()
+    if (patch.transTts !== undefined) ui.syncTransControls(settings)
     if (patch.notifySec !== undefined && popupTimer) {
       // The new duration applies to the notification that is up right now.
       const shown = recentNotifies[0]
@@ -2361,6 +2581,18 @@ ui.mountUi(settings, glasses.isReal, {
   onNewsRead: (index) => void presentNews(index),
   onNewsPick: (index) => void presentNews(index),
   onSound: () => void startSoundCapture(),
+  // 🌐 통역 (1.3.0): the card's own button, its pause and its clear.
+  onTransToggle: () => void (trans ? stopTrans('통역을 끝냈어요.') : startTrans()),
+  onTransPause: () => void toggleTransPause(),
+  onTransClear: () => {
+    if (!trans) {
+      ui.showTransLines([])
+      ui.setTransNote('아직 통역 기록이 없어요.')
+      return
+    }
+    trans.clear()
+    ui.setTransNote('기록을 지웠어요. 통역은 계속 듣고 있어요.')
+  },
   onCheckKey: (provider, key) => {
     if (!key) {
       ui.showKeyCheck(provider, '키를 입력해 주세요.', 'error')
@@ -2468,13 +2700,20 @@ ui.mountUi(settings, glasses.isReal, {
 })
 
 // ── Start ───────────────────────────────────────────────────────────────────
+// 🌐 통역 wraps its subtitles with the same firmware-font measurement the answer
+// lens uses, so a Vietnamese line breaks where the G2 actually runs out of room.
+setLensMeasure(getTextWidth)
+ui.setGlassesLink(glasses.isReal ? 'connecting' : 'preview')
 const created = await paintPage('page', {
   [STATUS_ID]: '',
   // The lens opens on the open tab (1.2.1): its four tabs on top, and the
   // invitation that belongs to the tab the wearer left open.
   [BODY_ID]: mode === 'assistant' ? idleBody('assistant') : modeInfo(mode).idle,
 })
-if (!created) ui.setStatus('error', '안경 화면을 만들지 못했어요. 안경 연결을 확인해 주세요.')
+if (!created) {
+  ui.setStatus('error', '안경 화면을 만들지 못했어요. 안경 연결을 확인해 주세요.')
+  ui.setGlassesLink(glasses.isReal ? 'disconnected' : 'preview')
+}
 ui.renderLog([])
 ui.setTtsBusy(false)
 

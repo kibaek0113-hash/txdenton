@@ -1,18 +1,30 @@
-// 1.2.0: one app, four tabs. The tab is what a tap means and what an idle lens
-// shows, so the table, the cycle and the spoken command are pinned here.
+// 1.3.0: one app, five tabs. The tab is what a tap means and what an idle lens
+// shows, so the table, the cycle and the spoken command are pinned here — and,
+// since the interpreter is opened by voice while someone is already talking,
+// the words that start it (and the ones that end it) are pinned too.
 
 import { describe, expect, it } from 'vitest'
-import { MODES, isMode, modeAt, modeBar, modeFromCommand, modeInfo, nextMode } from '../src/modes'
+import {
+  MODES,
+  isMode,
+  modeAt,
+  modeBar,
+  modeFromCommand,
+  modeInfo,
+  nextMode,
+  transStopCommand,
+} from '../src/modes'
 
-describe('the four modes', () => {
-  it('runs 비서 → 사진 → 뉴스 → 소리, and wraps', () => {
-    expect(MODES).toEqual(['assistant', 'photo', 'news', 'sound'])
+describe('the five modes', () => {
+  it('runs 비서 → 사진 → 통역 → 뉴스 → 소리, and wraps', () => {
+    expect(MODES).toEqual(['assistant', 'photo', 'trans', 'news', 'sound'])
     expect(nextMode('assistant')).toBe('photo')
-    expect(nextMode('photo')).toBe('news')
+    expect(nextMode('photo')).toBe('trans')
+    expect(nextMode('trans')).toBe('news')
     expect(nextMode('news')).toBe('sound')
     expect(nextMode('sound')).toBe('assistant')
     expect(modeAt(0)).toBe('assistant')
-    expect(modeAt(5)).toBe('photo')
+    expect(modeAt(6)).toBe('photo')
     expect(modeAt(-1)).toBe('sound')
   })
 
@@ -28,18 +40,20 @@ describe('the four modes', () => {
   })
 
   it('never trusts a stored value it did not write', () => {
+    expect(isMode('trans')).toBe(true)
     expect(isMode('photo')).toBe(true)
     expect(isMode('translate')).toBe(false)
     expect(isMode(undefined)).toBe(false)
     expect(isMode(3)).toBe(false)
   })
 
-  it('puts all four on one lens line, the open one in brackets', () => {
-    // 1.2.1: the wearer sees the four tabs on the glasses, not only on the phone.
-    expect(modeBar('assistant')).toBe('[비서]  사진  뉴스  소리')
-    expect(modeBar('photo')).toBe('비서  [사진]  뉴스  소리')
-    expect(modeBar('news')).toBe('비서  사진  [뉴스]  소리')
-    expect(modeBar('sound')).toBe('비서  사진  뉴스  [소리]')
+  it('puts all five on one lens line, the open one in brackets', () => {
+    // 1.3.0: the wearer sees the five tabs on the glasses, not only on the phone.
+    expect(modeBar('assistant')).toBe('[비서] 사진 통역 뉴스 소리')
+    expect(modeBar('photo')).toBe('비서 [사진] 통역 뉴스 소리')
+    expect(modeBar('trans')).toBe('비서 사진 [통역] 뉴스 소리')
+    expect(modeBar('news')).toBe('비서 사진 통역 [뉴스] 소리')
+    expect(modeBar('sound')).toBe('비서 사진 통역 뉴스 [소리]')
     for (const mode of MODES) {
       const bar = modeBar(mode)
       for (const other of MODES) expect(bar).toContain(modeInfo(other).tag)
@@ -47,8 +61,6 @@ describe('the four modes', () => {
       expect(bar.split('[')).toHaveLength(2)
       expect(bar).toContain(`[${modeInfo(mode).tag}]`)
     }
-    // The slim header asks for one space, so the clock and both rates still fit.
-    expect(modeBar('assistant', ' ')).toBe('[비서] 사진 뉴스 소리')
   })
 })
 
@@ -94,5 +106,60 @@ describe('switching a tab by voice', () => {
     expect(modeFromCommand('사진 찍을게')).toBeNull()
     expect(modeFromCommand('모나리자 누가 그렸어')).toBeNull()
     expect(modeFromCommand('')).toBeNull()
+  })
+})
+
+describe('opening the interpreter by voice (1.3.0)', () => {
+  it('starts on the one word a wearer says when someone is already talking', () => {
+    expect(modeFromCommand('통역')).toBe('trans')
+    expect(modeFromCommand('번역')).toBe('trans')
+    expect(modeFromCommand('통역.')).toBe('trans')
+  })
+
+  it('takes the invitations the wearer actually uses', () => {
+    expect(modeFromCommand('통역 켜줘')).toBe('trans')
+    expect(modeFromCommand('통역 켜 줘')).toBe('trans')
+    expect(modeFromCommand('통역 시작')).toBe('trans')
+    expect(modeFromCommand('통역 시작해줘')).toBe('trans')
+    expect(modeFromCommand('번역 시작해')).toBe('trans')
+    expect(modeFromCommand('통역 모드')).toBe('trans')
+    expect(modeFromCommand('통역 모드로 바꿔줘')).toBe('trans')
+    expect(modeFromCommand('번역해줘')).toBe('trans')
+    expect(modeFromCommand('번역해 줘')).toBe('trans')
+  })
+
+  it('takes a language named in front of the word', () => {
+    expect(modeFromCommand('베트남어 통역')).toBe('trans')
+    expect(modeFromCommand('베트남어 통역 시작')).toBe('trans')
+    expect(modeFromCommand('영어 번역')).toBe('trans')
+    expect(modeFromCommand('일본어 통역 켜줘')).toBe('trans')
+  })
+
+  it('comes back to 비서, which is also how the interpreter is left', () => {
+    expect(modeFromCommand('비서')).toBe('assistant')
+    expect(modeFromCommand('비서로 돌아가')).toBe('assistant')
+  })
+})
+
+describe('stopping the interpreter by voice (1.3.0)', () => {
+  it('takes the short ways out', () => {
+    for (const word of ['그만', '그만해', '그만해요', '중지', '정지', '멈춰', '멈춰줘', '꺼줘', '스톱']) {
+      expect(transStopCommand(word)).toBe(true)
+    }
+  })
+
+  it('takes the interpreter by name', () => {
+    for (const word of ['통역 그만', '통역그만', '통역 꺼', '번역 그만', '번역 꺼']) {
+      expect(transStopCommand(word)).toBe(true)
+    }
+  })
+
+  it('does not eat an ordinary sentence the counterpart said', () => {
+    // The same microphone hears the other person: their sentence must never be
+    // read as the wearer asking to stop.
+    expect(transStopCommand('이거 얼마예요')).toBe(false)
+    expect(transStopCommand('그만큼 비싸요')).toBe(false)
+    expect(transStopCommand('조금만 기다려 주세요')).toBe(false)
+    expect(transStopCommand('')).toBe(false)
   })
 })

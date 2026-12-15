@@ -19,6 +19,18 @@ export const PHOTO_ARM_SECONDS = 120
 export const PHOTO_MAX_ARM_SECONDS = 900
 /** How often the app asks the room whether a photo has arrived. */
 export const PHOTO_POLL_MS = 1500
+
+/**
+ * The countdown on the lens: `2:00` → `1:50` → … (1.3.0). One helper so the
+ * phone's tests and the lens can never disagree about how a remaining time is
+ * written; a wait that has run out reads `0:00`.
+ */
+export function waitCountdown(remainingMs: number): string {
+  const sec = Math.max(0, Math.ceil((Number.isFinite(remainingMs) ? remainingMs : 0) / 1000))
+  const mm = Math.floor(sec / 60)
+  const ss = String(sec % 60).padStart(2, '0')
+  return `${mm}:${ss}`
+}
 export const PHOTO_MIN_TOKEN_LENGTH = 6
 export const PHOTO_MAX_TOKEN_LENGTH = 200
 

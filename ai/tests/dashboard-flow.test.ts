@@ -267,7 +267,7 @@ describe('the idle dashboard on the lens', () => {
     expect(right[2]).toBe('엔비디아 $135.20 ▼1.8% 내 -0.2%')
     expect(right[3]).toBe('코스피 2,480.54 ▼0.7%')
 
-    expect(bridge.status).toBe('[비서]  사진  뉴스  소리 · 시세 · 톡: 말하기 · 두 번 톡: 접기')
+    expect(bridge.status).toBe('[비서] 사진 통역 뉴스 소리 · 시세 · 톡: 말하기 · 두 번 톡: 접기')
     expect(phase()).toBe('idle')
 
     // The phone says the same, with the average price spelled out.
@@ -361,13 +361,15 @@ describe('the idle dashboard on the lens', () => {
   it('draws the slim strip at the top or the bottom, three lines and nothing else', async () => {
     await boot({ dashMode: 'slimTop', dashStocks: STOCK_LIST })
     await waitFor(
-      () => bridge.layout === 'slimTop' && bridge.body.includes('삼성전자') && bridge.body.includes('맑음 28°'),
+      () => bridge.layout === 'slimTop' && bridge.body.includes('삼성전자') && bridge.body.includes('다낭 28°'),
       'the slim strip with its weather',
     )
     let lines = bridge.body.split('\n')
     expect(lines).toHaveLength(3)
     // 1.2.1: the four tabs open the header, then the clock, the sky and rates.
-    expect(lines[0]).toMatch(/^\[비서\] 사진 뉴스 소리 · \d{2}:\d{2} · 다낭 맑음 28° · \$1,325 · 100동 5\.09$/)
+    // 1.3.0: five tabs are wider than four, so the slim strip drops the sky's
+    // word first — the clock, both rates and the tab row all stay.
+    expect(lines[0]).toMatch(/^\[비서\] 사진 통역 뉴스 소리 · \d{2}:\d{2} · 다낭 28° · \$1,325 · 100동 5\.09$/)
     expect(lines[1]).toContain('삼성전자')
     expect(lines[1]).toContain(' · ')
     expect(bridge.status).toBe('')

@@ -2,17 +2,17 @@
   "package_id": "com.gyeongmindamu.evenaivoice",
   "edition": "202601",
   "name": "Even AI Voice",
-  "version": "1.2.4",
+  "version": "1.3.0",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [
     {
       "name": "g2-microphone",
-      "desc": "Listens through the glasses microphone when the wearer taps the temple to ask a question, and for the six-second listen of the 🎵 sound tab."
+      "desc": "Listens through the glasses microphone when the wearer taps the temple to ask a question, for the six-second listen of the 🎵 sound tab, and throughout the 🌐 통역 tab once translation is started."
     },
     {
       "name": "phone-microphone",
-      "desc": "Default: records the question through the phone microphone, which hears the wearer better in a noisy street. The 🎵 sound tab records six seconds of the room the same way."
+      "desc": "Default: records the question through the phone microphone, which hears the wearer better in a noisy street. The 🎵 sound tab records six seconds of the room the same way, and 🌐 통역 listens through the same microphone for as long as translation is running."
     },
     {
       "name": "location",
@@ -20,22 +20,27 @@
     },
     {
       "name": "network",
-      "desc": "Sends the question to Gemini 4 Live, Groq, Deepgram and Gemini; a photo to Gemini or Groq for its explanation; six seconds of sound to Gemini's audio model. Weather is free from Open-Meteo; prices, news, the photo relay room, the last location and notifications come from the wearer's relay.",
+      "desc": "Sends the question to Gemini 4 Live, Groq, Deepgram and Gemini; a photo to Gemini or Groq for its explanation; six seconds of sound to Gemini's audio model; and 🌐 통역 speech to the chosen translation engine (Groq, Deepgram or Gemini 4 Live). Weather is free from Open-Meteo; exchange rates for the won note are free from open.er-api.com; prices, news, the photo relay room, the last location and notifications come from the wearer's relay.",
       "whitelist": [
-        "https://api.groq.com",
         "https://api.deepgram.com",
-        "https://generativelanguage.googleapis.com",
+        "https://api.groq.com",
+        "https://api.mymemory.translated.net",
         "https://api.open-meteo.com",
+        "https://generativelanguage.googleapis.com",
         "https://geocoding-api.open-meteo.com",
         "https://nominatim.openstreetmap.org",
+        "https://open.er-api.com",
+        "https://translate.googleapis.com",
         "https://trigger.macrodroid.com",
         "https://txdenton.vercel.app",
+        "wss://api.deepgram.com",
         "wss://generativelanguage.googleapis.com"
       ]
     }
   ],
   "supported_languages": [
     "en",
-    "ko"
+    "ko",
+    "vi"
   ]
 }

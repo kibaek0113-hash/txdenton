@@ -97,6 +97,9 @@ function mount(overrides: Partial<Settings> = {}) {
     onNewsRead: vi.fn(),
     onNewsPick: vi.fn(),
     onSound: vi.fn(),
+    onTransToggle: vi.fn(),
+    onTransPause: vi.fn(),
+    onTransClear: vi.fn(),
   }
   mountUi(settings, true, handlers)
   return { settings, handlers }

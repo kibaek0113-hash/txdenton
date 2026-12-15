@@ -6,9 +6,10 @@
 | 앱 | 하는 일 | 앱 주소 | 설치 파일 |
 | --- | --- | --- | --- |
 | **AI Lens Guide** (AI 카메라 도슨트) | 사진을 찍으면 렌즈에 요약, 이어폰에 해설 — 작품·명소·상품·문제·문서 | <https://kibaek0113-hash.github.io/txdenton/guide/> | <https://kibaek0113-hash.github.io/txdenton/guide/ai-lens-guide.ehpk> |
-| **Even AI Voice** (올인원 비서, **1.2.4**) | 안경 다리를 톡 누르고 물으면 렌즈에 짧은 답, 이어폰으로 읽어 줌 | <https://kibaek0113-hash.github.io/txdenton/ai/> | <https://kibaek0113-hash.github.io/txdenton/ai/even-ai-voice.ehpk> |
+| **Even AI Voice** (올인원 비서, **1.3.0**) | 안경 다리를 톡 누르고 물으면 렌즈에 짧은 답, 이어폰으로 읽어 줌. 1.3.0에서 번역 앱(VN Only Trans)을 통합 | <https://kibaek0113-hash.github.io/txdenton/ai/> | <https://kibaek0113-hash.github.io/txdenton/ai/even-ai-voice.ehpk> |
 | ↳ 🎙️ **비서** 탭 | 대화·날씨·맛집·환율·주식 대쉬보드·**내 종목 시세 답변(1.2.3)**·알림·길찾기·Gemini 4 Live(1.1.4) | — | — |
 | ↳ 📷 **사진** 탭 | “이거 뭐야” 하면 사진 중계 대기가 자동으로 켜지고, 사진이 오면 그 질문으로 해설·번역 · 카메라 앱이 앱을 꺼도 사진·질문을 되살림(1.2.4) | — | — |
+| ↳ 🌐 **통역** 탭 | “통역” 한마디로 시작 — 상대 말을 안경에 원문+한국어 자막으로(베트남어 기본, 30개 언어 · Groq/Deepgram/Gemini 4 Live · 대화/방송 · 원화 환산 · 두 번 톡이나 “그만”으로 종료) (1.3.0) | — | — |
 | ↳ 📰 **뉴스** 탭 | 중계 서버의 `action=news`로 주요 속보·경제·IT·사회 헤드라인 5개 → 안경 표시·톡으로 분류 전환·이어폰 낭독 | — | — |
 | ↳ 🎵 **소리** 탭 | 주변 음악·외국어를 6초 듣고 Gemini 오디오(없으면 Groq Whisper)로 곡명·언어·뜻 | — | — |
 | **Even News** (한국어 뉴스) | 안경에 오늘의 헤드라인 5줄 — 쓸기로 고르고 톡으로 열면 제목+핵심 3줄, 두 번 톡이면 읽어 줌 | <https://kibaek0113-hash.github.io/txdenton/news/> | <https://kibaek0113-hash.github.io/txdenton/news/even-news.ehpk> |

@@ -469,7 +469,7 @@ describe('Gemini 4 Live (1.1.4)', () => {
     expect(document.querySelector('#ask-note')?.textContent).toContain('Groq·Gemini')
     expect(ask).not.toHaveBeenCalled()
     // The lens says what to do, not a frozen "듣는 중".
-    expect(bridge.body).toContain('휴대폰 화면')
+    expect(bridge.body).toContain('폰 화면')
   })
 
   it('answers the words it heard when the live answer itself fails', async () => {

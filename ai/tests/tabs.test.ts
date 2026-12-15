@@ -321,6 +321,12 @@ describe('one app, four tabs', () => {
     // A second tap keeps cycling, even from 📷 where a tap would otherwise wait
     // for the camera: the wearer asked for tap = 모드 전환.
     tap()
+    // 1.3.0: the row is five tabs long, so 📷 is followed by 🌐 — arriving by a
+    // cycle only shows the interpreter's invitation (it does not open the
+    // microphone; that is what the tab press or “통역” is for).
+    await until(() => document.querySelector('#mode-tabs .tab[data-mode="trans"]')?.getAttribute('aria-selected') === 'true', 'the trans tab')
+    expect(bridge.status).toContain('통역')
+    tap()
     await until(() => document.querySelector('#mode-tabs .tab[data-mode="news"]')?.getAttribute('aria-selected') === 'true', 'the news tab')
     expect(bridge.status).toContain('뉴스')
   })
@@ -359,13 +365,14 @@ describe('one app, four tabs', () => {
     const tags: [string, string][] = [
       ['assistant', '비서'],
       ['photo', '사진'],
+      ['trans', '통역'],
       ['news', '뉴스'],
       ['sound', '소리'],
     ]
     for (const [mode, tag] of tags) {
       tab(mode)?.click()
       await until(() => bridge.status.includes(`[${tag}]`), `the ${mode} bar`)
-      for (const word of ['비서', '사진', '뉴스', '소리']) expect(bridge.status).toContain(word)
+      for (const word of ['비서', '사진', '통역', '뉴스', '소리']) expect(bridge.status).toContain(word)
       // Exactly one bracket pair: the open tab, wherever it sits in the row.
       expect(bridge.status.split('[')).toHaveLength(2)
     }
@@ -375,13 +382,13 @@ describe('one app, four tabs', () => {
     await boot({ tap: 'modes' })
     tap()
     await until(() => bridge.body.includes('무엇이든 찍어 보세요'), 'the camera invitation')
-    expect(bridge.status).toBe('비서  [사진]  뉴스  소리')
+    expect(bridge.status).toBe('비서 [사진] 통역 뉴스 소리')
     // The lens says how to run the tab and, just as important, how to leave it.
     expect(bridge.body).toContain('톡: 다음 탭 · 두 번 톡: 나가기')
 
     doubleTap()
     await until(() => selected('assistant'), 'home on the phone')
-    expect(bridge.status).toBe('[비서]  사진  뉴스  소리')
+    expect(bridge.status).toBe('[비서] 사진 통역 뉴스 소리')
     expect(bridge.body).toContain('안경 다리를 톡')
     // And not stuck: a tap starts asking again from home.
     expect(bridge.layout).toBe('page')
@@ -402,7 +409,7 @@ describe('one app, four tabs', () => {
     // Second two taps: out, back to 비서.
     doubleTap()
     await until(() => selected('assistant'), 'home')
-    expect(bridge.status).toBe('[비서]  사진  뉴스  소리')
+    expect(bridge.status).toBe('[비서] 사진 통역 뉴스 소리')
   })
 
   it('opens a tab by voice from another tab, and comes home the same way', async () => {
@@ -417,7 +424,7 @@ describe('one app, four tabs', () => {
 
     askTyped('비서로 돌아가')
     await until(() => selected('assistant'), 'home by voice')
-    expect(bridge.status).toBe('[비서]  사진  뉴스  소리')
+    expect(bridge.status).toBe('[비서] 사진 통역 뉴스 소리')
   })
 
   it('leaves an answer behind when the wearer names a tab out loud', async () => {
@@ -428,7 +435,7 @@ describe('one app, four tabs', () => {
 
     askTyped('사진')
     await until(() => bridge.body.includes('무엇이든 찍어 보세요'), 'the camera invitation at once')
-    expect(bridge.status).toBe('비서  [사진]  뉴스  소리')
+    expect(bridge.status).toBe('비서 [사진] 통역 뉴스 소리')
     // The answer itself is untouched on the phone.
     expect(answerVisible()).toBe(true)
   })
@@ -559,7 +566,7 @@ describe('one app, four tabs', () => {
     await until(() => bridge.body.includes('1. 삼성전자'), 'the first headlines')
     doubleTap()
     await until(() => selected('assistant'), 'home')
-    expect(bridge.status).toBe('[비서]  사진  뉴스  소리')
+    expect(bridge.status).toBe('[비서] 사진 통역 뉴스 소리')
     expect(bridge.body).toContain('안경 다리를 톡')
   })
 

@@ -44,6 +44,9 @@ import {
 } from './stocks'
 import { clampTtsRate, hasKoreanVoice, speechAvailable, NO_TTS_TEXT, type TtsTestResult } from './tts'
 import { DEFAULT_SETTINGS, normalizeRelayUrl, type Settings } from './settings'
+import { LANGUAGE_GROUPS, LANGUAGES } from './trans/languages'
+import { isTransEngine } from './trans/settings'
+import type { TransLine } from './trans/session'
 import { normalizeWebhookUrl } from './webhook'
 
 export type StatusKind = 'idle' | 'busy' | 'ok' | 'error'
@@ -95,6 +98,12 @@ export interface UiHandlers {
   onNewsPick: (index: number) => void
   /** 🎵 Listen to the room for six seconds. */
   onSound: () => void
+  /** 🌐 통역 시작 / 그만. */
+  onTransToggle: () => void
+  /** ⏸ 멈춤 / ▶ 다시 (the same as one temple tap in 통역). */
+  onTransPause: () => void
+  /** 🧹 통역 기록 지우기 (the phone's list only). */
+  onTransClear: () => void
 }
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T
@@ -285,6 +294,44 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
   // 🎵 소리
   $('#sound-btn').addEventListener('click', () => handlers.onSound())
 
+  // 🌐 통역 (1.3.0): the button starts or ends the session, the selects are the
+  // wearer's own choices and save as they change (a phone is typed on, not
+  // saved from).
+  fillTransLangs()
+  $('#trans-btn').addEventListener('click', () => handlers.onTransToggle())
+  $('#trans-pause-btn').addEventListener('click', () => handlers.onTransPause())
+  $('#trans-clear-btn').addEventListener('click', () => handlers.onTransClear())
+  $<HTMLSelectElement>('#set-trans-lang').addEventListener('change', (e) => {
+    const transLang = (e.target as HTMLSelectElement).value
+    current = { ...current, transLang }
+    handlers.onPrefs({ transLang })
+  })
+  $<HTMLSelectElement>('#set-trans-engine').addEventListener('change', (e) => {
+    const value = (e.target as HTMLSelectElement).value
+    const transEngine = isTransEngine(value) ? value : 'groq'
+    current = { ...current, transEngine }
+    handlers.onPrefs({ transEngine })
+  })
+  $<HTMLSelectElement>('#set-trans-scene').addEventListener('change', (e) => {
+    const transScene = (e.target as HTMLSelectElement).value === 'broadcast' ? 'broadcast' : 'conversation'
+    current = { ...current, transScene }
+    handlers.onPrefs({ transScene })
+  })
+  ;[
+    ['#set-trans-bilingual', 'transBilingual'],
+    ['#set-trans-krw', 'transKrw'],
+    ['#set-trans-both', 'transBoth'],
+    ['#set-trans-tts', 'transTts'],
+  ].forEach(([sel, key]) => {
+    const box = document.querySelector<HTMLInputElement>(sel)
+    if (!box) return
+    box.addEventListener('change', () => {
+      const on = box.checked
+      current = { ...current, [key]: on }
+      handlers.onPrefs({ [key]: on } as Partial<Settings>)
+    })
+  })
+
   document.querySelectorAll<HTMLButtonElement>('.key-toggle').forEach((btn) =>
     btn.addEventListener('click', () => {
       const input = document.getElementById(btn.dataset.for ?? '') as HTMLInputElement | null
@@ -458,6 +505,7 @@ function fillForm(s: Settings): void {
   syncPhotoSecret(s)
   setNewsCat(s.newsCat)
   setDashNote(s.dashMode === 'off' ? '대기 화면을 비워 둬요.' : '')
+  syncTransControls(s)
 }
 
 /** Reflects settings that another part of the app changed (load, save, model swap). */
@@ -1333,4 +1381,149 @@ async function copyInput(selector: string, note: (text: string, kind?: 'ok' | 'e
 export function modeHint(mode: Mode): string {
   const info = modeInfo(mode)
   return `${info.tab} · ${info.hint}`
+}
+
+// ── 🌐 통역 (1.3.0) ─────────────────────────────────────────────────────────
+
+/** The languages the interpreter can listen to, grouped as the catalog has them. */
+function fillTransLangs(): void {
+  const select = document.getElementById('set-trans-lang') as HTMLSelectElement | null
+  if (!select) return
+  const frag = document.createDocumentFragment()
+  for (const group of LANGUAGE_GROUPS) {
+    const box = document.createElement('optgroup')
+    box.label = group.label
+    for (const code of group.codes) {
+      const entry = LANGUAGES.find((l) => l.code === code)
+      if (!entry) continue
+      const option = document.createElement('option')
+      option.value = entry.code
+      option.textContent = entry.nameKo
+      box.append(option)
+    }
+    frag.append(box)
+  }
+  select.replaceChildren(frag)
+}
+
+/** Keeps the 통역 card's switches in step with the saved settings. */
+export function syncTransControls(s: Settings): void {
+  const lang = document.getElementById('set-trans-lang') as HTMLSelectElement | null
+  if (lang) lang.value = s.transLang
+  const engine = document.getElementById('set-trans-engine') as HTMLSelectElement | null
+  if (engine) engine.value = s.transEngine
+  const scene = document.getElementById('set-trans-scene') as HTMLSelectElement | null
+  if (scene) scene.value = s.transScene
+  const boxes: [string, boolean][] = [
+    ['#set-trans-bilingual', s.transBilingual],
+    ['#set-trans-krw', s.transKrw],
+    ['#set-trans-both', s.transBoth],
+    ['#set-trans-tts', s.transTts],
+  ]
+  for (const [sel, on] of boxes) {
+    const box = document.querySelector<HTMLInputElement>(sel)
+    if (box) box.checked = on
+  }
+}
+
+/** The big button and the two under it, in one place. */
+export function setTransState(state: 'idle' | 'listening' | 'paused', sub?: string): void {
+  const btn = document.getElementById('trans-btn') as HTMLButtonElement | null
+  const label = document.getElementById('trans-label')
+  const small = document.getElementById('trans-sub')
+  const stateTag = document.getElementById('trans-state')
+  const pause = document.getElementById('trans-pause-btn') as HTMLButtonElement | null
+  if (!btn || !label || !small) return
+  btn.dataset.state = state
+  if (pause) {
+    pause.disabled = state === 'idle'
+    pause.textContent = state === 'paused' ? '▶ 다시' : '⏸ 멈춤'
+  }
+  if (state === 'listening') {
+    label.textContent = '통역 그만'
+    small.textContent = sub ?? '듣고 있어요 · 톡: 멈춤 · 두 번 톡: 나가기'
+  } else if (state === 'paused') {
+    label.textContent = '통역 그만'
+    small.textContent = sub ?? '잠깐 멈췄어요 · 톡: 다시'
+  } else {
+    label.textContent = '통역 시작'
+    small.textContent = sub ?? '상대가 말하면 안경에 한국어로 떠요'
+  }
+  if (stateTag) {
+    stateTag.textContent = state === 'listening' ? '듣는 중' : state === 'paused' ? '멈춤' : '꺼짐'
+    stateTag.dataset.kind = state === 'listening' ? 'ok' : ''
+  }
+}
+
+/** The line under the 통역 card's buttons. */
+export function setTransNote(text: string, kind?: 'ok' | 'error'): void {
+  const el = document.getElementById('trans-note')
+  if (!el) return
+  el.textContent = text
+  el.dataset.kind = kind ?? ''
+}
+
+/**
+ * The conversation as the phone shows it, newest last: who said it, what was
+ * said in its own script, and the Korean under it (with the won note when the
+ * wearer keeps that switch on).
+ */
+export function showTransLines(lines: readonly TransLine[]): void {
+  const box = document.getElementById('trans-list')
+  if (!box) return
+  if (!lines.length) {
+    box.replaceChildren(paragraph('아직 들은 말이 없어요. “통역 시작”을 누르고 상대에게 말을 걸어 보세요.'))
+    return
+  }
+  const frag = document.createDocumentFragment()
+  for (const line of lines.slice(-40)) {
+    const row = document.createElement('div')
+    row.className = 'trans-row'
+    row.dataset.lang = line.lang
+    if (line.live) row.dataset.live = 'true'
+    const who = document.createElement('small')
+    who.className = 'trans-who'
+    who.textContent = line.who
+    const original = document.createElement('p')
+    original.className = 'trans-original'
+    original.textContent = line.original
+    const ko = document.createElement('p')
+    ko.className = 'trans-ko'
+    ko.textContent = line.translation ? (line.krw || line.translation) : '…'
+    row.append(who, original, ko)
+    frag.append(row)
+  }
+  box.replaceChildren(frag)
+  box.scrollTop = box.scrollHeight
+}
+
+// ── 🔗 안경 연결 표시 (1.3.0) ──────────────────────────────────────────────
+export type GlassesLink = 'connecting' | 'connected' | 'disconnected' | 'preview'
+
+const LINK_TEXT: Record<GlassesLink, string> = {
+  connecting: '연결 중…',
+  connected: '안경 연결됨',
+  disconnected: '안경 끊김',
+  preview: '미리보기',
+}
+
+/**
+ * The small badge in the header: whether the Even app's bridge is answering.
+ * It is the first thing the wearer looks at when the lens stays dark — the app
+ * itself cannot see the glasses, only the bridge's answers.
+ */
+export function setGlassesLink(state: GlassesLink): void {
+  const badge = document.getElementById('glasses-link')
+  const text = document.getElementById('glasses-link-text')
+  if (!badge) return
+  badge.dataset.state = state
+  if (text) text.textContent = LINK_TEXT[state]
+  badge.title =
+    state === 'connected'
+      ? '안경(Even Hub)이 연결돼 있어요.'
+      : state === 'connecting'
+        ? '안경 연결을 확인하는 중이에요.'
+        : state === 'preview'
+          ? '브라우저 미리보기예요 — 실제 안경 대신 렌즈 미리보기에 그려요.'
+          : '안경과 연결이 끊겼어요. 안경을 다시 연결한 뒤 앱을 다시 열어 주세요.'
 }
