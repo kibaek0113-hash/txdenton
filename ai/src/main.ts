@@ -471,6 +471,16 @@ let pendingPhotoCheckLater: ReturnType<typeof setTimeout> | null = null
 let pendingPhotoCheckSeq = 0
 /** A poll left hanging by a suspended WebView must not block the next one. */
 const PHOTO_POLL_STALE_MS = 6000
+/**
+ * Coming back on screen starts a fresh poll this soon even if the one the
+ * Camera app interrupted is still hanging (1.4.2): the wearer is standing with
+ * the photo taken, and six seconds of a dead request is six seconds of nothing.
+ */
+const PHOTO_RETURN_BYPASS_MS = 1000
+/** Counts the polls, so a hung one that ends late cannot free a newer lock. */
+let photoPollSeq = 0
+/** A return poll that had to wait for the in-flight lock to age (1.4.2). */
+let photoReturnLater: ReturnType<typeof setTimeout> | null = null
 
 // 🎵 One six-second listen to the room.
 let soundRecorder: Recorder | null = null
@@ -1604,6 +1614,8 @@ async function stopPhotoWait(note?: string): Promise<void> {
   stopPhotoCountdown()
   photoDeadline = 0
   photoPolling = false
+  if (photoReturnLater) clearTimeout(photoReturnLater)
+  photoReturnLater = null
   ui.setPhotoWaiting(false)
   if (wasOpen) void disarmPhotoWait(settings.relayUrl, photoTokenOf(settings))
   if (note) {
@@ -1613,12 +1625,32 @@ async function stopPhotoWait(note?: string): Promise<void> {
   if (idleNow() && phase === 'idle') await restoreIdleLens()
 }
 
-/** One look at the room: is a photo waiting, and is the window still open? */
-async function pollPhotoOnce(): Promise<void> {
+/**
+ * One look at the room: is a photo waiting, and is the window still open?
+ *
+ * `force` is the return trip (1.4.2). Android keeps the document “visible” while
+ * the Camera app is in front, so the poll that was out when the camera opened
+ * may still be hanging when the photo is taken. Without it that dead request
+ * held the lock for six seconds — the wearer came back with the photo and the
+ * lens kept saying “(대기 중)”. A return poll goes out after one second instead,
+ * and only if that second has not passed yet does it wait for it.
+ */
+async function pollPhotoOnce(opts: { force?: boolean } = {}): Promise<void> {
   if (!photoTimer || busy || phase !== 'idle') return
-  if (photoPolling && Date.now() - photoPollStartedAt < PHOTO_POLL_STALE_MS) return
+  const now = Date.now()
+  const staleMs = opts.force ? PHOTO_RETURN_BYPASS_MS : PHOTO_POLL_STALE_MS
+  if (photoPolling && now - photoPollStartedAt < staleMs) {
+    if (opts.force && !photoReturnLater) {
+      photoReturnLater = setTimeout(() => {
+        photoReturnLater = null
+        void pollPhotoOnce({ force: true })
+      }, Math.max(0, staleMs - (now - photoPollStartedAt)))
+    }
+    return
+  }
+  const mine = ++photoPollSeq
   photoPolling = true
-  photoPollStartedAt = Date.now()
+  photoPollStartedAt = now
   try {
     const token = photoTokenOf(settings)
     const status = await pollPhotoRoom(settings.relayUrl, token)
@@ -1658,7 +1690,8 @@ async function pollPhotoOnce(): Promise<void> {
     }
     await paintPhotoWait()
   } finally {
-    photoPolling = false
+    // A hung poll that ends after a newer one started must not free its lock.
+    if (photoPollSeq === mine) photoPolling = false
   }
 }
 
@@ -2813,7 +2846,7 @@ glasses.onInput((input) => {
     // Back on screen: prices may be minutes old, a photo may have landed and a
     // notification may be waiting, so all three are asked for now.
     clearPopup()
-    if (photoTimer) void pollPhotoOnce()
+    if (photoTimer) void pollPhotoOnce({ force: true })
     else {
       if (idleNow()) void restoreIdleLens()
       // 1.2.4: coming back is also when a photo taken while this app was stopped
@@ -3102,6 +3135,16 @@ setInterval(() => {
   void refreshDashboard()
 }, DASHBOARD_REFRESH_MS)
 
+// Coming back on screen (1.4.2): one look at the relay room that a photo may
+// have landed in, however the return arrives. While a photo wait is open the
+// look is `pollPhotoOnce` — the one that owns the room and can explain what it
+// finds; otherwise it is the startup/return look, which is also what finds a
+// photo taken after Android killed this WebView (1.2.4).
+function lookForPhotoOnReturn(): void {
+  if (photoTimer) void pollPhotoOnce({ force: true })
+  else void checkPendingRelayPhoto()
+}
+
 // Leaving the screen keeps the app open in the Even app: stop asking for
 // notifications it cannot show, and start again when it comes back.
 document.addEventListener('visibilitychange', () => {
@@ -3110,15 +3153,18 @@ document.addEventListener('visibilitychange', () => {
   void pollNotifyNow()
   // A photo may have landed while the phone was away (the relay room survives
   // the screen being locked — that is the point of it).
-  if (photoTimer) void pollPhotoOnce()
-  // 1.2.4: and if this WebView was killed by the Camera app, nothing is holding
-  // the timer that used to watch the room. One look gets the photo out.
-  else void checkPendingRelayPhoto()
+  lookForPhotoOnReturn()
 })
 
 // Android can keep the document “visible” while another app is in front, so a
-// focus that comes back is the same signal (1.2.4). checkPendingRelayPhoto()
-// throttles itself, so a burst of focus events is still one look at the room.
+// focus that comes back is the same signal (1.2.4). Until 1.4.2 this asked only
+// for the pending look, which refuses to run while `photoTimer` is watching the
+// room — so coming back from the Camera app with the photo already in the room
+// did nothing until the next tick. A burst of focus events is still one look:
+// `pollPhotoOnce` keeps one request out at a time, and the pending look
+// throttles itself.
 if (typeof window !== 'undefined') {
-  window.addEventListener('focus', () => void checkPendingRelayPhoto())
+  window.addEventListener('focus', lookForPhotoOnReturn)
+  // A WebView restored from the back/forward cache fires no visibilitychange.
+  window.addEventListener('pageshow', lookForPhotoOnReturn)
 }
