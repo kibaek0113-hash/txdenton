@@ -296,6 +296,35 @@ describe('LocationMonitor — MacroDroid 위치 폴백', () => {
     expect(fetches).toBe(before + 1)
   })
 
+  it('refresh 는 중계 응답이 끝난 뒤에야 좌표로 resolve 한다', async () => {
+    const t = makeTelemetry()
+    let answer: (r: Response) => void = () => undefined
+    const monitor = new LocationMonitor({
+      relayUrl: RELAY,
+      token: TOKEN,
+      geolocation: null,
+      fetchImpl: () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve
+        }),
+      setIntervalFn: t.setIntervalFn,
+      clearIntervalFn: t.clearIntervalFn,
+      onFix: () => undefined,
+    })
+    const pending = monitor.refresh()
+    let settled = false
+    void pending.then(() => {
+      settled = true
+    })
+    await flush()
+    // 중계가 답하기 전에는 끝나지 않는다 — 부르는 쪽이 옛 좌표로 그리면 안 된다.
+    expect(settled).toBe(false)
+    answer(fakeResponse(relayBody()))
+    const fix = await pending
+    expect(fix?.source).toBe('relay')
+    expect(fix?.lat).toBe(16.0684)
+  })
+
   it('같은 자리 같은 시각은 두 번 알리지 않는다', async () => {
     const t = makeTelemetry()
     const fixes: GeoFix[] = []

@@ -55,6 +55,9 @@ function jsonResponse(body: unknown): Response {
   return { ok: true, json: async () => body } as Response
 }
 
+/** 차랑 경로 응답을 잠갔다 풀어 주는 문(모드 전환 중간 상태를 보려고). */
+let osrmGate: Promise<void> | null = null
+
 beforeAll(async () => {
   const html = readFileSync(resolve(__dirname, '../index.html'), 'utf8')
   const body = html.slice(html.indexOf('<body>') + 6, html.indexOf('</body>'))
@@ -79,7 +82,10 @@ beforeAll(async () => {
     const url = String(input)
     if (url.includes('photon.komoot.io')) return jsonResponse(PHOTON)
     if (url.includes('nominatim.openstreetmap.org')) return jsonResponse([])
-    if (url.includes('router.project-osrm.org')) return jsonResponse(OSRM)
+    if (url.includes('router.project-osrm.org')) {
+      if (osrmGate) await osrmGate
+      return jsonResponse(OSRM)
+    }
     return { ok: false, json: async () => ({}) } as Response
   }) as typeof fetch
 
@@ -120,7 +126,12 @@ describe('Even Navi 폰 화면', () => {
     const steps = document.querySelectorAll('#steps li')
     expect(steps.length).toBe(4)
     expect(text('#steps li:nth-child(2) .txt')).toContain('좌회전')
-    expect(document.querySelectorAll('#map-links a').length).toBe(3)
+    // 구글지도는 https 링크 그대로, 카카오·네이버는 주소 복사 버튼이다.
+    const links = document.querySelectorAll('#map-links a')
+    expect(links.length).toBe(1)
+    expect(links[0].getAttribute('href')).toContain('google.com/maps')
+    expect(links[0].getAttribute('target')).toBe('_blank')
+    expect(document.querySelectorAll('#map-links .btn.copy').length).toBe(2)
   }, 15_000)
 
   it('안경에 첫 구간이 뜬다', () => {
@@ -163,5 +174,51 @@ describe('Even Navi 폰 화면', () => {
     link.dispatchEvent(new Event('input', { bubbles: true }))
     expect(text('#macro-url')).toContain('lat=[last_loc_lat]')
     expect(text('#macro-url')).toContain('token=abc123def456ghi789jkl012')
+  })
+
+  it('카카오맵·네이버지도는 앱을 부르지 않고 주소만 복사한다', async () => {
+    const copied: string[] = []
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (t: string) => void copied.push(t) },
+    })
+
+    const kakao = document.querySelector('#map-links .btn.copy[data-map="kakao"]') as HTMLButtonElement
+    expect(kakao).toBeTruthy()
+    kakao.click()
+    await new Promise((r) => setTimeout(r, 60))
+    expect(copied[0]).toContain('map.kakao.com')
+    expect(text('#map-note')).toContain('카카오맵 주소를 복사했습니다')
+    // intent:// 로 넘어가는 링크(a) 를 두지 않는다 — Even WebView 가 오류 화면으로 덮인다.
+    expect(document.querySelectorAll('#map-links a').length).toBe(1)
+
+    const naver = document.querySelector('#map-links .btn.copy[data-map="naver"]') as HTMLButtonElement
+    naver.click()
+    await new Promise((r) => setTimeout(r, 60))
+    expect(copied[1]).toContain('map.naver.com')
+    expect(text('#map-note')).toContain('네이버지도 주소를 복사했습니다')
+  })
+
+  it('모드를 바꾸면 새 경로가 오기 전에 옛 경로 카드가 비워진다', async () => {
+    let release: () => void = () => undefined
+    osrmGate = new Promise<void>((r) => {
+      release = r
+    })
+    ;(document.querySelector('.seg-btn[data-mode="driving"]') as HTMLButtonElement).click()
+    await new Promise((r) => setTimeout(r, 80))
+
+    expect(text('#route-title')).toBe('Chợ Hàn')
+    expect(text('#route-meta')).toContain('경로를 다시 계산하는 중')
+    expect(document.querySelectorAll('#steps li.pending').length).toBe(1)
+    expect(text('#steps')).not.toContain('Nguyen Van Linh')
+    // 지도 버튼도 새 모드(차랑) 주소로 바로 바뀐다.
+    expect(document.querySelector('#map-links a')?.getAttribute('href')).toContain('travelmode=driving')
+
+    release()
+    osrmGate = null
+    await new Promise((r) => setTimeout(r, 400))
+    expect(text('#route-meta')).toContain('차량')
+    expect(document.querySelectorAll('#steps li').length).toBe(4)
+    expect(text('#steps li:nth-child(2) .txt')).toContain('좌회전')
   })
 })

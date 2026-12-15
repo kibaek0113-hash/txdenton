@@ -260,10 +260,44 @@ export class LocationMonitor {
     }
   }
 
-  /** 손으로 한 번 갱신(톡). GPS 와 중계를 모두 다시 읽는다. */
-  refresh(): void {
-    this.getCurrent()
-    void this.pollRelay(true)
+  /**
+   * 손으로 한 번 갱신(톡). GPS 와 중계를 모두 다시 읽고, **둘 다 끝난 뒤** 지금
+   * 좌표를 돌려준다 — 부르는 쪽이 응답 전에 옛 좌표로 그리지 않게 하기 위해서다.
+   */
+  async refresh(): Promise<GeoFix | null> {
+    await Promise.all([this.getCurrentOnce(), this.pollRelay(true)])
+    return this.best()
+  }
+
+  /** getCurrentPosition 은 콜백이 안 올 수도 있어 한 번만 기다리는 Promise 로 감싼다. */
+  private getCurrentOnce(): Promise<void> {
+    if (!this.geo) return Promise.resolve()
+    const geo = this.geo
+    return new Promise<void>((resolve) => {
+      let done = false
+      let timer: ReturnType<typeof setTimeout> | null = null
+      const finish = () => {
+        if (done) return
+        done = true
+        if (timer) clearTimeout(timer)
+        resolve()
+      }
+      timer = setTimeout(finish, GPS_TIMEOUT_MS + 500)
+      // node 테스트에서는 이 타이머가 프로세스를 붙잡지 않게 한다.
+      ;(timer as unknown as { unref?: () => void }).unref?.()
+      try {
+        geo.getCurrentPosition(
+          (position) => {
+            this.acceptGps(fixFromPosition(position, this.now()))
+            finish()
+          },
+          () => finish(),
+          { enableHighAccuracy: true, maximumAge: 5000, timeout: GPS_TIMEOUT_MS },
+        )
+      } catch {
+        finish()
+      }
+    })
   }
 
   private getCurrent(): void {

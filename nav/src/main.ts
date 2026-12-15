@@ -1,4 +1,4 @@
-// Even Navi 1.0.0 의 두뇌: 위치 · 목적지 · 경로 · 안경 HUD · 이어폰 안내.
+// Even Navi 1.0.1 의 두뇌: 위치 · 목적지 · 경로 · 안경 HUD · 이어폰 안내.
 //
 //   위치(GPS + MacroDroid 중계)
 //        │ 12초마다 / 걸을 때마다
@@ -44,6 +44,7 @@ import { PlaceStore, parseLastFix, saveLastFix, LAST_FIX_KEY, type SavedPlace } 
 import * as ui from './ui'
 import { normalizeWebhookUrl, sendSpeech, sendStopWebhook } from './webhook'
 import { speak, speechAvailable, stopSpeaking } from './tts'
+import { ageText } from './geo'
 
 const glasses = await connectGlasses()
 
@@ -110,6 +111,12 @@ let destination: SavedPlace | null = null
 let searching = false
 /** 목적지는 골랐는데 위치가 없어 경로를 못 만든 상태 — 첫 좌표가 오면 한 번 더 시도한다. */
 let awaitingRoute = false
+/** 경로를 받는 중 — 안경에는 옛 경로 대신 이 사실을 적는다. */
+let routePending = false
+/** 새 요청이 옛 응답에 지지 않게 하는 번호(모드를 빠르게 바꿀 때). */
+let routeSeq = 0
+/** 위치를 새로 읽는 중인가(톡 연타로 요청이 쌓이지 않게). */
+let refreshing = false
 let firstFix = true
 
 const PAINT_MIN_GAP_MS = 800
@@ -131,6 +138,7 @@ function hudInput(): HudInput {
     destination: route?.destination.name ?? destination?.name ?? '',
     mode,
     hasRoute: !!route,
+    ...(routePending ? { routePending: true } : {}),
     navigating,
     arrived,
     remaining: rem,
@@ -291,6 +299,7 @@ function toSaved(place: SavedPlace): SavedPlace {
 }
 
 async function chooseDestination(place: SavedPlace): Promise<void> {
+  const seq = ++routeSeq
   destination = toSaved(place)
   ui.showSearchNote(`${place.name} — 경로를 만드는 중…`)
   ui.setStatus('busy', '경로 만드는 중…')
@@ -298,13 +307,21 @@ async function chooseDestination(place: SavedPlace): Promise<void> {
   arrived = false
   preview = null
   announcedAt = -1
+  route = null
+  progress = initialProgress()
+  awaitingRoute = false
+  routePending = true
   const saved = toSaved(place)
-  ui.setPlaces({ favorites: store.favoriteList, recent: await store.addRecent(saved) })
-
+  // 새 경로를 계산하는 동안 옛 카드(도보 42km · 8시간 46분)를 지운다.
   const links = mapLinks(saved, fix, settings.mode)
+  ui.beginRoute(saved, links, '경로를 다시 계산하는 중…')
+  void paint(true)
+  ui.setPlaces({ favorites: store.favoriteList, recent: await store.addRecent(saved) })
+  // 그사이 모드를 또 바꿔 더 새 요청이 생겼으면 이 요청의 결과는 버린다.
+  if (seq !== routeSeq) return
+
   if (!fix) {
-    route = null
-    progress = initialProgress()
+    routePending = false
     awaitingRoute = true
     ui.showDestination(saved, links)
     ui.showSearchNote('위치를 아직 받지 못해 경로를 만들 수 없습니다. 지도 앱 버튼으로 열거나 위치를 갱신해 주세요.', 'error')
@@ -314,6 +331,8 @@ async function chooseDestination(place: SavedPlace): Promise<void> {
   }
 
   const built = await buildRoute(saved, fix)
+  if (seq !== routeSeq) return
+  routePending = false
   if (!built) {
     route = null
     progress = initialProgress()
@@ -360,6 +379,44 @@ async function getJson(url: string): Promise<unknown> {
   }
 }
 
+// ── 위치 갱신 ───────────────────────────────────────────────────────────
+/**
+ * 위치를 한 번 새로 읽고 **끝난 뒤에** 화면·안경을 맞춘다.
+ *
+ * 1.0.0 의 톡 처리는 refresh() 를 걸어 두고 콜백을 기다리지 않은 채 옛 좌표로
+ * 곧바로 그렸다(실기기 확인). 이제 중계 응답이 올 때까지 기다려 새 좌표를 받은
+ * 다음, 갱신 결과를 폰 화면과 안경에 그대로 적는다.
+ */
+async function refreshHere(): Promise<GeoFix | null> {
+  if (refreshing) return fix
+  refreshing = true
+  const before = fix
+  ui.setStatus('busy', '위치 갱신 중…')
+  if (!fix) ui.showHere(null, '위치를 새로 읽는 중…')
+  try {
+    const next = monitor ? await monitor.refresh() : null
+    const now = Date.now()
+    const got = next && (!before || next.updatedAt > before.updatedAt) ? next : fix
+    if (!got) {
+      ui.showHere(null, '위치를 받지 못했습니다. 폰 GPS 를 켜거나 설정에 MacroDroid 위치를 넣어 주세요.')
+      ui.setStatus('error', '위치 없음')
+      return null
+    }
+    ui.showHere(got)
+    if (isFresh(got, now)) {
+      const source = got.source === 'gps' ? 'GPS' : '중계'
+      const changed = !before || got.updatedAt > before.updatedAt
+      ui.setStatus('ok', `위치 ${changed ? '갱신됨' : '그대로'} · ${source} · ${ageText(now - got.updatedAt)}`)
+    } else {
+      ui.setStatus('error', `위치가 오래됐습니다 · ${ageText(now - got.updatedAt)}`)
+    }
+    return got
+  } finally {
+    refreshing = false
+    void paint(true)
+  }
+}
+
 // ── 안내 시작·중지 ────────────────────────────────────────────────────────
 function startGuidance(): void {
   if (!route) {
@@ -371,8 +428,10 @@ function startGuidance(): void {
     return
   }
   if (!fix) {
-    ui.setStatus('error', '위치를 받은 뒤 안내를 시작할 수 있습니다')
-    monitor?.refresh()
+    ui.setStatus('busy', '위치를 먼저 읽는 중…')
+    void refreshHere().then(() => {
+      if (fix && route && !navigating) startGuidance()
+    })
     return
   }
   navigating = true
@@ -412,9 +471,7 @@ glasses.onInput((input) => {
       return
     }
     ui.setStatus('busy', '위치 갱신 중…')
-    monitor?.refresh()
-    ui.showHere(fix)
-    void paint(true)
+    void refreshHere()
     return
   }
   if (input === 'doubleTap') {
@@ -506,10 +563,7 @@ ui.mountUi(settings, glasses.isReal, {
     })
   },
   onRefreshHere: () => {
-    ui.setStatus('busy', '위치 갱신 중…')
-    monitor?.refresh()
-    ui.showHere(fix)
-    void paint(true)
+    void refreshHere()
   },
   onStart: () => startGuidance(),
   onStop: () => stopGuidance(),

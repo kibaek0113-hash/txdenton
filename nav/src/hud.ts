@@ -49,8 +49,10 @@ export interface HudInput {
   preview: number | null
   /** 미리보기 중 그 구간의 회전. */
   previewStep?: RouteStep | null
-  /** 위치를 못 받았을 때의 한 마디. */
+  /** 경로를 못 받았을 때의 한 마디. */
   locationNote?: string
+  /** 목적지는 골랐는데 새 경로를 계산하는 중(모드를 바꿨을 때). */
+  routePending?: boolean
 }
 
 export const MODE_LABEL: Record<TravelMode, string> = {
@@ -69,6 +71,7 @@ function clip(text: string, geo: HudGeometry): string {
 function statusText(input: HudInput): string {
   if (input.arrived) return `도착 · ${MODE_LABEL[input.mode]}`
   if (!input.hasRoute) {
+    if (input.routePending) return `경로 계산 중 · ${MODE_LABEL[input.mode]}`
     return input.locationNote ?? (input.destination ? '위치를 받는 중…' : '목적지를 골라 주세요')
   }
   const rem = input.remaining
@@ -116,11 +119,13 @@ export function centerLines(input: HudInput, geo: HudGeometry): string[] {
   }
 
   if (!input.hasRoute || !step) {
-    const head = input.hasRoute
-      ? '경로를 받는 중…'
-      : input.destination
-        ? (input.locationNote ?? '위치를 받는 중…')
-        : '목적지 없음'
+    const head = input.routePending
+      ? '경로를 다시 계산하는 중…'
+      : input.hasRoute
+        ? '경로를 받는 중…'
+        : input.destination
+          ? (input.locationNote ?? '위치를 받는 중…')
+          : '목적지 없음'
     lines.push(clip('---', geo))
     lines.push(clip(head, geo))
     return lines.slice(0, CENTER_LINES)

@@ -1,6 +1,7 @@
 // 폰 화면: 내 위치, 목적지 검색, 즐겨찾기·최근, 경로와 단계, 안경 미리보기, 설정.
 
 import { getTextWidth } from '@evenrealities/pretext'
+import { copyText } from './clipboard'
 import { formatCoordinate, formatDistance, formatDuration, formatEta, ageText, isCoordinate } from './geo'
 import { centerGeometry } from './glasses'
 import { MODE_LABEL } from './hud'
@@ -231,6 +232,15 @@ export function showRouteNote(text: string, kind?: 'ok' | 'error'): void {
   else delete node.dataset.kind
 }
 
+/** 지도 앱 버튼 밑의 한 줄(복사 안내). */
+export function showMapNote(text: string, kind?: 'ok' | 'error'): void {
+  const node = document.getElementById('map-note')
+  if (!node) return
+  node.textContent = text
+  if (kind) node.dataset.kind = kind
+  else delete node.dataset.kind
+}
+
 export function setModeButtons(mode: TravelMode): void {
   for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('.seg-btn'))) {
     btn.setAttribute('aria-pressed', btn.dataset.mode === mode ? 'true' : 'false')
@@ -394,24 +404,75 @@ function renderRecent(): void {
 
 // ── 경로 ─────────────────────────────────────────────────────────────────
 
-/** 지도 앱으로 넘기는 링크 버튼들. */
+/**
+ * 지도 앱으로 넘기는 버튼들.
+ *
+ * 구글지도는 https 주소 하나라 Even 앱 WebView 안에서도 그대로 열린다. 카카오맵·
+ * 네이버지도는 모바일 페이지가 스스로 `intent://…` 로 넘어가는데, Even 앱의
+ * WebView 는 그 스킴을 처리하지 못해 ERR_UNKNOWN_URL_SCHEME 화면이 앱 위를 덮는다
+ * (1.0.0 실기기 확인). 그래서 이 둘은 앱을 부르지 않고 주소만 복사해, 크롬이나
+ * 지도 앱에서 붙여넣어 열게 한다 — 화면이 오류 페이지로 바뀌지 않는 쪽을 택했다.
+ */
+const KOREAN_MAPS = [
+  { name: '카카오맵', label: '🟡 카카오맵', key: 'kakao' },
+  { name: '네이버지도', label: '🟢 네이버지도', key: 'naver' },
+] as const
+
 function renderMapLinks(links: MapLinks | null): void {
   const maps = $('#map-links')
   maps.textContent = ''
+  hideCopyBox()
+  showMapNote('')
   if (!links) return
-  for (const [label, href] of [
-    ['🗺️ 구글지도', links.google],
-    ['🟡 카카오맵', links.kakao],
-    ['🟢 네이버지도', links.naver],
-  ] as const) {
-    const a = document.createElement('a')
-    a.className = 'btn'
-    a.href = href
-    a.target = '_blank'
-    a.rel = 'noopener noreferrer'
-    a.textContent = label
-    maps.append(a)
+
+  const open = document.createElement('a')
+  open.className = 'btn'
+  open.href = links.google
+  open.target = '_blank'
+  open.rel = 'noopener noreferrer'
+  open.textContent = '🗺️ 구글지도'
+  maps.append(open)
+
+  for (const map of KOREAN_MAPS) {
+    const href = map.key === 'kakao' ? links.kakao : links.naver
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'btn copy'
+    btn.dataset.map = map.key
+    btn.textContent = map.label
+    btn.setAttribute('aria-label', `${map.name} 주소 복사`)
+    btn.title = `${map.name} 주소를 복사합니다 — 앱 안에서 열면 오류 화면이 뜹니다`
+    btn.addEventListener('click', () => void copyMapLink(map.name, href))
+    maps.append(btn)
   }
+}
+
+function hideCopyBox(): void {
+  const box = document.getElementById('map-copy-box') as HTMLInputElement | null
+  if (!box) return
+  box.hidden = true
+  box.value = ''
+}
+
+/** 주소를 복사하고, 클립보드가 막힌 WebView 에서는 그 주소를 골라 준다. */
+async function copyMapLink(name: string, href: string): Promise<void> {
+  const ok = await copyText(href)
+  if (ok) {
+    hideCopyBox()
+    showMapNote(
+      `${name} 주소를 복사했습니다. 크롬 주소창에 붙여넣으면 ${name} 앱이 열립니다.`,
+      'ok',
+    )
+    return
+  }
+  const box = document.getElementById('map-copy-box') as HTMLInputElement | null
+  if (box) {
+    box.hidden = false
+    box.value = href
+    box.focus()
+    box.select()
+  }
+  showMapNote(`${name} 주소를 복사하지 못했습니다. 아래 주소를 길게 눌러 복사해 주세요.`, 'error')
 }
 
 /**
@@ -424,9 +485,39 @@ export function showDestination(place: SavedPlace, links: MapLinks | null): void
   const card = $('#route-card')
   card.hidden = false
   $('#route-title').textContent = place.name || '목적지'
-  $('#route-meta').textContent = '지도 앱으로 열기'
+  const meta = $('#route-meta')
+  meta.textContent = '지도 앱으로 열기'
+  meta.dataset.kind = ''
   renderMapLinks(links)
   $('#steps').textContent = ''
+  setNavigating(false)
+}
+
+/**
+ * 새 경로를 계산하기 시작할 때 카드·단계를 즉시 비운다.
+ *
+ * 1.0.0 에서는 `김포공항` 을 고른 뒤 `차량` 을 눌러도 새 경로가 올 때까지 아래에
+ * 이전 `도보 · 42km · 8시간 46분` 카드와 단계가 그대로 남아, 다른 경로를 보고 있는
+ * 줄 알게 했다(실기기 확인). 계산이 끝나면 showRoute 가 이 자리를 새 경로로 채운다.
+ */
+export function beginRoute(place: SavedPlace, links: MapLinks | null, note = '경로를 다시 계산하는 중…'): void {
+  lastRoute = null
+  lastProgress = null
+  previewIndex = null
+  const card = $('#route-card')
+  card.hidden = false
+  $('#route-title').textContent = place.name || '목적지'
+  const meta = $('#route-meta')
+  meta.textContent = note
+  meta.dataset.kind = 'busy'
+  renderMapLinks(links)
+  showRouteNote('')
+  const list = $('#steps')
+  list.textContent = ''
+  const pending = document.createElement('li')
+  pending.className = 'pending'
+  pending.textContent = note
+  list.append(pending)
   setNavigating(false)
 }
 
@@ -440,7 +531,9 @@ export function showRoute(route: Route | null, links: MapLinks | null): void {
   }
   card.hidden = false
   $('#route-title').textContent = route.destination.name || '목적지'
-  $('#route-meta').textContent = `${MODE_LABEL[route.mode]} · ${formatDistance(route.distance)} · ${formatDuration(route.duration)}`
+  const meta = $('#route-meta')
+  meta.textContent = `${MODE_LABEL[route.mode]} · ${formatDistance(route.distance)} · ${formatDuration(route.duration)}`
+  meta.dataset.kind = ''
 
   const maps = $('#map-links')
   maps.textContent = ''

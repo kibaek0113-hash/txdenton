@@ -207,6 +207,19 @@ describe('centerLines — 가장자리', () => {
     const texts = hudTexts(baseInput({ hasRoute: false, step: null, remaining: null, locationNote: '위치가 오래됐어요. 톡으로 갱신' }), GEO)
     expect(texts.top + texts.center).toContain('위치가 오래됐어요')
   })
+
+  it('모드를 바꿔 새 경로를 계산하는 동안에는 옛 경로 대신 계산 중이라고 적는다', () => {
+    const texts = hudTexts(
+      baseInput({ hasRoute: false, step: null, remaining: null, destination: '김포공항', mode: 'driving', routePending: true }),
+      GEO,
+    )
+    expect(texts.top).toContain('김포공항 · 차량')
+    expect(texts.top).toContain('경로 계산 중')
+    expect(texts.center).toContain('경로를 다시 계산하는 중')
+    // 옛 남은 거리(8시간 46분)가 남지 않는다.
+    expect(texts.top).not.toContain('남음')
+    expect(texts.bottom).toContain('톡: 위치 갱신')
+  })
 })
 
 describe('startLine / STOP_LINE / MODE_LABEL', () => {

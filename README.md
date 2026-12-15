@@ -14,7 +14,7 @@
 | ↳ 🎵 **소리** 탭 | 주변 음악·외국어를 6초 듣고 Gemini 오디오(없으면 Groq Whisper)로 곡명·언어·뜻 | — | — |
 | ↳ 📊 **홈 위젯** (1.4.0) | 안경 홈 대시보드 자리에 카드(삼전·HLB·엔비디아·날씨+환율)와 펼친 뷰(코스피·습도·오늘 기온·달러) — 앱을 열지 않아도 5분마다 새로 | Even 앱 → Even Hub → 앱 → **대시보드에 추가** | — |
 | **Even News** (한국어 뉴스) | 안경에 오늘의 헤드라인 5줄 — 쓸기로 고르고 톡으로 열면 제목+핵심 3줄, 두 번 톡이면 읽어 줌 | <https://kibaek0113-hash.github.io/txdenton/news/> | <https://kibaek0113-hash.github.io/txdenton/news/even-news.ehpk> |
-| **Even Navi** (길안내, **1.0.0**) | 목적지를 고르면 안경 세 칸 HUD(목적지·남은 거리 / 다음 회전 아이콘·거리·도로명 / 그다음 회전·조작) — 도보·차량, 구간 자동 전환, 회전 120m 전 이어폰 안내, 즐겨찾기·최근·카카오/네이버/구글지도 버튼 | <https://kibaek0113-hash.github.io/txdenton/nav/> | <https://kibaek0113-hash.github.io/txdenton/nav/even-navi.ehpk> |
+| **Even Navi** (길안내, **1.0.1**) | 목적지를 고르면 안경 세 칸 HUD(목적지·남은 거리 / 다음 회전 아이콘·거리·도로명 / 그다음 회전·조작) — 도보·차량, 구간 자동 전환, 회전 120m 전 이어폰 안내, 즐겨찾기·최근. **1.0.1에서 카카오·네이버지도는 앱 안에서 열면 오류 화면(intent://)이 뜨므로 주소 복사로, 모드를 바꾸면 옛 경로 카드를 즉시 비우고, 톡 위치 갱신은 새 좌표를 받은 뒤에 그린다** | <https://kibaek0113-hash.github.io/txdenton/nav/> | <https://kibaek0113-hash.github.io/txdenton/nav/even-navi.ehpk> |
 | **Even Transit** (한국 버스·지하철 도착, **1.0.0**) | 즐겨찾기 정류장·역의 실시간 도착을 안경 세 칸 HUD에(이름·갱신 시각 / 도착 4줄 / 조작) — 쓸기로 정류장 넘기기, 톡으로 새로고침, 두 번 톡으로 자동 갱신(20·25·30초). 서울 버스·수도권 지하철·지방 버스 모두 **키 없이** | <https://kibaek0113-hash.github.io/txdenton/transit/> | <https://kibaek0113-hash.github.io/txdenton/transit/even-transit.ehpk> |
 
 입구 페이지: <https://kibaek0113-hash.github.io/txdenton/>
@@ -32,7 +32,7 @@ ai/                     Even AI Voice 소스
 news/                   Even News 소스 (1.0.0)
   app.json              패키지 ID com.gyeongmindamu.evennews
   src/  tests/  index.html  vite.config.ts
-nav/                    Even Navi 소스 (1.0.0)
+nav/                    Even Navi 소스 (1.0.1)
   app.json              패키지 ID com.gyeongmindamu.evennavi
   src/  tests/  index.html  vite.config.ts
 transit/                Even Transit 소스 (1.0.0)
