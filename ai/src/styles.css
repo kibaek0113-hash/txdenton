@@ -18,7 +18,9 @@
 body {
   margin: 0 auto;
   max-width: 640px;
-  padding: 12px 16px 40px;
+  /* The bottom room is for the two fixed buttons (1.2.4): the last card's own
+     button — 저장 — must be able to scroll clear of them. */
+  padding: 12px 16px 76px;
   background: var(--bg);
   color: var(--text);
   font-size: 16px;
