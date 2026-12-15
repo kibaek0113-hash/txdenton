@@ -308,6 +308,17 @@ describe('🌐 통역 in the one app', () => {
     expect(tabs).toEqual(['assistant', 'photo', 'trans', 'news', 'sound'])
   })
 
+  it('turns the header badge red when the bridge stops answering', async () => {
+    await boot()
+    const ui = await import('../src/ui')
+    expect(badge()).toBe('connected')
+    ui.setGlassesLink('disconnected')
+    expect(badge()).toBe('disconnected')
+    expect(document.querySelector('#glasses-link-text')?.textContent).toBe('안경 끊김')
+    ui.setGlassesLink('preview')
+    expect(document.querySelector('#glasses-link-text')?.textContent).toBe('미리보기')
+  })
+
   it('keeps the keys and relay addresses folded away, and the daily switches in reach', async () => {
     await boot()
     // 🔑 the key fields live inside a group that starts closed.

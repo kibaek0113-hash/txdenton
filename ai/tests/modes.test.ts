@@ -4,6 +4,7 @@
 // the words that start it (and the ones that end it) are pinned too.
 
 import { describe, expect, it } from 'vitest'
+import { getTextWidth } from '@evenrealities/pretext'
 import {
   MODES,
   isMode,
@@ -61,6 +62,19 @@ describe('the five modes', () => {
       expect(bar.split('[')).toHaveLength(2)
       expect(bar).toContain(`[${modeInfo(mode).tag}]`)
     }
+  })
+
+  it('never clips on a 576 px lens, and still leaves room for the state', () => {
+    // 1.3.0: five tabs are 15 px wider than four. The status bar is 576 px wide
+    // with 4 px of padding each side, and the state after the bar keeps the rest.
+    const room = 576 - 2 * 4
+    for (const mode of MODES) {
+      const width = getTextWidth(modeBar(mode))
+      expect(width).toBeLessThan(room * 0.45)
+    }
+    // Every open tab is the same width within a pixel: the bar never jumps.
+    const widths = MODES.map((m) => getTextWidth(modeBar(m)))
+    expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(2)
   })
 })
 
