@@ -883,3 +883,28 @@ label.file input[type='file'] {
   color: var(--text);
   white-space: pre-wrap;
 }
+
+/* ── 어디서나 닿는 두 버튼 (1.2.4) ─────────────────────────────────────────
+   The phone page is long (the lens preview, the whole settings form below it),
+   so a button placed inside a card can be a screen and a half away. These two
+   stay at the bottom right whatever the scroll position, and only the one that
+   is useful right now is shown. */
+.quick-actions {
+  position: fixed;
+  right: 12px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  z-index: 20;
+}
+
+button.quick {
+  min-height: 40px;
+  padding: 8px 14px;
+  font-size: 13px;
+  border-radius: 999px;
+  background: #253029;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}

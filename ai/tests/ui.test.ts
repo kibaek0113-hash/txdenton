@@ -24,6 +24,7 @@ import {
   setHeard,
   setMicLevel,
   setPhase,
+  setPhotoWaiting,
   setStatus,
   setTtsBusy,
   showAnswer,
@@ -430,6 +431,42 @@ describe('phone screen', () => {
     const box = document.querySelector<HTMLElement>('#lens-preview .lens-box')!
     expect(box.textContent).toBe('')
     expect(box.classList.contains('bordered')).toBe(false)
+  })
+})
+
+// 1.2.4: the phone page is long (the lens preview, the whole settings form), so
+// the way out of a photo wait and the way back to the top live in two buttons
+// fixed to the screen instead of in the card that may be a screenful away.
+describe('the two buttons that stay on screen (1.2.4)', () => {
+  const quickStop = () => document.querySelector('#photo-stop-btn') as HTMLButtonElement
+  const quickTop = () => document.querySelector('#scroll-top-btn') as HTMLButtonElement
+
+  it('offers the photo cancel only while a room is open', () => {
+    const { handlers } = mount()
+    expect(quickStop().hidden).toBe(true)
+
+    setPhotoWaiting(true)
+    expect(quickStop().hidden).toBe(false)
+    quickStop().click()
+    expect(handlers.onPhotoCancel).toHaveBeenCalledTimes(1)
+
+    setPhotoWaiting(false)
+    expect(quickStop().hidden).toBe(true)
+  })
+
+  it('shows 맨 위로 only once the page has been scrolled down', () => {
+    mount()
+    expect(quickTop().hidden).toBe(true)
+
+    const at = (y: number) => {
+      Object.defineProperty(window, 'scrollY', { value: y, configurable: true })
+      window.dispatchEvent(new Event('scroll'))
+    }
+    at(600)
+    expect(quickTop().hidden).toBe(false)
+    at(40)
+    expect(quickTop().hidden).toBe(true)
+    at(0)
   })
 })
 

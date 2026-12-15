@@ -242,6 +242,21 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
   // 📷 사진
   $('#photo-wait-btn').addEventListener('click', () => handlers.onPhotoWait())
   $('#photo-cancel-btn').addEventListener('click', () => handlers.onPhotoCancel())
+  // 1.2.4: the same two, from the buttons that stay on screen however far the
+  // page is scrolled — the way out when the settings and the lens preview have
+  // pushed the card's own buttons off the screen.
+  const quickStop = document.getElementById('photo-stop-btn')
+  if (quickStop) quickStop.addEventListener('click', () => handlers.onPhotoCancel())
+  const quickTop = document.getElementById('scroll-top-btn')
+  if (quickTop) {
+    quickTop.addEventListener('click', () => {
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+      }
+    })
+  }
+  if (typeof window !== 'undefined') window.addEventListener('scroll', () => syncQuickTop(), { passive: true })
+  syncQuickTop()
   $('#photo-file').addEventListener('change', (e) => {
     const input = e.target as HTMLInputElement
     const file = input.files?.[0]
@@ -1144,7 +1159,24 @@ export function setPhotoWaiting(on: boolean, note?: string): void {
   const cancel = document.getElementById('photo-cancel-btn') as HTMLButtonElement | null
   if (wait) wait.disabled = on
   if (cancel) cancel.disabled = !on
+  // The same cancel, reachable however far the page is scrolled (1.2.4).
+  showQuick('photo-stop-btn', on)
   setPhotoNote(note ?? (on ? '대기 중…' : '대기 꺼짐'))
+}
+
+/** A fixed button at the bottom of the screen, or nothing when it is not needed. */
+function showQuick(id: string, on: boolean): void {
+  const el = document.getElementById(id)
+  if (el) el.hidden = !on
+}
+
+/** How far down the page has to be before “맨 위로” is worth a button. */
+export const QUICK_TOP_AFTER_PX = 240
+
+/** Shows “맨 위로” once the page is scrolled past a screenful (1.2.4). */
+export function syncQuickTop(): void {
+  const y = typeof window === 'undefined' ? 0 : window.scrollY || 0
+  showQuick('scroll-top-btn', y >= QUICK_TOP_AFTER_PX)
 }
 
 /** Shows the photo that was explained (or clears it). */

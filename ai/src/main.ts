@@ -71,6 +71,13 @@ import {
   pollPhotoRoom,
 } from './photo'
 import { explainPhoto } from './vision'
+import {
+  PHOTO_QUESTION_KEY,
+  PENDING_PHOTO_BLOCKED,
+  parsePendingPhotoQuestion,
+  pendingPhotoCheckWaitMs,
+  serializePendingPhotoQuestion,
+} from './photopending'
 import { NO_SOUND_KEY, SOUND_MIN_SECONDS, SOUND_SECONDS, recognizeSound } from './hear'
 import { parseNavPlaces } from './navigation'
 import {
@@ -290,6 +297,16 @@ let photoPolling = false
 let photoPollStartedAt = 0
 /** The question the waiting photo will be explained for. */
 let photoQuestion = ''
+/** When that question was asked: a written one older than ten minutes is dropped. */
+let photoAskedAt = 0
+/** A startup/return look at the room is talking to the relay right now (1.2.4). */
+let pendingPhotoCheckInFlight = false
+/** When the last such look started, so a burst of focus events is one request. */
+let pendingPhotoCheckAt = 0
+/** A look that was throttled away comes back once the throttle is over (1.2.4). */
+let pendingPhotoCheckLater: ReturnType<typeof setTimeout> | null = null
+/** Counts the looks, so a hung one that times out cannot free a newer lock. */
+let pendingPhotoCheckSeq = 0
 /** A poll left hanging by a suspended WebView must not block the next one. */
 const PHOTO_POLL_STALE_MS = 6000
 
@@ -964,6 +981,120 @@ function photoConfigured(): boolean {
   return !!settings.relayUrl && isValidPhotoToken(photoTokenOf(settings))
 }
 
+/**
+ * The waiting question goes to storage beside the conversation (1.2.4): the
+ * Camera app can have this WebView killed, and a wearer who said "이게 뭐야"
+ * should not have to say it again when the app comes back.
+ */
+function savePendingQuestion(): void {
+  writeSaved(
+    PHOTO_QUESTION_KEY,
+    photoQuestion ? serializePendingPhotoQuestion(photoQuestion, photoAskedAt || Date.now()) : '',
+  )
+}
+
+/** The question was answered, or its time ran out: storage forgets it too. */
+function forgetPendingQuestion(): void {
+  photoQuestion = ''
+  photoAskedAt = 0
+  writeSaved(PHOTO_QUESTION_KEY, '')
+}
+
+/** Reads back the question an earlier WebView wrote before Android stopped it. */
+async function restorePendingQuestion(): Promise<void> {
+  if (photoQuestion) return
+  const raw = await readSaved(PHOTO_QUESTION_KEY)
+  if (!raw) return
+  const saved = parsePendingPhotoQuestion(raw, Date.now())
+  if (!saved) {
+    // Expired, half-written or from an older build: it is nobody's question now.
+    writeSaved(PHOTO_QUESTION_KEY, '')
+    return
+  }
+  photoQuestion = saved.question
+  photoAskedAt = saved.askedAt
+}
+
+/**
+ * Takes a look that the throttle refused, and makes it later (1.2.4).
+ */
+function schedulePendingPhotoCheck(delayMs: number): void {
+  if (pendingPhotoCheckLater) return
+  pendingPhotoCheckLater = setTimeout(() => {
+    pendingPhotoCheckLater = null
+    void checkPendingRelayPhoto()
+  }, Math.max(0, delayMs))
+}
+
+/**
+ * Takes out a photo that arrived while this app was not watching (1.2.4).
+ * The phone's Camera app is enough to have this WebView killed, and the timer
+ * that watched the room dies with it; until now the photo stayed in the room
+ * with the lens saying “(대기 중)” forever. One look at startup, on every return
+ * to the screen, and before a new room is opened finds it instead.
+ *
+ * `true` means a photo was taken out and explained.
+ */
+async function checkPendingRelayPhoto(opts: { force?: boolean } = {}): Promise<boolean> {
+  const now = Date.now()
+  // A request left hanging by a suspended WebView must not block every later
+  // look — the same lesson `pollPhotoOnce` learned.
+  const stuck = pendingPhotoCheckInFlight && now - pendingPhotoCheckAt > PHOTO_POLL_STALE_MS
+  const waitMs = pendingPhotoCheckWaitMs(
+    {
+      configured: photoConfigured(),
+      busy,
+      phase,
+      inFlight: pendingPhotoCheckInFlight && !stuck,
+      watching: photoTimer !== null,
+      lastStartedAt: pendingPhotoCheckAt,
+      now,
+    },
+    opts,
+  )
+  if (waitMs === PENDING_PHOTO_BLOCKED) return false
+  if (waitMs > 0) {
+    // Coming back can be a moment after the startup look: the photo is taken a
+    // little later rather than never.
+    schedulePendingPhotoCheck(waitMs)
+    return false
+  }
+  const mine = ++pendingPhotoCheckSeq
+  pendingPhotoCheckInFlight = true
+  pendingPhotoCheckAt = now
+  try {
+    const token = photoTokenOf(settings)
+    const status = await pollPhotoRoom(settings.relayUrl, token)
+    if (!status.ok || !status.hasPhoto) return false
+    const photo = await fetchRelayPhoto(settings.relayUrl, token)
+    if (!photo.ok) {
+      // The upload may still be finishing: the next look (or the arm) finds it.
+      return false
+    }
+    // The room is spent: close it before the answer starts, so MacroDroid does
+    // not take a photo nobody is waiting for while this one is explained.
+    if (photoTimer) await stopPhotoWait()
+    else void disarmPhotoWait(settings.relayUrl, token)
+    if (mode !== 'photo') await setMode('photo')
+    let dataUrl = photo.dataUrl ?? ''
+    if (!dataUrl && photo.blob) {
+      try {
+        dataUrl = await photoToDataUrl(photo.blob)
+      } catch {
+        dataUrl = ''
+      }
+    }
+    if (!dataUrl) {
+      ui.setPhotoNote('사진이 왔지만 열지 못했어요. 다시 찍어 주세요.', 'error')
+      return false
+    }
+    await explainPhotoWith(dataUrl)
+    return true
+  } finally {
+    if (pendingPhotoCheckSeq === mine) pendingPhotoCheckInFlight = false
+  }
+}
+
 /** What the lens says while the room is open. */
 async function paintPhotoWait(extra?: string): Promise<void> {
   const sec = Math.max(0, Math.ceil((photoDeadline - Date.now()) / 1000))
@@ -981,7 +1112,11 @@ async function paintPhotoWait(extra?: string): Promise<void> {
 
 /** Opens the room for two minutes, and watches it. */
 async function startPhotoWait(question?: string): Promise<void> {
-  if (question !== undefined) photoQuestion = question.trim()
+  if (question !== undefined) {
+    photoQuestion = question.trim()
+    photoAskedAt = photoQuestion ? Date.now() : 0
+    savePendingQuestion()
+  }
   if (photoTimer) {
     await extendPhotoWait()
     return
@@ -997,6 +1132,10 @@ async function startPhotoWait(question?: string): Promise<void> {
     })
     return
   }
+  // 1.2.4: the room may already hold the photo — an earlier WebView armed it and
+  // Android stopped this app before it landed. That photo is taken and answered
+  // now, rather than opening a second room nobody stands behind the camera for.
+  if (await checkPendingRelayPhoto({ force: true })) return
   stopVoice()
   clearPopup()
   const token = photoTokenOf(settings)
@@ -1084,7 +1223,7 @@ async function pollPhotoOnce(): Promise<void> {
     if (!status.armed && Date.now() >= photoDeadline) {
       // The question was answered with "no photo": the next one starts clean
       // instead of silently explaining a later picture for an old question.
-      photoQuestion = ''
+      forgetPendingQuestion()
       await stopPhotoWait('시간 안에 사진이 오지 않았어요. 다시 물어보면 2분 더 기다려요.')
       return
     }
@@ -1120,7 +1259,7 @@ async function explainPhotoWith(dataUrl: string): Promise<void> {
       ui.setHeard(question)
     }
     // The question is answered; the next photo starts from a clean slate.
-    photoQuestion = ''
+    forgetPendingQuestion()
     ui.setPhotoNote(`사진을 해설했어요 · ${a.provider === 'gemini' ? 'Gemini' : 'Groq'}`, 'ok')
     await presentResult(result)
   } catch (e) {
@@ -2131,7 +2270,12 @@ glasses.onInput((input) => {
     // notification may be waiting, so all three are asked for now.
     clearPopup()
     if (photoTimer) void pollPhotoOnce()
-    else if (idleNow()) void restoreIdleLens()
+    else {
+      if (idleNow()) void restoreIdleLens()
+      // 1.2.4: coming back is also when a photo taken while this app was stopped
+      // is still waiting in the room.
+      void checkPendingRelayPhoto()
+    }
     void refreshDashboard(true)
     void pollNotifyNow()
     if (!hereFix) void refreshLocationCard()
@@ -2335,8 +2479,10 @@ ui.renderLog([])
 ui.setTtsBusy(false)
 
 // The saved conversation and last answer come back before the first question
-// (1.0.7): a reload must not look like 새 대화.
+// (1.0.7): a reload must not look like 새 대화. A question an earlier WebView
+// wrote before Android stopped it comes back too (1.2.4).
 await restoreSession()
+await restorePendingQuestion()
 
 if (!hasAnswerKey(settings)) {
   ui.setStatus('idle', 'API 키를 넣어 주세요')
@@ -2356,6 +2502,9 @@ ui.setNewsNote('“📰 뉴스” 탭에서 분류를 고르면 불러와요.')
 // The idle screen: the open tab's own screen (the dashboard, the camera's
 // invitation, the headlines, the ear's invitation).
 void restoreIdleLens()
+// A photo may already be waiting in the room — taken while the Camera app had
+// this WebView killed (1.2.4). It is asked for without holding up the first frame.
+void checkPendingRelayPhoto({ force: true })
 // The news tab opens its own category once, so the wearer sees headlines without
 // pressing anything else.
 if (mode === 'news') void loadNews(settings.newsCat)
@@ -2380,4 +2529,14 @@ document.addEventListener('visibilitychange', () => {
   // A photo may have landed while the phone was away (the relay room survives
   // the screen being locked — that is the point of it).
   if (photoTimer) void pollPhotoOnce()
+  // 1.2.4: and if this WebView was killed by the Camera app, nothing is holding
+  // the timer that used to watch the room. One look gets the photo out.
+  else void checkPendingRelayPhoto()
 })
+
+// Android can keep the document “visible” while another app is in front, so a
+// focus that comes back is the same signal (1.2.4). checkPendingRelayPhoto()
+// throttles itself, so a burst of focus events is still one look at the room.
+if (typeof window !== 'undefined') {
+  window.addEventListener('focus', () => void checkPendingRelayPhoto())
+}

@@ -162,17 +162,29 @@ function body(payload: unknown, status = 200): Response {
 }
 
 const calls: string[] = []
+/** The relay room: MacroDroid shoots the moment it is armed, and no earlier. */
+const room = { armed: false, hasPhoto: false }
 
 async function fakeFetch(input: string | URL | Request): Promise<Response> {
   const url = String(input)
   calls.push(url)
-  if (url.includes('action=arm')) return body({ ok: true, armed: 1 })
-  if (url.includes('action=disarm')) return body({ ok: true, armed: 0 })
+  if (url.includes('action=arm')) {
+    room.armed = true
+    room.hasPhoto = true
+    return body({ ok: true, armed: 1 })
+  }
+  if (url.includes('action=disarm')) {
+    room.armed = false
+    return body({ ok: true, armed: 0 })
+  }
   if (url.includes('action=poll')) {
-    // The photo is already in the room: MacroDroid shot it the moment the room opened.
-    return body({ ok: true, armed: true, hasPhoto: true, remainingMs: 110000 })
+    // The photo is in the room as soon as it was armed: MacroDroid shot it the
+    // moment the room opened. An app that is merely starting up finds it empty
+    // (1.2.4 looks at the room on startup, and must find nothing here).
+    return body({ ok: true, armed: room.armed, hasPhoto: room.armed && room.hasPhoto, remainingMs: 110000 })
   }
   if (url.includes('action=photo')) {
+    room.hasPhoto = false
     return body({ ok: true, hasPhoto: true, dataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==' })
   }
   if (url.includes('action=news')) {
@@ -229,6 +241,8 @@ async function boot(settings: Record<string, unknown> = {}): Promise<void> {
   bridge.audioCbs = []
   bridge.inputCbs = []
   calls.length = 0
+  room.armed = false
+  room.hasPhoto = false
   localStorage.clear()
   localStorage.setItem(
     'even-ai-voice.settings.v1',
