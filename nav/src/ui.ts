@@ -460,7 +460,7 @@ async function copyMapLink(name: string, href: string): Promise<void> {
   if (ok) {
     hideCopyBox()
     showMapNote(
-      `${name} 주소를 복사했습니다. 크롬 주소창에 붙여넣으면 ${name} 앱이 열립니다.`,
+      `${name} 주소를 복사했습니다. Even 앱 안에서는 앱을 부를 수 없어, 크롬 주소창에 붙여넣어 여세요.`,
       'ok',
     )
     return

@@ -150,6 +150,7 @@ function hudInput(): HudInput {
     preview: previewing ? preview : null,
     previewStep,
     ...(fix && !isFresh(fix) ? { locationNote: '위치가 오래됐어요. 톡으로 갱신' } : {}),
+    ...(!fix && awaitingRoute ? { locationNote: '위치 없음 · 톡으로 갱신' } : {}),
   }
 }
 
