@@ -30,7 +30,16 @@ import {
   type TravelMode,
 } from './route'
 import { searchPlaces } from './geocode'
-import { SETTINGS_KEY, parseSettings, splitLocationInput, usesGps, usesRelay, type Settings } from './settings'
+import {
+  AI_APP_SETTINGS_KEY,
+  SETTINGS_KEY,
+  adoptAiToken,
+  parseSettings,
+  splitLocationInput,
+  usesGps,
+  usesRelay,
+  type Settings,
+} from './settings'
 import { PlaceStore, type SavedPlace } from './storage'
 import * as ui from './ui'
 import { normalizeWebhookUrl, sendSpeech, sendStopWebhook } from './webhook'
@@ -48,7 +57,21 @@ function readBrowserStorage(): string {
 
 async function loadSettings(): Promise<Settings> {
   const fromBridge = await glasses.getItem(SETTINGS_KEY)
-  return parseSettings(fromBridge || readBrowserStorage())
+  const base = parseSettings(fromBridge || readBrowserStorage())
+  // 안경 앱끼리 저장소를 같이 쓴다면 Even AI Voice 에 이미 있는 위치 토큰을 그대로.
+  if (base.locationToken) return base
+  const adopted =
+    adoptAiToken(await glasses.getItem(AI_APP_SETTINGS_KEY), base) ??
+    adoptAiToken(readBrowserKey(AI_APP_SETTINGS_KEY), base)
+  return adopted ?? base
+}
+
+function readBrowserKey(key: string): string {
+  try {
+    return localStorage.getItem(key) ?? ''
+  } catch {
+    return ''
+  }
 }
 
 function persist(s: Settings): void {

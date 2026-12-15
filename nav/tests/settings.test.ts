@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_SETTINGS, parseSettings, splitLocationInput, usesGps, usesRelay } from '../src/settings'
+import { DEFAULT_SETTINGS, adoptAiToken, parseSettings, splitLocationInput, usesGps, usesRelay } from '../src/settings'
 import { DEFAULT_RELAY_URL } from '../src/location'
 
 const TOKEN = 'abc123def456ghi789jkl012'
@@ -79,6 +79,31 @@ describe('splitLocationInput', () => {
     expect(splitLocationInput('')).toBeNull()
     expect(splitLocationInput('   ')).toBeNull()
     expect(splitLocationInput('주소가 아닌 문장입니다')).toBeNull()
+  })
+})
+
+describe('adoptAiToken — Even AI Voice 에 넣어 둔 위치 토큰', () => {
+  const AI_RAW = JSON.stringify({ notifyToken: TOKEN, relayUrl: RELAY, voice: 'x' })
+
+  it('비어 있으면 가져온다', () => {
+    const adopted = adoptAiToken(AI_RAW, DEFAULT_SETTINGS)
+    expect(adopted?.locationToken).toBe(TOKEN)
+    expect(adopted?.relayUrl).toBe(RELAY)
+  })
+
+  it('이미 토큰이 있으면 덮어쓰지 않는다', () => {
+    expect(adoptAiToken(AI_RAW, { ...DEFAULT_SETTINGS, locationToken: 'mine' })).toBeNull()
+  })
+
+  it('토큰이 없거나 망가졌으면 null', () => {
+    expect(adoptAiToken(null, DEFAULT_SETTINGS)).toBeNull()
+    expect(adoptAiToken('{', DEFAULT_SETTINGS)).toBeNull()
+    expect(adoptAiToken(JSON.stringify({ relayUrl: RELAY }), DEFAULT_SETTINGS)).toBeNull()
+  })
+
+  it('중계 주소가 이상하면 기본 주소를 남긴다', () => {
+    const adopted = adoptAiToken(JSON.stringify({ notifyToken: TOKEN, relayUrl: '이상한 주소' }), DEFAULT_SETTINGS)
+    expect(adopted?.relayUrl).toBe(DEFAULT_SETTINGS.relayUrl)
   })
 })
 

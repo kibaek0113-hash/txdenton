@@ -37,7 +37,39 @@ export const DEFAULT_SETTINGS: Settings = {
   lastQuery: '',
 }
 
-/** 붙여넣은 주소를 받아 준다: 전체 중계 URL 이면 주소와 토큰을 나눈다. */
+/**
+ * Even AI Voice 앱이 이미 저장해 둔 MacroDroid 위치(중계 주소 + 기기 토큰)를 그대로
+ * 쓴다. 같은 폰에서 같은 중계를 쓰는 것이고, 안경 앱끼리 저장소가 같으면 사용자는
+ * 아무것도 붙여넣지 않아도 된다(다르면 빈 채로 남고 설정에 직접 넣으면 된다).
+ */
+export const AI_APP_SETTINGS_KEY = 'even-ai-voice.settings.v1'
+
+export function adoptAiToken(raw: string | null | undefined, base: Settings): Settings | null {
+  if (base.locationToken) return null
+  if (!raw) return null
+  try {
+    const obj = JSON.parse(raw) as { notifyToken?: unknown; relayUrl?: unknown }
+    const token = typeof obj.notifyToken === 'string' ? obj.notifyToken.trim() : ''
+    if (!token) return null
+    const relay = typeof obj.relayUrl === 'string' && obj.relayUrl.trim() ? obj.relayUrl.trim() : ''
+    let relayUrl = base.relayUrl
+    if (relay) {
+      try {
+        new URL(relay)
+        relayUrl = relay
+      } catch {
+        relayUrl = base.relayUrl
+      }
+    }
+    return { ...base, locationToken: token, relayUrl }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 붙여넣은 주소를 받아 준다: 전체 중계 URL 이면 주소와 토큰을 나눈다.
+ */
 export function splitLocationInput(raw: string): { relayUrl: string; locationToken: string } | null {
   const text = String(raw ?? '').trim()
   if (!text) return null
