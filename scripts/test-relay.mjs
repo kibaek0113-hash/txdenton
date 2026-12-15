@@ -1565,6 +1565,30 @@ function startMockTransit() {
         ]);
         return;
       }
+      // 광주: 같은 자리에 GTFS 피드(BS_3651_)·KOTI(BS_KOTI_)·TAGO 가 겹쳐 있다 — 실제 색인 그대로.
+      if (q === '광주역') {
+        send([
+          { stopId: 'BS_3651_510560', name: '광주역(동)', lat: 35.163947, lon: 126.909817 },
+          { stopId: 'BS_KOTI_HWA_2004', name: '광주역(동)', lat: 35.163947, lon: 126.909703 },
+          { stopId: 'BS_TAGO_KJB90', name: '광주역(동)', lat: 35.16394722, lon: 126.90970278 },
+          { stopId: 'BS_TAGO_KJB116', name: '광주역(남)', lat: 35.16312862, lon: 126.9067131 },
+        ]);
+        return;
+      }
+      // 광주역(동) — GTFS 피드 ID 만 가진 정류소를 이름으로 다시 찾을 때 쓰인다.
+      if (q === '광주역(동)') {
+        send([
+          { stopId: 'BS_3651_510560', name: '광주역(동)', lat: 35.163947, lon: 126.909817 },
+          { stopId: 'BS_KOTI_HWA_2004', name: '광주역(동)', lat: 35.163947, lon: 126.909703 },
+          { stopId: 'BS_TAGO_KJB90', name: '광주역(동)', lat: 35.16394722, lon: 126.90970278 },
+        ]);
+        return;
+      }
+      // 경기: 앞 세 글자(GGB)를 여러 시·군이 같이 쓴다 — 좌표로 가까운 도시부터 물어야 한다.
+      if (q === '경계정류장') {
+        send([{ stopId: 'BS_TAGO_GGB999000001', name: '경계정류장', lat: 37.5, lon: 127.09 }]);
+        return;
+      }
       send([]);
       return;
     }
@@ -1578,8 +1602,29 @@ function startMockTransit() {
     }
     if (url.pathname === '/tago/api/realtime') {
       const cityCode = url.searchParams.get('cityCode');
+      const nodeId = url.searchParams.get('nodeId');
       if (cityCode === '22') {
-        send({ enabled: false, cityCode, nodeId: url.searchParams.get('nodeId'), count: 0, arrivals: [] });
+        send({ enabled: false, cityCode, nodeId, count: 0, arrivals: [] });
+        return;
+      }
+      // 서울은 TAGO 실시간이 없다 — 도시 코드 11 로 물으면 빈 답(경기 정류소의 첫 후보로 흔히 나온다).
+      if (cityCode === '11') {
+        send({ enabled: true, cityCode, nodeId, count: 0, arrivals: [] });
+        return;
+      }
+      // 경기 경계 정류소: 하남(31180)으로 물어야만 답한다.
+      if (nodeId === 'GGB999000001') {
+        if (cityCode !== '31180') {
+          send({ enabled: true, cityCode, nodeId, count: 0, arrivals: [] });
+          return;
+        }
+        send({
+          enabled: true,
+          cityCode,
+          nodeId,
+          count: 1,
+          arrivals: [{ routeNo: '77', routeType: '일반버스', stopsLeft: 3, etaSec: 240, etaMin: 4 }],
+        });
         return;
       }
       send({
@@ -1821,6 +1866,79 @@ async function testTransitLocal(base, transit) {
     assert.equal(r.json.arrivals[0].stops, 4);
     assert.equal(r.json.source, 'daero TAGO 실시간 도착');
     return routes.join(' · ');
+  });
+
+  await check('op=search 광주: KJB 접두어로 도시 코드 24(광주)를 채우고, 같은 자리 GTFS 중복은 TAGO 쪽만 남긴다', async () => {
+    const r = await call(base, `?action=transit&op=search&q=${encodeURIComponent('광주역')}`);
+    assert.equal(r.status, 200, r.text);
+    const ids = r.json.items.map((item) => item.id);
+    const nam = r.json.items.find((item) => item.id === 'BS_TAGO_KJB116');
+    assert.equal(nam.cityCode, 24, JSON.stringify(nam));
+    assert.equal(nam.region, '광주');
+    assert.equal(nam.nodeId, 'KJB116');
+    const dong = r.json.items.find((item) => item.id === 'BS_TAGO_KJB90');
+    assert.equal(dong.cityCode, 24);
+    // 같은 이름·같은 자리의 BS_3651_ · BS_KOTI_ 사본은 TAGO 것이 있으면 빠진다.
+    assert.ok(!ids.includes('BS_3651_510560'), ids.join(','));
+    assert.ok(!ids.includes('BS_KOTI_HWA_2004'), ids.join(','));
+    return `${ids.length}곳 · 광주역(남) cityCode 24`;
+  });
+
+  await check('op=arrive 광주: cityCode 없이 BS_TAGO_KJB116 만 보내도 24 로 물어 본다', async () => {
+    const r = await call(base, '?action=transit&op=arrive&kind=bus&id=BS_TAGO_KJB116');
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.ok, true, r.text);
+    assert.equal(r.json.stop.cityCode, 24);
+    assert.equal(r.json.stop.nodeId, 'KJB116');
+    assert.equal(r.json.source, 'daero TAGO 실시간 도착');
+    assert.ok(r.json.arrivals.length > 0);
+    return `${r.json.arrivals.length}줄 · cityCode ${r.json.stop.cityCode}`;
+  });
+
+  await check('op=arrive 광주: BS_3651_510560 은 서울로 새지 않고, 이름·좌표로 TAGO 정류소(KJB90)를 찾아 쓴다', async () => {
+    const before = transitHits();
+    const r = await call(
+      base,
+      '?action=transit&op=arrive&kind=bus&id=BS_3651_510560&stId=510560&name=' +
+        encodeURIComponent('광주역(동)') +
+        '&lat=35.163947&lon=126.909817',
+    );
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.ok, true, r.text);
+    assert.equal(r.json.stop.nodeId, 'KJB90');
+    assert.equal(r.json.stop.cityCode, 24);
+    assert.equal(r.json.source, 'daero TAGO 실시간 도착');
+    assert.ok(r.json.arrivals.length > 0);
+    const hits = transit.hits.slice(before);
+    assert.ok(!hits.includes('/seoul/mBus/bus/getStationByUid.bms'), hits.join(','));
+    return `KJB90 · cityCode 24`;
+  });
+
+  await check('op=arrive: 실시간을 주지 않는 정류소는 missing_stop 이 아니라 안내(404)', async () => {
+    const r = await call(base, '?action=transit&op=arrive&kind=bus&id=BS_3651_999999&stId=999999');
+    assert.equal(r.status, 404, r.text);
+    assert.equal(r.json.ok, false);
+    assert.equal(r.json.error, 'no_realtime_stop');
+    assert.ok(r.json.message.includes('실시간'), r.json.message);
+  });
+
+  await check('op=arrive: 모르는 접두어는 도시 코드를 알 수 없다고 말한다', async () => {
+    const r = await call(base, '?action=transit&op=arrive&kind=bus&id=BS_TAGO_XXX000001');
+    assert.equal(r.status, 404, r.text);
+    assert.equal(r.json.error, 'no_realtime_city');
+  });
+
+  await check('op=arrive 경기: 접두어(GGB)가 여러 시·군에 쓰이면 가까운 도시부터 물어 답이 오는 곳을 쓴다', async () => {
+    const r = await call(
+      base,
+      '?action=transit&op=arrive&kind=bus&id=BS_TAGO_GGB999000001&lat=37.5&lon=127.09',
+    );
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.ok, true, r.text);
+    // 첫 후보 서울(11)은 빈 답 — 다음 후보 하남(31180)이 답한다.
+    assert.equal(r.json.stop.cityCode, 31180);
+    assert.deepEqual(r.json.arrivals.map((a) => a.route), ['77']);
+    return `cityCode ${r.json.stop.cityCode}`;
   });
 
   await check('op=arrive 지방 버스: 실시간이 없는 도시는 그렇게 말한다', async () => {

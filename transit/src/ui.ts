@@ -266,6 +266,13 @@ export function mountUi(settings: Settings, isReal: boolean, handlers: UiHandler
   const previewNote = $('preview-note')
   if (previewNote) previewNote.hidden = isReal
 
+  // Even 앱 안(WebView)에서도 미리보기는 안경에 보내는 화면을 그대로 보여 준다.
+  const lensHint = $('lens-hint')
+  if (lensHint && isReal) {
+    lensHint.textContent =
+      '안경에 보내는 화면을 그대로 보여 줍니다 — 위 칸 정류장 이름·몇 번째·갱신 시각, 가운데 칸 도착 4줄, 아래 칸 조작 안내. 조작은 안경에서 쓸기·톡으로 합니다.'
+  }
+
   const form = $('search-form') as HTMLFormElement | null
   const input = $('q') as HTMLInputElement | null
   form?.addEventListener('submit', (event) => {

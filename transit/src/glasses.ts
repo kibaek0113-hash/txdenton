@@ -91,6 +91,21 @@ export interface Glasses {
   exit(): Promise<void>
 }
 
+/** 폰 화면의 "안경 화면 미리보기"(#lens-preview) 세 칸에 같은 글자를 넣는다.
+ *  브라우저 미리보기와 Even 앱 안의 WebView 가 둘 다 이 함수로 그린다 — 앱 안에서도
+ *  미리보기가 비어 있지 않게(예전에는 PreviewGlasses 만 그렸다). */
+export function drawLensPreview(texts: HudTexts): void {
+  if (typeof document === 'undefined') return
+  for (const [cls, key] of [
+    ['lens-top', 'top'],
+    ['lens-center', 'center'],
+    ['lens-bottom', 'bottom'],
+  ] as const) {
+    const node = document.querySelector(`#lens-preview .${cls}`)
+    if (node) node.textContent = texts[key]
+  }
+}
+
 // SDK 는 BLE 링크가 끊기지 않게 호출을 겹치지 않게 보내야 하고, 한 호출이 멈출
 // 수 있다. 모든 호출을 한 줄로 세우고 시간 제한을 둔다.
 function makeQueue() {
@@ -219,6 +234,8 @@ export class RealGlasses implements Glasses {
   }
 
   async showHud(texts: HudTexts): Promise<boolean> {
+    // 안경에 보내는 것과 같은 글자를 폰 미리보기에도 그린다(Even 앱 안에서도 보이게).
+    drawLensPreview(texts)
     const model = hudPage(texts)
     if (this.created) {
       try {
@@ -244,6 +261,7 @@ export class RealGlasses implements Glasses {
   }
 
   async updateHud(texts: HudTexts): Promise<void> {
+    drawLensPreview(texts)
     const entries: [HudBox, string][] = [
       [HUD_BOXES[0], texts.top],
       [HUD_BOXES[1], texts.center],
@@ -332,14 +350,7 @@ class PreviewGlasses implements Glasses {
   }
 
   private draw() {
-    for (const [id, key] of [
-      ['lens-top', 'top'],
-      ['lens-center', 'center'],
-      ['lens-bottom', 'bottom'],
-    ] as const) {
-      const node = document.querySelector(`#lens-preview .${id}`)
-      if (node) node.textContent = this.texts[key]
-    }
+    drawLensPreview(this.texts)
   }
 
   onInput(cb: (input: GlassesInput) => void) {

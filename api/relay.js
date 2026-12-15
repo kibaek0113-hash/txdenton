@@ -30,7 +30,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const SERVICE = 'txdenton-relay';
-const VERSION = '1.4.0';
+const VERSION = '1.4.1';
 
 const MAX_PHOTO_BYTES = 4 * 1024 * 1024; // 4MB (Vercel 요청 본문 한도 4.5MB)
 const PHOTO_TTL_SECONDS = 180;
@@ -2140,7 +2140,7 @@ async function handleLocation(req, res, store, token, url) {
 
 /* ---------------------------------------------------------------- handler */
 
-/* ══════════════════════════════════════════════ 🚌 버스·지하철 (1.4.0)
+/* ══════════════════════════════════════════════ 🚌 버스·지하철 (1.4.0 → 1.4.1)
  *
  *   Even Transit 이 읽는 실시간 도착. 셋 다 키가 없다.
  *     · 서울 버스   m.bus.go.kr 모바일 — 정류소 도착(getStationByUid) · 근처 정류소(getStationByPos)
@@ -2158,6 +2158,10 @@ async function handleLocation(req, res, store, token, url) {
  *   ?action=transit&op=arrive&kind=bus&arsId=22339&stId=121000262
  *   ?action=transit&op=arrive&kind=bus&cityCode=21&nodeId=BSB509950000[&key=TAGO키]
  *   ?action=transit&op=arrive&kind=subway&station=강남
+ *
+ *   1.4.1: 지방 정류소의 도시 코드를 정류소 ID 앞 세 글자에서 알아낸다(KJB=광주 24 …). 접두어를
+ *   여러 시·군이 같이 쓰면 좌표로 가까운 도시부터 묻는다. BS_3651_510560 처럼 GTFS 피드 ID 만
+ *   있는 정류소는 이름·좌표로 실시간을 주는 BS_TAGO_ 정류소를 찾아 붙인다(빈 "missing_stop" 대신).
  */
 
 const TRANSIT_TTL_SECONDS = 15;
@@ -2172,25 +2176,165 @@ const TRANSIT_MAX_RADIUS = 1000;
 const TRANSIT_UA =
   'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 
-/** TAGO 정류소 ID 앞 세 글자 → 도시 코드(행정표준 시도 코드). */
+/** TAGO 정류소 ID 앞 세 글자 → [도시 코드, 짧은 이름].
+ *
+ *  공공데이터포털 「전국 버스정류장 위치정보」의 정류장번호·도시코드(2024-10-28 판)를 그대로 옮겼다.
+ *  도시 코드는 시·군 단위다 — 시·도 단위(예: 경기 31, 강원 32)로 물으면 TAGO 가 빈 답을 준다.
+ *  서울은 m.bus.go.kr 을 먼저 쓰지만, TAGO 접두어(SEL)로 오는 정류소도 있어 함께 둔다. */
 const TAGO_CITY = {
-  SEL: { code: 11, name: '서울' },
-  BSB: { code: 21, name: '부산' },
-  DGB: { code: 22, name: '대구' },
-  ICB: { code: 23, name: '인천' },
-  GJB: { code: 24, name: '광주' },
-  DJB: { code: 25, name: '대전' },
-  ULB: { code: 26, name: '울산' },
-  SJB: { code: 29, name: '세종' },
-  GGB: { code: 31, name: '경기' },
-  GWB: { code: 32, name: '강원' },
-  CGB: { code: 33, name: '충북' },
-  CNB: { code: 34, name: '충남' },
-  JBB: { code: 35, name: '전북' },
-  JNB: { code: 36, name: '전남' },
-  KBB: { code: 37, name: '경북' },
-  KNB: { code: 38, name: '경남' },
-  JJB: { code: 39, name: '제주' },
+  ASB: [34040, '아산'], BEB: [33320, '보은'],
+  BSB: [21, '부산'], CAB: [34010, '천안'],
+  CCB: [32010, '춘천'], CGB: [37390, '칠곡'],
+  CHB: [33020, '충주'], CJB: [33010, '청주'],
+  CWB: [38010, '창원'], DGB: [22, '대구'],
+  DJB: [25, '대전'], GCB: [37030, '김천'],
+  GHB: [38070, '김해'], GJB: [38090, '거제'],
+  GMB: [37050, '구미'], GOB: [34020, '공주'],
+  GRB: [34070, '계룡'], GSB: [36320, '곡성'],
+  GUB: [35020, '군산'], GYB: [37100, '경산'],
+  HPB: [36430, '함평'], ICB: [23, '인천'],
+  JCB: [33030, '제천'], JEB: [39, '제주'],
+  JJB: [38030, '진주'], JUB: [35010, '전주'],
+  KJB: [24, '광주'], KUB: [37020, '경주'],
+  KYB: [36060, '광양'], MYB: [38080, '밀양'],
+  NJB: [36040, '나주'], NWB: [35050, '남원'],
+  OCB: [33330, '옥천'], PHB: [37010, '포항'],
+  SAB: [38060, '사천'], SCB: [36030, '순천'],
+  SJB: [12, '세종'], SSB: [34050, '서산'],
+  USB: [26, '울산'], WJB: [32020, '원주'],
+  YCB: [37070, '영천'], YEB: [36020, '여수'],
+  YSB: [38100, '양산'], SEL: [11, '서울'],
+};
+
+/** 앞 세 글자를 여러 시·군이 같이 쓰는 곳(경기 GGB, 충남·전북·경북 일부 등).
+ *  도시 코드가 시·군마다 달라 접두어만으로는 알 수 없으니, 정류소 좌표에서 가까운 도시부터 고른다.
+ *  한 줄 = [도시 코드, 이름, 그 도시 정류소들의 중심 위도·경도]. */
+const TAGO_CITY_GROUPS = {
+  ADB: [
+    [37040, '안동', 36.591, 128.711], [37400, '예천', 36.645, 128.423],
+  ],
+  CNB: [
+    [34370, '예산', 36.674, 126.776], [34360, '홍성', 36.574, 126.636],
+    [34040, '아산', 36.804, 126.995], [34030, '보령', 36.468, 126.542],
+    [34350, '청양', 36.503, 126.82], [34380, '태안', 36.795, 126.757],
+    [34050, '서산', 36.787, 126.47], [34020, '공주', 36.497, 127.161],
+  ],
+  GGB: [
+    [11, '서울', 37.54, 126.988], [31240, '화성', 37.173, 126.916],
+    [31190, '용인', 37.252, 127.177], [23, '인천', 37.519, 126.637],
+    [31100, '고양', 37.665, 126.823], [31200, '파주', 37.805, 126.796],
+    [31070, '평택', 37.018, 127.017], [31130, '남양주', 37.658, 127.219],
+    [31260, '양주', 37.823, 127.016], [31010, '수원', 37.277, 127.009],
+    [31020, '성남', 37.408, 127.128], [31220, '안성', 37.03, 127.281],
+    [31250, '광주', 37.382, 127.271], [31090, '안산', 37.307, 126.794],
+    [31230, '김포', 37.655, 126.646], [31210, '이천', 37.235, 127.474],
+    [31150, '시흥', 37.383, 126.771], [31320, '여주', 37.303, 127.613],
+    [31270, '포천', 37.916, 127.218], [31050, '부천', 37.501, 126.787],
+    [31380, '양평', 37.51, 127.535], [31370, '가평', 37.794, 127.461],
+    [31040, '안양', 37.397, 126.937], [31030, '의정부', 37.74, 127.063],
+    [31350, '연천', 38.057, 127.041], [31180, '하남', 37.534, 127.194],
+    [31140, '오산', 37.16, 127.058], [31160, '군포', 37.35, 126.935],
+    [31060, '광명', 37.453, 126.87], [31170, '의왕', 37.362, 126.981],
+    [31080, '동두천', 37.906, 127.063], [31120, '구리', 37.608, 127.135],
+    [31110, '과천', 37.433, 126.999], [33370, '음성', 36.975, 127.603],
+    [32310, '홍천', 37.717, 127.926], [22, '대구', 35.897, 128.622],
+    [32020, '원주', 37.388, 127.973], [33020, '충주', 37.009, 127.911],
+    [32010, '춘천', 37.865, 127.712], [25, '대전', 36.341, 127.379],
+    [34010, '천안', 36.817, 127.177], [26, '울산', 35.534, 129.272],
+    [37080, '상주', 36.43, 128.107], [37040, '안동', 36.591, 128.711],
+    [34020, '공주', 36.497, 127.161], [32340, '평창', 37.433, 128.466],
+    [33310, '청원', 36.655, 127.444], [32320, '횡성', 37.484, 128.02],
+    [37050, '구미', 36.084, 128.385], [33380, '단양', 37.005, 128.369],
+    [36060, '광양', 34.954, 127.608], [33030, '제천', 37.09, 128.174],
+    [33350, '진천', 36.877, 127.456], [37020, '경주', 35.834, 129.232],
+    [32030, '강릉', 37.779, 128.868], [32360, '철원', 38.211, 127.334],
+    [37090, '문경', 36.654, 128.176], [34040, '아산', 36.804, 126.995],
+    [35011, '전주', 35.855, 127.094], [35310, '완주', 35.88, 127.121],
+    [21, '부산', 35.171, 129.037], [33010, '청주', 36.628, 127.437],
+    [34390, '당진', 36.893, 126.67], [37010, '포항', 36.05, 129.355],
+    [37320, '의성', 36.358, 128.602], [37030, '김천', 36.086, 128.106],
+    [38070, '김해', 35.236, 128.841], [37330, '청송', 36.381, 129.028],
+    [35040, '정읍', 35.613, 126.882], [37370, '고령', 35.739, 128.305],
+    [37060, '영주', 36.842, 128.608], [33360, '괴산', 36.788, 127.8],
+    [35370, '고창', 35.446, 126.614], [37070, '영천', 35.983, 128.91],
+    [37420, '울진', 36.916, 129.384], [34060, '논산', 36.194, 127.133],
+    [35030, '익산', 36.018, 127.06], [35060, '김제', 35.809, 126.891],
+    [35350, '임실', 35.591, 127.248], [38100, '양산', 35.374, 129.093],
+    [36450, '장성', 35.31, 126.761], [34320, '연기', 36.557, 127.282],
+    [34360, '홍성', 36.574, 126.636], [35020, '군산', 35.963, 126.739],
+    [37310, '군위', 36.171, 128.627], [38400, '합천', 35.556, 128.147],
+    [34030, '보령', 36.468, 126.542], [37400, '예천', 36.645, 128.423],
+    [38060, '사천', 35.02, 128.066], [37410, '봉화', 36.909, 128.85],
+    [38010, '창원', 35.208, 128.648], [38020, '마산', 35.24, 128.573],
+    [38330, '창녕', 35.511, 128.481], [38320, '함안', 35.299, 128.43],
+    [32330, '영월', 37.188, 128.488], [32410, '양양', 38.041, 128.636],
+    [34340, '서천', 36.114, 126.673], [34050, '서산', 36.787, 126.47],
+    [35050, '남원', 35.435, 127.416], [36420, '무안', 34.959, 126.425],
+    [36430, '함평', 35.119, 126.547], [32040, '동해', 37.547, 129.099],
+    [37380, '성주', 35.912, 128.258], [32390, '인제', 37.939, 128.222],
+    [37390, '칠곡', 36.042, 128.419], [38380, '함양', 35.54, 127.737],
+    [34330, '부여', 36.243, 126.872], [36020, '여수', 34.73, 127.661],
+    [36030, '순천', 34.946, 127.48], [36440, '영광', 35.311, 126.539],
+    [33320, '보은', 36.468, 127.679], [33330, '옥천', 36.312, 127.622],
+    [33340, '영동', 36.173, 127.804], [34370, '예산', 36.674, 126.776],
+    [35380, '부안', 35.687, 126.688], [37340, '영양', 36.672, 129.12],
+    [37350, '영덕', 36.487, 129.332], [38360, '하동', 35.098, 127.795],
+    [36040, '나주', 35.038, 126.748], [37100, '경산', 35.858, 128.64],
+    [38080, '밀양', 35.48, 128.762], [38030, '진주', 35.193, 128.113],
+    [38390, '거창', 35.719, 127.917], [32060, '속초', 38.202, 128.59],
+    [36330, '구례', 35.23, 127.488], [33390, '증평', 36.8, 127.598],
+    [37360, '청도', 35.668, 128.746], [38310, '의령', 35.388, 128.293],
+    [32070, '삼척', 37.241, 129.088], [32350, '정선', 37.225, 128.697],
+    [36010, '목포', 34.83, 126.439], [36310, '담양', 35.315, 126.984],
+    [36400, '해남', 34.545, 126.519], [36410, '영암', 34.81, 126.631],
+    [36460, '완도', 34.322, 126.783], [36470, '진도', 34.456, 126.25],
+    [35320, '진안', 35.81, 127.426], [35340, '장수', 35.69, 127.545],
+    [34350, '청양', 36.503, 126.82], [36350, '고흥', 34.627, 127.312],
+    [36390, '강진', 34.638, 126.768], [38040, '진해', 35.145, 128.662],
+    [38350, '남해', 34.829, 127.939], [32050, '태백', 37.159, 128.992],
+    [38340, '고성', 35.017, 128.299],
+  ],
+  MPB: [
+    [36010, '목포', 34.83, 126.439], [36410, '영암', 34.81, 126.631],
+    [36420, '무안', 34.959, 126.425],
+  ],
+  TSB: [
+    [34390, '당진', 36.893, 126.67], [35060, '김제', 35.809, 126.891],
+    [37080, '상주', 36.43, 128.107], [35040, '정읍', 35.613, 126.882],
+    [36400, '해남', 34.545, 126.519], [34060, '논산', 36.194, 127.133],
+    [34330, '부여', 36.243, 126.872], [32310, '홍천', 37.717, 127.926],
+    [35370, '고창', 35.446, 126.614], [37320, '의성', 36.358, 128.602],
+    [37090, '문경', 36.654, 128.176], [36350, '고흥', 34.627, 127.312],
+    [37060, '영주', 36.842, 128.608], [35380, '부안', 35.687, 126.688],
+    [36450, '장성', 35.31, 126.761], [33360, '괴산', 36.788, 127.8],
+    [33370, '음성', 36.975, 127.603], [33340, '영동', 36.173, 127.804],
+    [38400, '합천', 35.556, 128.147], [38320, '함안', 35.299, 128.43],
+    [38050, '통영', 34.86, 128.404], [36380, '장흥', 34.648, 126.932],
+    [37420, '울진', 36.916, 129.384], [38340, '고성', 35.017, 128.299],
+    [38390, '거창', 35.719, 127.917], [38310, '의령', 35.388, 128.293],
+    [37380, '성주', 35.912, 128.258], [38360, '하동', 35.098, 127.795],
+    [38380, '함양', 35.54, 127.737], [33350, '진천', 36.877, 127.456],
+    [32330, '영월', 37.188, 128.488], [38330, '창녕', 35.511, 128.481],
+    [37410, '봉화', 36.909, 128.85], [35350, '임실', 35.591, 127.248],
+    [38350, '남해', 34.829, 127.939], [35320, '진안', 35.81, 127.426],
+    [36480, '신안', 34.9, 126.158], [37310, '군위', 36.171, 128.627],
+    [35360, '순창', 35.409, 127.123], [37360, '청도', 35.668, 128.746],
+    [36460, '완도', 34.322, 126.783], [37370, '고령', 35.739, 128.305],
+    [36470, '진도', 34.456, 126.25], [32050, '태백', 37.159, 128.992],
+    [38370, '산청', 35.408, 127.928], [33380, '단양', 37.005, 128.369],
+    [35330, '무주', 35.959, 127.692], [32410, '양양', 38.041, 128.636],
+    [36330, '구례', 35.23, 127.488], [32360, '철원', 38.211, 127.334],
+    [35340, '장수', 35.69, 127.545], [32070, '삼척', 37.241, 129.088],
+    [37430, '울릉', 37.506, 130.872], [36440, '영광', 35.311, 126.539],
+    [32390, '인제', 37.939, 128.222], [32350, '정선', 37.225, 128.697],
+    [32060, '속초', 38.202, 128.59], [32340, '평창', 37.433, 128.466],
+    [35030, '익산', 36.018, 127.06], [32030, '강릉', 37.779, 128.868],
+    [32380, '양구', 38.022, 128.056],
+  ],
+  YDB: [
+    [37350, '영덕', 36.487, 129.332], [37340, '영양', 36.672, 129.12],
+    [37330, '청송', 36.381, 129.028],
+  ],
 };
 
 /** 서울 지하철 호선 이름(subwayId). 모르는 값은 숫자만 남겨 "1077호선" 처럼 쓰지 않는다. */
@@ -2328,9 +2472,42 @@ function transitLimit(list) {
   return transitSortArrivals(list).slice(0, TRANSIT_MAX_ARRIVALS);
 }
 
-/** daero GTFS 색인의 정류소 한 줄 → 앱이 쓰는 모양.
- *  near 응답에는 좌표가 없다(이름·도보 초만) — 좌표는 있는 것만 넣는다. */
-function transitStopItem(row) {
+/** 정류소 ID 앞 세 글자가 가리키는 도시 후보 — 좌표가 있으면 가까운 도시부터, 없으면 많은 정류소 순. */
+function transitCityCandidates(nodeId, lat, lon) {
+  const prefix = String(nodeId || '').trim().slice(0, 3).toUpperCase();
+  if (!prefix) return [];
+  const one = TAGO_CITY[prefix];
+  if (one) return [{ code: one[0], name: one[1] }];
+  const group = TAGO_CITY_GROUPS[prefix];
+  if (!group) return [];
+  const hasPos = Number.isFinite(lat) && Number.isFinite(lon);
+  const list = group.map(([code, name, atLat, atLon]) => ({
+    code,
+    name,
+    dist: hasPos ? transitMeters(lat, lon, atLat, atLon) : 0,
+  }));
+  if (hasPos) list.sort((a, b) => a.dist - b.dist);
+  return list;
+}
+
+/** 도시 코드 → 짧은 이름(광주·수원). 앱이 보낸 cityCode 의 이름을 다시 채울 때 쓴다. */
+function transitCityName(code) {
+  const want = Number(code);
+  if (!Number.isFinite(want)) return '';
+  for (const one of Object.values(TAGO_CITY)) {
+    if (one[0] === want) return one[1];
+  }
+  for (const group of Object.values(TAGO_CITY_GROUPS)) {
+    for (const [groupCode, name] of group) {
+      if (groupCode === want) return name;
+    }
+  }
+  return '';
+}
+
+/** daero 색인의 정류소 한 줄 → 앱이 쓰는 모양.
+ *  near 응답에는 좌표가 없다(이름·도보 초만) — 좌표는 있는 것만 넣고, 도시를 가릴 때는 at(내 위치)을 쓴다. */
+function transitStopItem(row, at) {
   if (!row || typeof row !== 'object') return null;
   const id = String(row.stopId || '').trim();
   const name = tidyText(String(row.name || ''));
@@ -2338,6 +2515,8 @@ function transitStopItem(row) {
   const lon = Number(row.lon);
   if (!id || !name) return null;
   const hasPos = Number.isFinite(lat) && Number.isFinite(lon);
+  const atLat = !hasPos && at && Number.isFinite(Number(at.lat)) ? Number(at.lat) : null;
+  const atLon = !hasPos && at && Number.isFinite(Number(at.lon)) ? Number(at.lon) : null;
   let kind = 'bus';
   let region = '';
   let cityCode = null;
@@ -2350,14 +2529,17 @@ function transitStopItem(row) {
     stId = id.slice('BS_1100_'.length);
   } else if (id.startsWith('BS_TAGO_')) {
     nodeId = id.slice('BS_TAGO_'.length);
-    const city = TAGO_CITY[nodeId.slice(0, 3)];
+    // 광주(KJB)처럼 앞 세 글자가 도시를 가리킨다 — 도시 코드를 채워 두면 앱이 그대로 도착을 묻는다.
+    const city = transitCityCandidates(nodeId, hasPos ? lat : atLat, hasPos ? lon : atLon)[0];
     if (city) {
       region = city.name;
       cityCode = city.code;
     }
   } else if (id.startsWith('BS_')) {
+    // BS_3651_510560 은 광주 GTFS 피드, BS_KOTI_HWA_2004 는 KOTI 자료 — 실시간을 주는 쪽은 BS_TAGO_ 다.
+    // 여기서는 stId 만 남기고, 도착은 이름·좌표로 TAGO 정류소를 찾아 묻는다(transitResolveStop).
     const parts = id.split('_');
-    stId = parts[2] || '';
+    if (parts.length === 3 && /^\d+$/.test(parts[1]) && /^\d+$/.test(parts[2])) stId = parts[2];
   }
   const walk = Number(row.walkSec);
   return {
@@ -2375,6 +2557,47 @@ function transitStopItem(row) {
 
 function transitFail(req, res, status, error, message) {
   fail(req, res, status, error, message, { 'X-Relay-Transit': 'error' });
+}
+
+/** daero 색인에는 한 정류소가 여러 피드로 겹쳐 들어 있다(광주역(동) = BS_3651_510560 ·
+ *  BS_KOTI_HWA_2004 · BS_TAGO_KJB90). 이름과 자리가 같은 것들 중 실시간 도착을 주는
+ *  BS_TAGO_ 쪽만 남긴다 — 안경 목록이 같은 이름 세 줄로 차지 않게. */
+function transitDedupeStops(items) {
+  const realtime = items.filter((item) => item.kind === 'bus' && item.nodeId && item.lat !== undefined);
+  if (!realtime.length) return items;
+  return items.filter((item) => {
+    if (item.kind !== 'bus' || item.nodeId || item.lat === undefined) return true;
+    return !realtime.some(
+      (other) => other.name === item.name && transitMeters(item.lat, item.lon, other.lat, other.lon) <= 40,
+    );
+  });
+}
+
+/** 이름·자리로 실시간 도착을 주는 TAGO 정류소를 찾는다.
+ *
+ *  BS_3651_510560 같은 GTFS 피드 ID 만으로는 cityCode·nodeId 를 알 수 없어 도착을 물을 수 없다.
+ *  같은 이름을 색인에서 다시 찾아 250m 안의 BS_TAGO_ 정류소를 고른다(광주역(동) → KJB90).
+ */
+async function transitResolveStop(name, lat, lon) {
+  const query = tidyText(String(name || '')).trim();
+  if (!query) return null;
+  let items = [];
+  try {
+    items = await transitSearch(query, { lat, lon });
+  } catch {
+    return null;
+  }
+  const hasPos = Number.isFinite(lat) && Number.isFinite(lon);
+  let best = null;
+  for (const item of items) {
+    if (item.kind !== 'bus' || !item.nodeId) continue;
+    if (!hasPos) return { nodeId: item.nodeId, name: item.name };
+    if (item.lat === undefined) continue;
+    const dist = transitMeters(lat, lon, item.lat, item.lon);
+    if (dist > 250) continue;
+    if (!best || dist < best.dist) best = { nodeId: item.nodeId, name: item.name, dist };
+  }
+  return best;
 }
 
 /**
@@ -2427,7 +2650,7 @@ async function transitSearch(query, opts = {}) {
   }
 
   const here = opts.lat !== null && opts.lat !== undefined && opts.lon !== null && opts.lon !== undefined;
-  const items = [...byId.values()];
+  const items = transitDedupeStops([...byId.values()]);
 
   // 지하철역 — 색인이 안 줬으면 도착 API 로 확인한 것을 맨 앞에 놓는다(호선까지).
   const rows = await stationProbe;
@@ -2520,7 +2743,8 @@ async function transitNear(lat, lon, radius) {
 
   const seoulIds = items.map((item) => item.id);
   for (const raw of Array.isArray(daeroRows) ? daeroRows : []) {
-    const item = transitStopItem(raw);
+    // near 응답에는 좌표가 없다 — 도시를 가릴 때는 내 위치를 쓴다.
+    const item = transitStopItem(raw, { lat, lon });
     if (!item) continue;
     // 이미 서울 정류소로 받은 것은 좌표까지 있는 쪽을 남긴다.
     if (item.stId && seoulStops.has(item.stId)) continue;
@@ -2783,7 +3007,8 @@ async function handleTransit(req, res, store, url) {
   const arsId = String(url.searchParams.get('arsId') || '').trim();
   const stIdParam = String(url.searchParams.get('stId') || '').trim();
   const nodeId = String(url.searchParams.get('nodeId') || '').trim();
-  const cityCodeParam = transitNumber(url.searchParams.get('cityCode'), 1, 99);
+  // TAGO 도시 코드는 시·군 단위다(광주 24 · 수원 31010) — 두 자리로 자르면 경기·강원이 통째로 빠진다.
+  const cityCodeParam = transitNumber(url.searchParams.get('cityCode'), 1, 99999);
   const userKey = String(url.searchParams.get('key') || '').trim();
 
   const isSubway = kind === 'subway' || id.startsWith('RS_') || (!kind && !!q && !id && !arsId);
@@ -2822,30 +3047,62 @@ async function handleTransit(req, res, store, url) {
   }
 
   // ── 버스 ────────────────────────────────────────────────────────────────
-  const isSeoul = !!arsId || id.startsWith('BS_1100_') || (!!stIdParam && !nodeId);
-  const tagoCity = cityCodeParam || (() => {
-    const node = nodeId || (id.startsWith('BS_TAGO_') ? id.slice('BS_TAGO_'.length) : '');
-    const city = TAGO_CITY[node.slice(0, 3)];
-    return city ? city.code : null;
-  })();
-  const tagoNode = nodeId || (id.startsWith('BS_TAGO_') ? id.slice('BS_TAGO_'.length) : '');
+  // 서울은 ARS 번호로만 판단한다. 예전에는 stId 만 보고 서울로 갔는데, 지방 정류소도 stId 를
+  // 함께 보내와(BS_3651_510560) 서울 버스 API 로 새는 바람에 "정류소를 찾지 못했습니다"가 났다.
+  const isSeoul =
+    !!arsId || id.startsWith('BS_1100_') || (!!stIdParam && !nodeId && !id && !cityCodeParam);
+  let tagoNode = nodeId || (id.startsWith('BS_TAGO_') ? id.slice('BS_TAGO_'.length) : '');
+  let stopName = name;
 
   if (!isSeoul && !tagoNode) {
-    transitFail(req, res, 400, 'missing_stop', 'id · arsId · nodeId 중 하나가 필요합니다.');
-    return;
+    if (!id && !stIdParam) {
+      transitFail(req, res, 400, 'missing_stop', 'id · arsId · nodeId 중 하나가 필요합니다.');
+      return;
+    }
+    // 실시간을 주는 것은 BS_TAGO_ 정류소뿐 — 같은 이름·자리로 한 번 찾아 본다.
+    const found = await transitResolveStop(name, lat, lon);
+    if (!found) {
+      transitFail(
+        req,
+        res,
+        404,
+        'no_realtime_stop',
+        '이 정류소는 실시간 도착을 주지 않습니다. 이름으로 다시 찾거나 다른 정류소를 골라 주세요.',
+      );
+      return;
+    }
+    tagoNode = found.nodeId;
+    stopName = stopName || found.name;
   }
+
+  const cityList = cityCodeParam
+    ? [{ code: cityCodeParam, name: transitCityName(cityCodeParam) }]
+    : isSeoul
+      ? []
+      : transitCityCandidates(tagoNode, lat, lon);
+  let tagoCity = cityList.length ? cityList[0].code : null;
 
   const cacheKey = isSeoul
     ? `bus:seoul:${arsId || stIdParam || id}:${stIdParam}`
-    : `bus:tago:${tagoCity || ''}:${tagoNode}:${userKey ? 'k' : ''}`;
+    : `bus:tago:${cityList.map((city) => city.code).join('.')}:${tagoNode}:${userKey ? 'k' : ''}`;
   const hit = transitCacheGet(cacheKey);
   if (hit) {
-    sendJson(req, res, 200, { ...hit, cached: true }, { 'X-Relay-Transit': 'hit' });
+    // 같은 TAGO 정류소를 다른 ID·이름으로 불렀을 수 있다(BS_3651_510560 과 BS_KOTI_HWA_2004 는
+    // 같은 자리다). 지난 답에서는 도착 정보만 빌리고, 정류소 표시는 이번 요청 것을 쓴다.
+    const echoed = hit.stop
+      ? { ...hit.stop, ...(id ? { id } : {}), ...(stopName ? { name: stopName } : {}) }
+      : hit.stop;
+    sendJson(
+      req,
+      res,
+      200,
+      { ...hit, ...(echoed ? { stop: echoed } : {}), cached: true },
+      { 'X-Relay-Transit': 'hit' },
+    );
     return;
   }
 
   try {
-    let stopName = name;
     let stopArsId = arsId;
     let stopStId = stIdParam || (id.startsWith('BS_1100_') ? id.slice('BS_1100_'.length) : '');
     let result = null;
@@ -2874,17 +3131,30 @@ async function handleTransit(req, res, store, url) {
       result = await transitTagoDirect(tagoCity, tagoNode, userKey);
       source = '공공데이터포털 TAGO(내 키)';
     } else {
-      if (!tagoCity) {
+      if (!cityList.length) {
         transitFail(
           req,
           res,
-          400,
-          'missing_city',
+          404,
+          'no_realtime_city',
           '이 정류소의 도시 코드를 알 수 없습니다. cityCode 를 함께 보내 주세요.',
         );
         return;
       }
-      result = await transitTagoBus(tagoCity, tagoNode);
+      // 접두어를 여러 시·군이 같이 쓰는 곳(GGB·TSB …)은 가까운 도시부터 몇 곳만 물어 본다 —
+      // 엉뚱한 도시 코드로 물으면 TAGO 가 조용히 빈 답을 주기 때문이다.
+      for (const city of cityList.slice(0, 3)) {
+        const tried = await transitTagoBus(city.code, tagoNode);
+        if (!result) {
+          result = tried;
+          tagoCity = city.code;
+        }
+        if (tried.arrivals.length) {
+          result = tried;
+          tagoCity = city.code;
+          break;
+        }
+      }
       source = 'daero TAGO 실시간 도착';
     }
 

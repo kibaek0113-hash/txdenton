@@ -15,7 +15,7 @@
 | ↳ 📊 **홈 위젯** (1.4.0) | 안경 홈 대시보드 자리에 카드(삼전·HLB·엔비디아·날씨+환율)와 펼친 뷰(코스피·습도·오늘 기온·달러) — 앱을 열지 않아도 5분마다 새로 | Even 앱 → Even Hub → 앱 → **대시보드에 추가** | — |
 | **Even News** (한국어 뉴스) | 안경에 오늘의 헤드라인 5줄 — 쓸기로 고르고 톡으로 열면 제목+핵심 3줄, 두 번 톡이면 읽어 줌 | <https://kibaek0113-hash.github.io/txdenton/news/> | <https://kibaek0113-hash.github.io/txdenton/news/even-news.ehpk> |
 | **Even Navi** (길안내, **1.0.1**) | 목적지를 고르면 안경 세 칸 HUD(목적지·남은 거리 / 다음 회전 아이콘·거리·도로명 / 그다음 회전·조작) — 도보·차량, 구간 자동 전환, 회전 120m 전 이어폰 안내, 즐겨찾기·최근. **1.0.1에서 카카오·네이버지도는 앱 안에서 열면 오류 화면(intent://)이 뜨므로 주소 복사로, 모드를 바꾸면 옛 경로 카드를 즉시 비우고, 톡 위치 갱신은 새 좌표를 받은 뒤에 그린다** | <https://kibaek0113-hash.github.io/txdenton/nav/> | <https://kibaek0113-hash.github.io/txdenton/nav/even-navi.ehpk> |
-| **Even Transit** (한국 버스·지하철 도착, **1.0.0**) | 즐겨찾기 정류장·역의 실시간 도착을 안경 세 칸 HUD에(이름·갱신 시각 / 도착 4줄 / 조작) — 쓸기로 정류장 넘기기, 톡으로 새로고침, 두 번 톡으로 자동 갱신(20·25·30초). 서울 버스·수도권 지하철·지방 버스 모두 **키 없이** | <https://kibaek0113-hash.github.io/txdenton/transit/> | <https://kibaek0113-hash.github.io/txdenton/transit/even-transit.ehpk> |
+| **Even Transit** (한국 버스·지하철 도착, **1.0.1**) | 즐겨찾기 정류장·역의 실시간 도착을 안경 세 칸 HUD에(이름·갱신 시각 / 도착 4줄 / 조작) — 쓸기로 정류장 넘기기, 톡으로 새로고침, 두 번 톡으로 자동 갱신(20·25·30초). 서울 버스·수도권 지하철·지방 버스 모두 **키 없이**. **1.0.1에서 지방 정류소의 도시 코드를 ID 앞 세 글자에서 알아내(광주 KJB=24) 도착이 빈손으로 돌아오지 않고, 같은 자리 GTFS 사본은 TAGO 쪽만 남기며, 안경 화면 미리보기가 Even 앱 안에서도 채워진다** | <https://kibaek0113-hash.github.io/txdenton/transit/> | <https://kibaek0113-hash.github.io/txdenton/transit/even-transit.ehpk> |
 
 입구 페이지: <https://kibaek0113-hash.github.io/txdenton/>
 
@@ -35,7 +35,7 @@ news/                   Even News 소스 (1.0.0)
 nav/                    Even Navi 소스 (1.0.1)
   app.json              패키지 ID com.gyeongmindamu.evennavi
   src/  tests/  index.html  vite.config.ts
-transit/                Even Transit 소스 (1.0.0)
+transit/                Even Transit 소스 (1.0.1)
   app.json              패키지 ID com.gyeongmindamu.eventransit
   src/  tests/  index.html  vite.config.ts
 site/index.html         Pages 첫 페이지(다섯 앱으로 가는 카드)
@@ -174,7 +174,7 @@ MacroDroid 쪽은 `HTTP 요청` 으로 위 주소를 그대로 쓰면 됩니다 
 curl -s "https://txdenton.vercel.app/api/relay?action=news&cat=economy" | head -c 600
 ```
 
-## Even Transit 1.0.0 (한국 버스·지하철 도착)
+## Even Transit 1.0.1 (한국 버스·지하철 도착)
 
 즐겨찾기한 **정류장·역**의 실시간 도착을 안경 세 칸에 띄웁니다. 앱은 원천을 직접 부르지 않고
 이 저장소의 중계(`?action=transit`)만 부릅니다 — 원천 셋 다 CORS 를 열어 주지 않아 WebView 에서는
@@ -184,8 +184,22 @@ curl -s "https://txdenton.vercel.app/api/relay?action=news&cat=economy" | head -
 | --- | --- | --- |
 | 서울 버스 | `m.bus.go.kr` 모바일 — `getStationByUid.bms`(정류소 도착) · `getStationByPos.bms`(근처 정류소·ARS 번호) | 정류소의 모든 노선, 노선마다 다음 버스 한 줄, 남은 정거장 |
 | 수도권 지하철 | 서울 열린데이터광장 `realtimeStationArrival` (k-skill 프록시 경유) | 역 이름으로 바로, 호선·행선지·도착 문구·지금 지나는 역 |
-| 지방 버스 | TAGO (daero GTFS 색인 경유) | 부산·대구·대전 등 실시간 BIS 도시. 없는 도시는 그 사실을 적음 |
+| 지방 버스 | TAGO (daero GTFS 색인 경유) | 부산·대구·광주 등 실시간 BIS 도시. 없는 도시는 그 사실을 적음 |
 | 정류소·역 검색·내 주변 | daero GTFS 색인(전국 22만 정류소) | 검색은 이름 부분일치, “내 주변”은 서울 정류소에 좌표·ARS 까지 |
+
+**1.0.1 에서 고친 것 — 지방 정류소의 도시 코드**
+
+- TAGO 도시 코드는 **시·군 단위**입니다(광주 24, 수원 31010). 시·도 단위(경기 31)로 물으면 TAGO 가
+  조용히 빈 답을 주기 때문에, 중계가 정류소 ID 앞 세 글자(`KJB` · `CWB` · `PHB` …)에서 도시를
+  알아내고, 한 접두어를 여러 시·군이 같이 쓰면(경기 `GGB`, 충남·전북·경북 일부 `TSB`) 좌표에서
+  가까운 도시부터 최대 세 곳까지 물어 답이 오는 곳을 씁니다. 표는 공공데이터포털
+  「전국 버스정류장 위치정보」(2024-10-28 판)의 정류장번호·도시코드를 그대로 옮겼습니다.
+- `BS_3651_510560` 같은 **GTFS 피드 ID** 만 있는 정류소는 이름·좌표로 실시간을 주는 `BS_TAGO_` 정류소를
+  찾아 붙입니다(광주역(동) → `KJB90`). 예전에는 `missing_stop` 으로 끝났습니다.
+- 색인에 같은 자리·같은 이름으로 겹쳐 있는 사본(`BS_3651_` · `BS_KOTI_HWA_`)은 실시간을 주는
+  `BS_TAGO_` 쪽만 남겨, 안경 목록에 같은 이름이 세 줄로 차지 않습니다.
+- **안경 화면 미리보기**가 Even 앱 안(WebView)에서도 안경에 보낸 화면으로 채워집니다.
+
 
 **설계에서 지킨 것**
 
@@ -223,6 +237,9 @@ curl -s --get "https://txdenton.vercel.app/api/relay" \
 
 # 내 주변 (위도·경도)
 curl -s "https://txdenton.vercel.app/api/relay?action=transit&op=near&lat=37.4979&lon=127.0276&radius=500" | head -c 400
+
+# 지방 버스 도착 — cityCode 없이 ID 만으로 (광주 KJB116 = 24)
+curl -s "https://txdenton.vercel.app/api/relay?action=transit&op=arrive&kind=bus&id=BS_TAGO_KJB116" | head -c 400
 ```
 
 ## 개인정보
