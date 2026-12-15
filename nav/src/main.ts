@@ -40,7 +40,7 @@ import {
   usesRelay,
   type Settings,
 } from './settings'
-import { PlaceStore, type SavedPlace } from './storage'
+import { PlaceStore, parseLastFix, saveLastFix, LAST_FIX_KEY, type SavedPlace } from './storage'
 import * as ui from './ui'
 import { normalizeWebhookUrl, sendSpeech, sendStopWebhook } from './webhook'
 import { speak, speechAvailable, stopSpeaking } from './tts'
@@ -87,6 +87,8 @@ function persist(s: Settings): void {
 let settings = await loadSettings()
 const store = new PlaceStore(glasses)
 await store.load()
+/** GPS 도 중계도 없을 때 "주변"을 찾기 위한 마지막 좌표(검색 정렬에만 쓴다). */
+let lastKnown = parseLastFix((await glasses.getItem(LAST_FIX_KEY)) || readBrowserKey(LAST_FIX_KEY))
 
 const geo = ui.lensGeometry()
 
@@ -164,6 +166,13 @@ async function paint(force = false): Promise<void> {
 }
 
 // ── 위치 ─────────────────────────────────────────────────────────────────
+/** 마지막 좌표를 가끔 기억해 둔다(GPS 가 막힌 뒤 "주변"을 찾을 수 있게). */
+function rememberFix(next: GeoFix): void {
+  if (lastKnown && next.updatedAt - lastKnown.updatedAt < 60_000) return
+  lastKnown = { lat: next.lat, lon: next.lon, updatedAt: next.updatedAt }
+  void saveLastFix(glasses, lastKnown)
+}
+
 function startMonitor(): void {
   monitor?.stop()
   if (!usesGps(settings) && !usesRelay(settings)) {
@@ -182,6 +191,7 @@ function startMonitor(): void {
     },
     onFix: (next) => {
       fix = next
+      rememberFix(next)
       ui.showHere(next)
       if (firstFix) {
         firstFix = false
@@ -262,12 +272,13 @@ async function doSearch(rawQuery: string): Promise<void> {
   persist(settings)
   ui.showSearchNote('찾는 중…', 'ok')
   ui.setStatus('busy', `“${query}” 찾는 중…`)
-  const result = await searchPlaces(query, { center: fix })
+  const result = await searchPlaces(query, { center: fix ?? lastKnown })
   searching = false
   if (result.message) ui.showSearchNote(result.message, result.places.length ? 'ok' : 'error')
   else {
+    const where = !fix && lastKnown ? ' · 마지막 위치 기준' : !fix ? ' · 위치 없이 찾음' : ''
     ui.showSearchNote(
-      `${result.places.length}곳${result.queries.length > 1 ? ` · ${result.queries.slice(1).join(', ')} 로도 찾아봄` : ''}${result.nominatim ? '' : ' · Nominatim 응답 없음(Photon 결과만)'}`,
+      `${result.places.length}곳${result.queries.length > 1 ? ` · ${result.queries.slice(1).join(', ')} 로도 찾아봄` : ''}${result.nominatim ? '' : ' · Nominatim 응답 없음(Photon 결과만)'}${where}`,
       'ok',
     )
   }

@@ -12,6 +12,7 @@ export interface SavedPlace {
 
 export const FAVORITES_KEY = 'even-navi.favorites.v1'
 export const RECENT_KEY = 'even-navi.recent.v1'
+export const LAST_FIX_KEY = 'even-navi.lastfix.v1'
 export const MAX_RECENT = 8
 export const MAX_FAVORITES = 12
 /** 즐겨찾기 기본 자리. 비어 있으면 폰 화면에서 "정하기"로 보인다. */
@@ -150,6 +151,42 @@ export class PlaceStore {
     } catch {
       /* 브리지가 없으면 브라우저에만 남는다 */
     }
+  }
+}
+
+/** 마지막으로 받은 좌표 — GPS 가 막혀도 "주변"을 찾을 때 쓸 수 있게 기억한다. */
+export interface LastFix {
+  lat: number
+  lon: number
+  updatedAt: number
+}
+
+/** 일주일이 지난 기억은 다른 동네일 수 있어 쓰지 않는다. */
+export const LAST_FIX_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
+
+export function parseLastFix(raw: string | null | undefined, now: number = Date.now()): LastFix | null {
+  if (!raw) return null
+  try {
+    const o = JSON.parse(raw) as Record<string, unknown>
+    const lat = Number(o.lat)
+    const lon = Number(o.lon)
+    const at = Number(o.updatedAt)
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(at)) return null
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null
+    if (now - at > LAST_FIX_MAX_AGE_MS || now - at < -300_000) return null
+    return { lat, lon, updatedAt: at }
+  } catch {
+    return null
+  }
+}
+
+export async function saveLastFix(storage: StorageLike, fix: LastFix): Promise<void> {
+  const raw = JSON.stringify(fix)
+  browserSet(LAST_FIX_KEY, raw)
+  try {
+    await storage.setItem(LAST_FIX_KEY, raw)
+  } catch {
+    /* 브리지가 없으면 브라우저에만 */
   }
 }
 

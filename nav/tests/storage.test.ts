@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import {
   FAVORITES_KEY,
+  LAST_FIX_KEY,
   MAX_RECENT,
   PlaceStore,
   RECENT_KEY,
   findSlot,
   isFavorite,
   parseFavorites,
+  parseLastFix,
   parseRecent,
   pushRecent,
+  saveLastFix,
   toPlace,
   toggleFavorite,
   type SavedPlace,
@@ -88,6 +91,35 @@ describe('toggleFavorite / isFavorite / findSlot', () => {
   })
 })
 
+describe('마지막 좌표 기억', () => {
+  const NOW = Date.parse('2026-12-15T22:00:00Z')
+
+  it('저장한 좌표를 읽는다', () => {
+    const raw = JSON.stringify({ lat: 16.0544, lon: 108.2472, updatedAt: NOW - 60_000 })
+    expect(parseLastFix(raw, NOW)).toEqual({ lat: 16.0544, lon: 108.2472, updatedAt: NOW - 60_000 })
+  })
+
+  it('일주일이 지난 기억은 버리고, 망가진 값도 버린다', () => {
+    const old = JSON.stringify({ lat: 16, lon: 108, updatedAt: NOW - 8 * 24 * 3600_000 })
+    expect(parseLastFix(old, NOW)).toBeNull()
+    expect(parseLastFix('{', NOW)).toBeNull()
+    expect(parseLastFix(JSON.stringify({ lat: 999, lon: 0, updatedAt: NOW }), NOW)).toBeNull()
+    expect(parseLastFix(null, NOW)).toBeNull()
+  })
+
+  it('브리지가 없어도 저장은 브라우저에 남는다', async () => {
+    const storage: StorageLike = {
+      async getItem() {
+        return ''
+      },
+      async setItem() {
+        throw new Error('no bridge')
+      },
+    }
+    await expect(saveLastFix(storage, { lat: 16, lon: 108, updatedAt: NOW })).resolves.toBeUndefined()
+  })
+})
+
 describe('PlaceStore', () => {
   function fakeStorage(initial: Record<string, string> = {}): StorageLike & { data: Record<string, string> } {
     const data = { ...initial }
@@ -144,5 +176,11 @@ describe('PlaceStore', () => {
     const store = new PlaceStore(storage)
     await store.load()
     await expect(store.addRecent(CAFE)).resolves.toBeDefined()
+  })
+
+  it('마지막 좌표는 따로 저장된다', async () => {
+    const storage = fakeStorage()
+    await saveLastFix(storage, { lat: 16.05, lon: 108.24, updatedAt: Date.now() })
+    expect(JSON.parse(storage.data[LAST_FIX_KEY]).lat).toBe(16.05)
   })
 })
