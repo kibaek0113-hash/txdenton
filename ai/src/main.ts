@@ -298,11 +298,13 @@ let answerLensText = ''
 let lensLayout: LensLayout | null = null
 let lensTexts: Record<number, string> = {}
 /**
- * True when what the lens is showing is taller than its box (1.3.1), so Even G2
- * scrolls it itself on a temple swipe. On a lens that fits, that same swipe is
- * free to walk the tab bar — that is the whole reason this is tracked.
+ * True when an idle screen carries the blank overflow that makes Even G2 report a
+ * temple swipe (1.3.1). A page that fits its box gets no scroll event at all (the
+ * 1.0.6 lesson), so every screen where the swipe means "next tab" is padded and
+ * says so here; the answer, the headline list and the subtitle are not, because
+ * their swipe belongs to the firmware's own scrolling.
  */
-let lensScrollable = false
+let swipeSelectsTabs = false
 /**
  * The tab a temple swipe has reached, or null (1.3.1). It is a highlight, not a
  * switch: the lens shows that tab's invitation and the bar points at it, and the
@@ -329,7 +331,11 @@ let micStartedAt = 0
 // tab is enough to make 비서 and 사진 light again.
 /** The interpreter's invitation, on the lens while nothing is running. */
 async function showTransIdleLens(): Promise<void> {
-  await paintPage('page', { [STATUS_ID]: '', [BODY_ID]: idleBody('trans') })
+  await paintPage(
+    'page',
+    { [STATUS_ID]: '', [BODY_ID]: padForSwipe(idleBody('trans'), lensGeo.maxLines) },
+    { swipeTabs: true },
+  )
 }
 
 async function startTrans(): Promise<void> {
@@ -574,16 +580,20 @@ function boxGeo(layout: LensLayout, id: number): ColumnGeometry {
  * A change of shape needs `rebuildPageContainer` (1.1.1); the same shape only
  * rewrites the boxes whose text changed, so a price tick is one small write.
  */
-async function paintPage(layout: LensLayout, texts: Record<number, string>): Promise<boolean> {
+async function paintPage(
+  layout: LensLayout,
+  texts: Record<number, string>,
+  opts: { swipeTabs?: boolean } = {},
+): Promise<boolean> {
   const wanted: Record<number, string> = {}
   for (const box of lensContainers(layout)) wanted[box.id] = texts[box.id] ?? ''
   // 1.2.1: the four tabs ride at the head of the status bar on every screen the
   // wearer can be looking at. The slim strip has no status box — its header
   // carries the bar instead (see `showDashboardLens`).
   if (layout === 'page' || layout === 'cols2') wanted[STATUS_ID] = modeStatus(wanted[STATUS_ID] ?? '')
-  // 1.3.1: a body taller than its box is scrolled by the firmware, so that lens
-  // owns the swipe and the tab bar does not move under the wearer's finger.
-  const scrollable = overflowsBox(layout, wanted)
+  // 1.3.1: this screen's swipe is the tab bar's. The answer, the headline list and
+  // the subtitle leave it false, so their swipe stays the firmware's scroll.
+  swipeSelectsTabs = opts.swipeTabs === true
   if (layout !== lensLayout) {
     const ok = await glasses.setPage(layout, wanted)
     // 🔗 The header's badge follows the bridge's own answer (1.3.0): a create or
@@ -592,7 +602,6 @@ async function paintPage(layout: LensLayout, texts: Record<number, string>): Pro
     if (ok) {
       lensLayout = layout
       lensTexts = wanted
-      lensScrollable = scrollable
     } else if (layout !== 'page' && layout !== 'blank') {
       // A rebuild the glasses refused: keep the old page, say so on the phone,
       // and try the shape again at the next refresh.
@@ -607,24 +616,29 @@ async function paintPage(layout: LensLayout, texts: Record<number, string>): Pro
     await glasses.setText(box.id, box.name, text)
     lensTexts = { ...lensTexts, [box.id]: text }
   }
-  lensScrollable = scrollable
   if (glasses.isReal) ui.setGlassesLink('connected')
   ui.previewLens(layout, lensTexts)
   return true
 }
 
 /**
- * True when a box on this page holds more lines than it can show (1.3.1). Even G2
- * only scrolls text it has to, and only a scrollable page owns the wearer's
- * swipe — every other page is free for the tab bar.
+ * Blank lines under the last visible line, so the body is taller than its box
+ * (1.3.1). Even G2 only scrolls text it has to and only reports a swipe on text it
+ * can scroll — so without this an idle screen's swipe would never reach the app.
+ *
+ * The last line carries a single `·`: blank lines below the box are never seen,
+ * and a real character means no trimmer (SDK, bridge or firmware) can drop the
+ * overflow the gesture depends on. Two lines past the box for a margin, since an
+ * overflow of a few pixels may not count as scrollable.
  */
-function overflowsBox(layout: LensLayout, texts: Record<number, string>): boolean {
-  for (const box of lensContainers(layout)) {
-    const text = texts[box.id] ?? ''
-    if (!text) continue
-    if (text.split('\n').length > boxGeometry(box).maxLines) return true
-  }
-  return false
+export function padForSwipe(body: string, maxLines: number): string {
+  const lines = body ? body.split('\n').length : 0
+  // Three lines past the last line that fits: the overflow is unmistakable to the
+  // firmware, and the marker that guarantees it sits well below the box, so none
+  // of it can peek into what the wearer sees.
+  const pad = maxLines + 2 - lines
+  if (pad <= 0) return body
+  return `${body}${'\n'.repeat(pad)}·`
 }
 
 /**
@@ -687,10 +701,14 @@ function cursorBody(which: Mode): string {
 async function paintCursorLens(which: Mode): Promise<void> {
   if (!idleNow()) return
   answerLensText = ''
-  await paintPage('page', {
-    [STATUS_ID]: lensStatus(['쓸기: 탭 고르기']),
-    [BODY_ID]: cursorBody(which),
-  })
+  await paintPage(
+    'page',
+    {
+      [STATUS_ID]: lensStatus(['쓸기: 탭 고르기']),
+      [BODY_ID]: padForSwipe(cursorBody(which), lensGeo.maxLines),
+    },
+    { swipeTabs: true },
+  )
 }
 
 /**
@@ -733,7 +751,11 @@ function idleBody(which: Mode): string {
 /** The ordinary idle screen: the invitation, no dashboard. */
 async function showIdleLens(): Promise<void> {
   answerLensText = ''
-  await paintPage('page', { [STATUS_ID]: '', [BODY_ID]: idleBody('assistant') })
+  await paintPage(
+    'page',
+    { [STATUS_ID]: '', [BODY_ID]: padForSwipe(idleBody('assistant'), lensGeo.maxLines) },
+    { swipeTabs: true },
+  )
 }
 
 /** The lens with the answer put away: where it went, and the way back. */
@@ -742,10 +764,14 @@ async function showHiddenLens(): Promise<void> {
   const ask = settings.tap === 'modes' ? '톡: 다음 탭' : '톡: 새 질문'
   const again =
     settings.doubleTap === 'fold' ? '두 번 톡: 방금 답 다시 보기' : doubleTapHint('assistant')
-  await paintPage('page', {
-    [STATUS_ID]: '',
-    [BODY_ID]: `방금 답은 폰에 있어요.\n\n${ask} · ${again}`,
-  })
+  await paintPage(
+    'page',
+    {
+      [STATUS_ID]: '',
+      [BODY_ID]: padForSwipe(`방금 답은 폰에 있어요.\n\n${ask} · ${again}`, lensGeo.maxLines),
+    },
+    { swipeTabs: true },
+  )
 }
 
 // ── 📈 Idle dashboard ────────────────────────────────────────────────────────
@@ -778,6 +804,8 @@ async function showDashboardLens(): Promise<void> {
     return
   }
   if (dashFolded) {
+    // A folded dashboard is a clear lens, and stays clear (1.1.1): no pad, no
+    // swipe — nothing is on the lens to scroll, so the temple does nothing there.
     await paintPage('blank', { [BODY_ID]: '' })
     return
   }
@@ -795,15 +823,27 @@ async function showDashboardLens(): Promise<void> {
     tabs: modeBar('assistant', ' '),
   }
   if (settings.dashMode === 'cols2') {
-    await paintPage('cols2', {
-      [LEFT_ID]: buildClockColumn(input, boxGeo('cols2', LEFT_ID)),
-      [RIGHT_ID]: buildStockColumn(input, boxGeo('cols2', RIGHT_ID)),
-      [STATUS_ID]: buildDashboardStatus(tabHint('assistant')),
-    })
+    // The right column is the box the temple's gestures land on (`capture`), so
+    // it is the one that carries the pad that makes a swipe reach the app.
+    const right = boxGeo('cols2', RIGHT_ID)
+    await paintPage(
+      'cols2',
+      {
+        [LEFT_ID]: buildClockColumn(input, boxGeo('cols2', LEFT_ID)),
+        [RIGHT_ID]: padForSwipe(buildStockColumn(input, right), right.maxLines),
+        [STATUS_ID]: buildDashboardStatus(tabHint('assistant')),
+      },
+      { swipeTabs: true },
+    )
     return
   }
   const layout: LensLayout = settings.dashMode === 'slimBottom' ? 'slimBottom' : 'slimTop'
-  await paintPage(layout, { [BODY_ID]: buildSlimDashboard(input, boxGeo(layout, BODY_ID)) })
+  const slim = boxGeo(layout, BODY_ID)
+  await paintPage(
+    layout,
+    { [BODY_ID]: padForSwipe(buildSlimDashboard(input, slim), slim.maxLines) },
+    { swipeTabs: true },
+  )
 }
 
 async function refreshQuotes(force = false): Promise<void> {
@@ -864,10 +904,11 @@ async function restoreIdleLens(): Promise<void> {
     return
   }
   if (mode === 'photo') {
-    await paintPage('page', {
-      [STATUS_ID]: '',
-      [BODY_ID]: idleBody('photo'),
-    })
+    await paintPage(
+      'page',
+      { [STATUS_ID]: '', [BODY_ID]: padForSwipe(idleBody('photo'), lensGeo.maxLines) },
+      { swipeTabs: true },
+    )
     return
   }
   if (mode === 'news') {
@@ -881,17 +922,19 @@ async function restoreIdleLens(): Promise<void> {
       trans.repaint()
       return
     }
-    await paintPage('page', {
-      [STATUS_ID]: '',
-      [BODY_ID]: idleBody('trans'),
-    })
+    await paintPage(
+      'page',
+      { [STATUS_ID]: '', [BODY_ID]: padForSwipe(idleBody('trans'), lensGeo.maxLines) },
+      { swipeTabs: true },
+    )
     return
   }
   if (mode === 'sound') {
-    await paintPage('page', {
-      [STATUS_ID]: '',
-      [BODY_ID]: idleBody('sound'),
-    })
+    await paintPage(
+      'page',
+      { [STATUS_ID]: '', [BODY_ID]: padForSwipe(idleBody('sound'), lensGeo.maxLines) },
+      { swipeTabs: true },
+    )
     return
   }
   await showDashboardLens()
@@ -1094,7 +1137,7 @@ async function setMode(
  * the article and the subtitle all keep it).
  */
 function swipeWalksTabs(): boolean {
-  return idleNow() && !photoTimer && !soundRecorder && !trans && !popupTimer && !lensScrollable
+  return idleNow() && !photoTimer && !soundRecorder && !trans && !popupTimer && swipeSelectsTabs
 }
 
 /**
@@ -1793,17 +1836,25 @@ async function paintNewsLens(): Promise<void> {
   // A load on its way: the bar has already moved to the category the wearer
   // tapped, and the lens says so before the headlines land (1.2.2).
   if (newsBusy) {
-    await paintPage('page', {
-      [STATUS_ID]: lensStatus([label, '불러오는 중']),
-      [BODY_ID]: `${bar}\n\n${label} 불러오는 중…`,
-    })
+    await paintPage(
+      'page',
+      {
+        [STATUS_ID]: lensStatus([label, '불러오는 중']),
+        [BODY_ID]: padForSwipe(`${bar}\n\n${label} 불러오는 중…`, lensGeo.maxLines),
+      },
+      { swipeTabs: true },
+    )
     return
   }
   if (!newsDigest || !newsDigest.items.length) {
-    await paintPage('page', {
-      [STATUS_ID]: lensStatus([newsDigest ? '뉴스 비어 있음' : '뉴스 고르면 떠요']),
-      [BODY_ID]: `${bar}\n\n${newsDigest?.message ?? idleBody('news')}`,
-    })
+    await paintPage(
+      'page',
+      {
+        [STATUS_ID]: lensStatus([newsDigest ? '뉴스 비어 있음' : '뉴스 고르면 떠요']),
+        [BODY_ID]: padForSwipe(`${bar}\n\n${newsDigest?.message ?? idleBody('news')}`, lensGeo.maxLines),
+      },
+      { swipeTabs: true },
+    )
     return
   }
   const lens = newsListLens(newsDigest, lensGeo, new Date(), newsTapHint())

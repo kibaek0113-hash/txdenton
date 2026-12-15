@@ -232,6 +232,12 @@ describe('walking the tab bar with a temple swipe (1.3.1)', () => {
     // been fetched and no room was opened just by walking past it.
     expect(bridge.body).toContain('무엇이든 찍어 보세요')
     expect(bridge.body).toContain('톡: 사진 대기 · 두 번 톡: 취소')
+    // Under the last visible line sits blank overflow with a single `·`: Even G2
+    // sends no scroll event for text that fits its box (the 1.0.6 lesson), and the
+    // swipe only reaches the app through that overflow. It stays out of sight.
+    const lines = bridge.body.split('\n')
+    expect(lines.length).toBeGreaterThan(9)
+    expect(lines.slice(9).join('').trim()).toBe('·')
     expect(calls.some((u) => u.includes('action=arm'))).toBe(false)
     // The phone says what the wearer just did on the glasses.
     expect(document.querySelector('#ask-note')?.textContent).toContain('사진')
@@ -254,6 +260,23 @@ describe('walking the tab bar with a temple swipe (1.3.1)', () => {
     await until(() => !bridge.status.includes('>'), 'the choice to be released')
     expect(bridge.status).toBe('[비서] 사진 통역 뉴스 소리')
     expect(bridge.body).toContain('안경 다리를 톡 누르고')
+  })
+
+  it('walks the bar on the dashboard itself, which is where the wearer waits', async () => {
+    // The default home screen is the two-column dashboard, and its right column is
+    // the box the temple's gestures land on — so the swipe has to work there, not
+    // only on the plain invitation.
+    await boot({ dashMode: 'cols2', dashStocks: '삼성전자' })
+    await until(() => bridge.layout === 'cols2', 'the dashboard')
+    swipeDown()
+    await until(() => bridge.status.includes('>사진<'), 'the photo tab')
+    expect(bridge.layout).toBe('page')
+    expect(bridge.body).toContain('무엇이든 찍어 보세요')
+
+    // Two taps let it go: the dashboard comes back as it was.
+    doubleTap()
+    await until(() => bridge.layout === 'cols2', 'the dashboard back')
+    expect(bridge.status).not.toContain('>')
   })
 
   it('walks back up the row and wraps around', async () => {

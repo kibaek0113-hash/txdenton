@@ -358,14 +358,18 @@ describe('the idle dashboard on the lens', () => {
     expect(saved.dashMode).toBe('cols2')
   })
 
-  it('draws the slim strip at the top or the bottom, three lines and nothing else', async () => {
+  it('draws the slim strip at the top or the bottom, three visible lines and nothing else', async () => {
     await boot({ dashMode: 'slimTop', dashStocks: STOCK_LIST })
     await waitFor(
       () => bridge.layout === 'slimTop' && bridge.body.includes('삼성전자') && bridge.body.includes('다낭 28°'),
       'the slim strip with its weather',
     )
     let lines = bridge.body.split('\n')
-    expect(lines).toHaveLength(3)
+    // 1.3.1: three lines fill the strip, and the lines under them are only the
+    // blank overflow that makes the temple's swipe reach the app. Nothing of them
+    // reaches the strip itself, so the wearer still sees three lines.
+    expect(lines.slice(0, 3)).toHaveLength(3)
+    expect(lines.slice(3).join('').trim()).toBe('·')
     // 1.2.1: the four tabs open the header, then the clock, the sky and rates.
     // 1.3.0: five tabs are wider than four, so the slim strip drops the sky's
     // word first — the clock, both rates and the tab row all stay.
@@ -379,7 +383,8 @@ describe('the idle dashboard on the lens', () => {
     mode.dispatchEvent(new Event('change', { bubbles: true }))
     await waitFor(() => bridge.layout === 'slimBottom', 'the strip moved to the bottom')
     lines = bridge.body.split('\n')
-    expect(lines).toHaveLength(3)
+    expect(lines.slice(0, 3)).toHaveLength(3)
+    expect(lines.slice(3).join('').trim()).toBe('·')
   })
 
   it('refreshes the quotes when the wearer comes back to the screen', async () => {
