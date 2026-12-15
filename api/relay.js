@@ -2377,21 +2377,52 @@ function transitFail(req, res, status, error, message) {
   fail(req, res, status, error, message, { 'X-Relay-Transit': 'error' });
 }
 
-/** 정류소·역 이름 검색 — daero 의 전국 GTFS 색인(무료·키 없음). */
+/**
+ * 정류소·역 이름 검색 — daero 의 전국 GTFS 색인(무료·키 없음).
+ *
+ * GTFS 의 지하철역 이름에는 끝의 "역"이 없다("강남역" ✗, "강남" ✓). 그래서 "강남역"으로
+ * 찾으면 버스 정류소만 잔뜩 나오고 정작 강남역이 빠진다 — 끝의 "역"을 뗀 이름으로 한 번 더
+ * 찾아 두 목록을 합친다. 이름이 정확히 같은 것 → 역 → 나머지 순으로 놓는다.
+ */
 async function transitSearch(query, opts = {}) {
-  const url = new URL(`${transitBase('tago')}/api/plan/search`);
-  url.searchParams.set('q', query);
-  url.searchParams.set('limit', String(TRANSIT_SEARCH_LIMIT));
-  const rows = await transitGetJson(url.toString());
-  const items = (Array.isArray(rows) ? rows : []).map(transitStopItem).filter(Boolean);
+  const bare = String(query).replace(/\s*역$/, '').trim();
+  const names = bare && bare !== query ? [query, bare] : [query];
+  const pages = await Promise.all(
+    names.map((name) => {
+      const url = new URL(`${transitBase('tago')}/api/plan/search`);
+      url.searchParams.set('q', name);
+      url.searchParams.set('limit', String(TRANSIT_SEARCH_LIMIT));
+      return transitGetJson(url.toString()).catch(() => []);
+    }),
+  );
+
+  const byId = new Map();
+  for (const rows of pages) {
+    for (const raw of Array.isArray(rows) ? rows : []) {
+      const item = transitStopItem(raw);
+      if (!item || byId.has(item.id)) continue;
+      byId.set(item.id, item);
+    }
+  }
+
   const here = opts.lat !== null && opts.lat !== undefined && opts.lon !== null && opts.lon !== undefined;
+  const items = [...byId.values()];
   if (here) {
     for (const item of items) {
       if (item.lat === undefined) continue;
       item.distance = Math.round(transitMeters(opts.lat, opts.lon, item.lat, item.lon));
     }
   }
-  return items;
+
+  const score = (item) => {
+    if (item.name === query) return 0;
+    if (bare && item.name === bare) return 1;
+    if (item.kind === 'subway') return 2;
+    if (item.name.startsWith(query)) return 3;
+    return 4;
+  };
+  const rank = (item) => (item.distance === undefined ? 1e9 : item.distance);
+  return items.sort((a, b) => score(a) - score(b) || rank(a) - rank(b));
 }
 
 function transitMeters(lat1, lon1, lat2, lon2) {
@@ -2453,6 +2484,9 @@ async function transitNear(lat, lon, radius) {
     if (item.stId && seoulStops.has(item.stId)) continue;
     items.push(item);
   }
+  // 가까운 순 — 서울 정류소는 거리(m)를 도보 초로 바꿔 두었으므로 같은 잣대로 줄 세운다.
+  const walk = (item) => (item.walkSec === undefined ? 1e9 : item.walkSec);
+  items.sort((a, b) => walk(a) - walk(b));
   return seoulIds.length || items.length ? items : [];
 }
 

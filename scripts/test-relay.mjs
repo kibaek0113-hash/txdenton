@@ -1549,12 +1549,23 @@ function startMockTransit() {
 
     // ── daero (전국 GTFS 색인 · TAGO 실시간) ─────────────────────────────
     if (url.pathname === '/tago/api/plan/search') {
-      send([
-        { stopId: 'BS_1100_121000262', name: '강남역8번출구', lat: 37.4975, lon: 127.0268 },
-        { stopId: 'RS_ACC1_S-1-0222', name: '강남', lat: 37.4979, lon: 127.0276 },
-        { stopId: 'BS_TAGO_BSB509950000', name: '부산역', lat: 35.1155, lon: 129.04 },
-        { stopId: 'RS_ACC4_014445', name: '부산', lat: 35.1152, lon: 129.0397 },
-      ]);
+      // 실제 색인처럼: '강남역' 으로는 버스 정류소만, '강남' 으로는 지하철역이 나온다.
+      const q = url.searchParams.get('q');
+      if (q === '강남역') {
+        send([
+          { stopId: 'BS_1100_121000262', name: '강남역8번출구', lat: 37.4975, lon: 127.0268 },
+          { stopId: 'BS_TAGO_BSB509950000', name: '부산역', lat: 35.1155, lon: 129.04 },
+        ]);
+        return;
+      }
+      if (q === '강남') {
+        send([
+          { stopId: 'RS_ACC1_S-1-0222', name: '강남', lat: 37.4979, lon: 127.0276 },
+          { stopId: 'RS_ACC4_014445', name: '부산', lat: 35.1152, lon: 129.0397 },
+        ]);
+        return;
+      }
+      send([]);
       return;
     }
     if (url.pathname === '/tago/api/plan/near') {
@@ -1685,13 +1696,15 @@ async function testTransitLocal(base, transit) {
   console.log('\n[6] ?action=transit (가짜 서울버스 · 지하철 · TAGO)');
   const transitHits = () => transit.hits.length;
 
-  await check('op=search: 정류소·역 후보를 종류·지역까지 준다', async () => {
+  await check("op=search: '강남역' 으로 찾아도 지하철역 '강남' 이 함께 나온다", async () => {
     const r = await call(base, `?action=transit&op=search&q=${encodeURIComponent('강남역')}&lat=37.4979&lon=127.0276`);
     assert.equal(r.status, 200, r.text);
     assert.equal(r.json.ok, true);
+    // '강남역' 은 버스 정류소만, '역'을 뗀 '강남' 은 지하철역 — 두 목록을 합쳐 4곳.
     assert.equal(r.json.items.length, 4);
-    const subway = r.json.items.find((item) => item.kind === 'subway');
-    assert.equal(subway.name, '강남');
+    // 이름이 정확히 같은 것 다음이 역 — 맨 앞이 강남역(지하철).
+    assert.equal(r.json.items[0].kind, 'subway');
+    assert.equal(r.json.items[0].name, '강남');
     const seoul = r.json.items.find((item) => item.id === 'BS_1100_121000262');
     assert.equal(seoul.stId, '121000262');
     assert.equal(seoul.region, '서울');
@@ -1699,7 +1712,7 @@ async function testTransitLocal(base, transit) {
     const busan = r.json.items.find((item) => item.id === 'BS_TAGO_BSB509950000');
     assert.equal(busan.cityCode, 21);
     assert.equal(busan.region, '부산');
-    return `${r.json.items.length}곳`;
+    return `${r.json.items.length}곳 (역 먼저)`;
   });
 
   await check('op=near: 서울 정류소(좌표·ARS)와 지방 정류소를 함께 준다', async () => {

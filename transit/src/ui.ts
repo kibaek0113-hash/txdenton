@@ -4,7 +4,6 @@
 // 안경에 가는 글자는 hud.ts 가 글자만 남긴다.
 
 import type { Arrival, ArrivalPayload, StopCandidate } from './arrival'
-import { sortCandidates } from './arrival'
 import { displayName, MAX_FAVORITES, sameStop, type StopRef } from './favorites'
 import type { LensGeometry } from './lens'
 import { estimateWidth } from './lens'
@@ -105,7 +104,8 @@ export function renderCandidates(list: readonly StopCandidate[], onPick: (item: 
     return
   }
   box.hidden = false
-  for (const item of sortCandidates(list)) {
+  // 중계가 이미 쓸 만한 순서(이름 일치 → 역 → 가까운 순)로 준다.
+  for (const item of list) {
     const row = el('div', 'place')
     const kind = el('span', item.kind === 'subway' ? 'kind subway' : 'kind')
     kind.textContent = item.kind === 'subway' ? '지하철' : item.region || '버스'
