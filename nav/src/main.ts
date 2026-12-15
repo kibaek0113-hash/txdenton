@@ -83,6 +83,9 @@ let paintAt = 0
 let paintTimer: ReturnType<typeof setTimeout> | null = null
 let destination: SavedPlace | null = null
 let searching = false
+/** 목적지는 골랐는데 위치가 없어 경로를 못 만든 상태 — 첫 좌표가 오면 한 번 더 시도한다. */
+let awaitingRoute = false
+let firstFix = true
 
 const PAINT_MIN_GAP_MS = 800
 
@@ -157,6 +160,10 @@ function startMonitor(): void {
     onFix: (next) => {
       fix = next
       ui.showHere(next)
+      if (firstFix) {
+        firstFix = false
+        ui.setStatus('ok', '위치 확인됨 · 목적지를 검색하세요')
+      }
       onFixTick(next)
     },
   })
@@ -165,6 +172,12 @@ function startMonitor(): void {
 
 function onFixTick(next: GeoFix): void {
   if (!route) {
+    // 목적지를 골랐는데 위치가 없어 미뤄 둔 경로가 있으면 지금 만든다(한 번만).
+    if (awaitingRoute && destination) {
+      awaitingRoute = false
+      void chooseDestination(destination)
+      return
+    }
     void paint()
     return
   }
@@ -258,6 +271,7 @@ async function chooseDestination(place: SavedPlace): Promise<void> {
   if (!fix) {
     route = null
     progress = initialProgress()
+    awaitingRoute = true
     ui.showDestination(saved, links)
     ui.showSearchNote('위치를 아직 받지 못해 경로를 만들 수 없습니다. 지도 앱 버튼으로 열거나 위치를 갱신해 주세요.', 'error')
     ui.setStatus('error', '위치 없음')
@@ -269,6 +283,7 @@ async function chooseDestination(place: SavedPlace): Promise<void> {
   if (!built) {
     route = null
     progress = initialProgress()
+    awaitingRoute = false
     ui.showDestination(saved, links)
     ui.showSearchNote('경로를 받지 못했습니다. 지도 앱 버튼으로 열어 보세요.', 'error')
     ui.setStatus('error', '경로 없음')
@@ -277,6 +292,7 @@ async function chooseDestination(place: SavedPlace): Promise<void> {
   }
   route = built
   progress = initialProgress()
+  awaitingRoute = false
   ui.showRoute(route, links)
   ui.setStepProgress(route, progress, null)
   const rem = remaining(route, progress, fix, route.mode)
@@ -536,6 +552,14 @@ async function start(): Promise<void> {
   if (!created && glasses.isReal) ui.setStatus('error', '안경 화면을 만들지 못했습니다. 안경 연결을 확인하세요.')
   startMonitor()
   void paint(true)
+  // 폰 GPS 도 중계도 12초 안에 답하지 않으면 그 사실을 말한다(영원히 "확인 중"이면 고장으로 보인다).
+  setTimeout(() => {
+    if (!fix) {
+      ui.showHere(null, '위치를 받지 못했습니다. 폰 GPS 를 켜거나 설정에 MacroDroid 위치를 넣어 주세요.')
+      ui.setStatus('error', '위치 없음')
+      void paint(true)
+    }
+  }, 12_000)
 }
 
 await start()

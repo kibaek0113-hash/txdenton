@@ -68,7 +68,9 @@ function clip(text: string, geo: HudGeometry): string {
 
 function statusText(input: HudInput): string {
   if (input.arrived) return `도착 · ${MODE_LABEL[input.mode]}`
-  if (!input.hasRoute) return input.locationNote ?? '목적지를 골라 주세요'
+  if (!input.hasRoute) {
+    return input.locationNote ?? (input.destination ? '위치를 받는 중…' : '목적지를 골라 주세요')
+  }
   const rem = input.remaining
   if (!rem) return MODE_LABEL[input.mode]
   const head = `${formatDistance(rem.distance)} 남음 · ${formatDuration(rem.duration)}`
@@ -114,9 +116,13 @@ export function centerLines(input: HudInput, geo: HudGeometry): string[] {
   }
 
   if (!input.hasRoute || !step) {
+    const head = input.hasRoute
+      ? '경로를 받는 중…'
+      : input.destination
+        ? (input.locationNote ?? '위치를 받는 중…')
+        : '목적지 없음'
     lines.push(clip('---', geo))
-    lines.push(clip(input.hasRoute ? '경로를 받는 중…' : '목적지 없음', geo))
-    lines.push(clip(input.locationNote ?? '', geo) || ' ')
+    lines.push(clip(head, geo))
     return lines.slice(0, CENTER_LINES)
   }
 
