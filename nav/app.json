@@ -1,0 +1,29 @@
+{
+  "package_id": "com.gyeongmindamu.evennavi",
+  "edition": "202601",
+  "name": "Even Navi",
+  "version": "1.0.0",
+  "min_sdk_version": "0.0.16",
+  "entrypoint": "index.html",
+  "permissions": [
+    {
+      "name": "location",
+      "desc": "Walks the route with the phone's own GPS while guidance runs. If the Even WebView blocks the GPS, the last location the wearer's MacroDroid macro sent to their relay is used. Nothing leaves this phone."
+    },
+    {
+      "name": "network",
+      "desc": "Searches destinations with Photon and Nominatim, asks OSRM for a walking or driving route, reads the location the wearer's MacroDroid pushed to their own relay, and posts turn instructions to the wearer's own MacroDroid webhook when one is set.",
+      "whitelist": [
+        "https://photon.komoot.io",
+        "https://nominatim.openstreetmap.org",
+        "https://router.project-osrm.org",
+        "https://txdenton.vercel.app",
+        "https://trigger.macrodroid.com"
+      ]
+    }
+  ],
+  "supported_languages": [
+    "ko",
+    "en"
+  ]
+}

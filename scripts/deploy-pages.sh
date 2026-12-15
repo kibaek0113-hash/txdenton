@@ -24,7 +24,7 @@ fi
 command -v npm >/dev/null 2>&1 || { echo "npm not found: install node 20+ or add it to PATH" >&2; exit 1; }
 
 # app folder : bundle name
-APPS=("guide:ai-lens-guide.ehpk" "ai:even-ai-voice.ehpk" "news:even-news.ehpk")
+APPS=("guide:ai-lens-guide.ehpk" "ai:even-ai-voice.ehpk" "news:even-news.ehpk" "nav:even-navi.ehpk")
 
 for entry in "${APPS[@]}"; do
   app="${entry%%:*}"
@@ -75,7 +75,7 @@ gh api -X POST "repos/$REPO/pages/builds" >/dev/null 2>&1 || true
 
 BASE="https://${REPO%%/*}.github.io/${REPO##*/}/"
 echo "Waiting for $BASE"
-for path in "" "guide/" "guide/ai-lens-guide.ehpk" "ai/" "ai/even-ai-voice.ehpk" "news/" "news/even-news.ehpk"; do
+for path in "" "guide/" "guide/ai-lens-guide.ehpk" "ai/" "ai/even-ai-voice.ehpk" "news/" "news/even-news.ehpk" "nav/" "nav/even-navi.ehpk"; do
   code=""
   for _ in $(seq 1 40); do
     code="$(curl -s -o /dev/null -w '%{http_code}' "$BASE$path")"

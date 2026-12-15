@@ -1,0 +1,264 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import {
+  expandQuery,
+  mergePlaces,
+  nominatimUrl,
+  photonUrl,
+  parseNominatim,
+  parsePhoton,
+  resetNominatimClock,
+  searchPlaces,
+  type Place,
+} from '../src/geocode'
+
+const CENTER = { lat: 16.0544, lon: 108.2472 }
+
+const PHOTON = {
+  type: 'FeatureCollection',
+  features: [
+    {
+      type: 'Feature',
+      properties: {
+        osm_type: 'W',
+        osm_id: 39514795,
+        name: 'Chợ Hàn',
+        street: 'Đường Trần Phú',
+        district: 'Hải Châu',
+        city: 'Đà Nẵng',
+        country: 'Việt Nam',
+        osm_value: 'marketplace',
+        type: 'house',
+      },
+      geometry: { type: 'Point', coordinates: [108.2243, 16.0684] },
+    },
+    {
+      type: 'Feature',
+      properties: { name: '', street: 'Bạch Đằng', city: 'Đà Nẵng', country: 'Việt Nam' },
+      geometry: { type: 'Point', coordinates: [108.227, 16.0701] },
+    },
+    {
+      type: 'Feature',
+      properties: { name: 'No coords' },
+      geometry: { type: 'Point', coordinates: [] },
+    },
+  ],
+}
+
+const NOMINATIM = [
+  {
+    lat: '16.0684',
+    lon: '108.2243',
+    name: '한시장',
+    display_name: '한시장, Trần Phú, Hải Châu, Đà Nẵng, 베트남',
+    category: 'amenity',
+    type: 'marketplace',
+    address: { amenity: '한시장' },
+  },
+  {
+    lat: '10.7725',
+    lon: '106.698',
+    name: '벤타인 시장',
+    display_name: '벤타인 시장, 호치민시, 베트남',
+    category: 'amenity',
+    type: 'marketplace',
+    address: { amenity: '벤타인 시장' },
+  },
+]
+
+describe('expandQuery — 한국어를 현지 말로', () => {
+  it('낱말을 바꿔 본다', () => {
+    expect(expandQuery('카페')).toEqual(['카페', 'cafe'])
+    expect(expandQuery('시장')).toEqual(['시장', 'cho'])
+    expect(expandQuery('호텔')).toEqual(['호텔', 'khach san'])
+  })
+
+  it('별칭이 있으면 현지 이름으로도', () => {
+    const q = expandQuery('다낭 한시장')
+    expect(q[0]).toBe('다낭 한시장')
+    expect(q).toContain('Cho Han')
+  })
+
+  it('영어·베트남어 질의는 그대로 한 개', () => {
+    expect(expandQuery('Ben Thanh Market')).toEqual(['Ben Thanh Market'])
+    expect(expandQuery('Chợ Hàn')).toEqual(['Chợ Hàn'])
+  })
+
+  it('빈 질의는 빈 배열, 중복은 만들지 않는다', () => {
+    expect(expandQuery('   ')).toEqual([])
+    expect(expandQuery('cafe')).toEqual(['cafe'])
+  })
+
+  it('네 개를 넘지 않는다', () => {
+    expect(expandQuery('다낭 한시장 근처 시장 카페').length).toBeLessThanOrEqual(4)
+  })
+})
+
+describe('photonUrl / nominatimUrl', () => {
+  it('Photon 은 q·limit, 위치가 있으면 lat·lon', () => {
+    const url = photonUrl('Chợ Hàn', CENTER)
+    expect(url.startsWith('https://photon.komoot.io/api/?')).toBe(true)
+    expect(url).toContain('q=Ch%E1%BB%A3+H%C3%A0n')
+    expect(url).toContain('lat=16.05440')
+    expect(url).toContain('lon=108.24720')
+  })
+
+  it('위치가 없으면 편향 없이', () => {
+    expect(photonUrl('cafe')).not.toContain('lat=')
+  })
+
+  it('Nominatim 은 한국어 우선 + viewbox', () => {
+    const url = nominatimUrl('카페', CENTER)
+    expect(url).toContain('format=jsonv2')
+    expect(url).toContain('accept-language=ko%2Cvi%2Cen')
+    expect(url).toContain('viewbox=')
+  })
+})
+
+describe('parsePhoton', () => {
+  it('이름·주소·좌표·종류를 읽는다', () => {
+    const places = parsePhoton(PHOTON)
+    expect(places).toHaveLength(2)
+    expect(places[0]).toMatchObject({
+      name: 'Chợ Hàn',
+      lat: 16.0684,
+      lon: 108.2243,
+      kind: 'marketplace',
+      source: 'photon',
+    })
+    expect(places[0].address).toContain('Đường Trần Phú')
+    // 이름이 없으면 도로명이 이름이 된다.
+    expect(places[1].name).toBe('Bạch Đằng')
+  })
+
+  it('좌표가 없으면 버린다', () => {
+    expect(parsePhoton({ features: [{ properties: { name: 'x' }, geometry: {} }] })).toEqual([])
+    expect(parsePhoton(null)).toEqual([])
+    expect(parsePhoton({ features: 'nope' })).toEqual([])
+  })
+})
+
+describe('parseNominatim', () => {
+  it('한국어 이름과 주소를 읽는다', () => {
+    const places = parseNominatim(NOMINATIM)
+    expect(places).toHaveLength(2)
+    expect(places[0].name).toBe('한시장')
+    expect(places[0].address).toBe('Trần Phú, Hải Châu')
+    expect(places[0].source).toBe('nominatim')
+  })
+
+  it('좌표 문자열을 숫자로, 이상하면 버린다', () => {
+    const places = parseNominatim([{ lat: 'x', lon: '1', name: 'bad' }, ...NOMINATIM.slice(0, 1)])
+    expect(places).toHaveLength(1)
+    expect(parseNominatim({})).toEqual([])
+  })
+})
+
+describe('mergePlaces', () => {
+  const near: Place = { name: 'Chợ Hàn', address: '', lat: 16.0684, lon: 108.2243, kind: 'marketplace', source: 'photon' }
+  const far: Place = { name: '벤타인 시장', address: '', lat: 10.7725, lon: 106.698, kind: 'marketplace', source: 'nominatim' }
+  const dup: Place = { name: 'chợ hàn', address: 'Trần Phú', lat: 16.06845, lon: 108.22435, kind: 'marketplace', source: 'nominatim' }
+
+  it('같은 곳은 하나로 합치고 빈 주소를 채운다', () => {
+    const merged = mergePlaces([[near], [dup]], null)
+    expect(merged).toHaveLength(1)
+    expect(merged[0].address).toBe('Trần Phú')
+  })
+
+  it('지금 위치에서 가까운 순으로 정렬하고 먼 곳은 버린다', () => {
+    const merged = mergePlaces([[far], [near]], CENTER)
+    expect(merged[0].name).toBe('Chợ Hàn')
+    expect(merged[0].distance).toBeLessThan(3000)
+    // 벤타인 시장은 600km 밖이라 빠진다.
+    expect(merged.map((p) => p.name)).not.toContain('벤타인 시장')
+  })
+
+  it('가까운 결과가 하나도 없으면 먼 결과라도 보여 준다', () => {
+    const merged = mergePlaces([[far]], CENTER)
+    expect(merged).toHaveLength(1)
+    expect(merged[0].name).toBe('벤타인 시장')
+  })
+
+  it('최대 개수를 지킨다', () => {
+    const many: Place[] = Array.from({ length: 30 }, (_, i) => ({
+      name: `가게 ${i}`,
+      address: '',
+      lat: 16.06 + i * 0.0001,
+      lon: 108.22,
+      kind: 'cafe',
+      source: 'photon',
+    }))
+    expect(mergePlaces([many], CENTER)).toHaveLength(12)
+  })
+})
+
+describe('searchPlaces', () => {
+  beforeEach(() => resetNominatimClock())
+
+  function fakeFetch(routes: Record<string, unknown>, calls: string[] = []) {
+    return async (input: string) => {
+      calls.push(input)
+      for (const [needle, body] of Object.entries(routes)) {
+        if (input.includes(needle)) {
+          return { ok: true, json: async () => body } as Response
+        }
+      }
+      return { ok: false, json: async () => ({}) } as Response
+    }
+  }
+
+  it('Photon 과 Nominatim 을 합쳐 가까운 순으로 준다', async () => {
+    const calls: string[] = []
+    const f = fakeFetch({ 'photon.komoot.io': PHOTON, 'nominatim.openstreetmap.org': NOMINATIM }, calls)
+    const res = await searchPlaces('Chợ Hàn', { center: CENTER, fetchImpl: f, sleep: async () => {} })
+    expect(res.places.length).toBeGreaterThan(0)
+    expect(res.places.map((p) => p.name)).toContain('Chợ Hàn')
+    // 반경 안의 결과만, 가까운 순서
+    const distances = res.places.map((p) => p.distance ?? 0)
+    expect(distances).toEqual([...distances].sort((a, b) => a - b))
+    expect(res.nominatim).toBe(true)
+    expect(calls.some((c) => c.includes('photon'))).toBe(true)
+    expect(calls.some((c) => c.includes('nominatim'))).toBe(true)
+    expect(res.message).toBeUndefined()
+  })
+
+  it('한국어 질의는 현지 말로 Nominatim 에 한 번 더 묻는다', async () => {
+    const calls: string[] = []
+    const f = fakeFetch({ 'photon.komoot.io': PHOTON, 'nominatim.openstreetmap.org': NOMINATIM }, calls)
+    const res = await searchPlaces('한시장', { center: CENTER, fetchImpl: f, sleep: async () => {} })
+    expect(res.queries).toContain('Cho Han')
+    const nominatimCalls = calls.filter((c) => c.includes('nominatim'))
+    expect(nominatimCalls.length).toBe(2)
+    expect(nominatimCalls[1]).toContain('Cho+Han')
+  })
+
+  it('Nominatim 이 죽어도 Photon 결과로 답한다', async () => {
+    const f = fakeFetch({ 'photon.komoot.io': PHOTON })
+    const res = await searchPlaces('Chợ Hàn', { center: CENTER, fetchImpl: f, sleep: async () => {} })
+    expect(res.places.length).toBeGreaterThan(0)
+    expect(res.nominatim).toBe(false)
+  })
+
+  it('둘 다 죽으면 이유를 말한다', async () => {
+    const res = await searchPlaces('카페', { fetchImpl: async () => ({ ok: false }) as Response, sleep: async () => {} })
+    expect(res.places).toEqual([])
+    expect(res.message).toContain('닿지 못했습니다')
+  })
+
+  it('결과가 없으면 한국어면 현지 이름으로 넣어 보라고 한다', async () => {
+    const f = fakeFetch({ 'photon.komoot.io': { features: [] }, 'nominatim.openstreetmap.org': [] })
+    const res = await searchPlaces('없는가게', { fetchImpl: f, sleep: async () => {} })
+    expect(res.message).toContain('베트남 현지 이름')
+  })
+
+  it('빈 질의는 서버를 부르지 않는다', async () => {
+    let called = false
+    const res = await searchPlaces('  ', {
+      fetchImpl: async () => {
+        called = true
+        return { ok: true, json: async () => ({}) } as Response
+      },
+    })
+    expect(called).toBe(false)
+    expect(res.message).toContain('입력')
+  })
+})

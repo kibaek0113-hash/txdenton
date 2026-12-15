@@ -1,7 +1,7 @@
-# txdenton · 이븐 G2 앱 세 개
+# txdenton · 이븐 G2 앱 네 개
 
-이븐 리얼리티즈(Even Realities) **G2 안경**에서 쓰는 앱 세 개를 한 저장소에 담았습니다.
-셋 다 GitHub Pages에서 바로 열리고, `.ehpk` 설치 파일을 내려받아 Even 앱에 넣을 수 있습니다.
+이븐 리얼리티즈(Even Realities) **G2 안경**에서 쓰는 앱 네 개를 한 저장소에 담았습니다.
+넷 다 GitHub Pages에서 바로 열리고, `.ehpk` 설치 파일을 내려받아 Even 앱에 넣을 수 있습니다.
 
 | 앱 | 하는 일 | 앱 주소 | 설치 파일 |
 | --- | --- | --- | --- |
@@ -14,6 +14,7 @@
 | ↳ 🎵 **소리** 탭 | 주변 음악·외국어를 6초 듣고 Gemini 오디오(없으면 Groq Whisper)로 곡명·언어·뜻 | — | — |
 | ↳ 📊 **홈 위젯** (1.4.0) | 안경 홈 대시보드 자리에 카드(삼전·HLB·엔비디아·날씨+환율)와 펼친 뷰(코스피·습도·오늘 기온·달러) — 앱을 열지 않아도 5분마다 새로 | Even 앱 → Even Hub → 앱 → **대시보드에 추가** | — |
 | **Even News** (한국어 뉴스) | 안경에 오늘의 헤드라인 5줄 — 쓸기로 고르고 톡으로 열면 제목+핵심 3줄, 두 번 톡이면 읽어 줌 | <https://kibaek0113-hash.github.io/txdenton/news/> | <https://kibaek0113-hash.github.io/txdenton/news/even-news.ehpk> |
+| **Even Navi** (길안내, **1.0.0**) | 목적지를 고르면 안경 세 칸 HUD(목적지·남은 거리 / 다음 회전 아이콘·거리·도로명 / 그다음 회전·조작) — 도보·차량, 구간 자동 전환, 회전 120m 전 이어폰 안내, 즐겨찾기·최근·카카오/네이버/구글지도 버튼 | <https://kibaek0113-hash.github.io/txdenton/nav/> | <https://kibaek0113-hash.github.io/txdenton/nav/even-navi.ehpk> |
 
 입구 페이지: <https://kibaek0113-hash.github.io/txdenton/>
 
@@ -30,24 +31,28 @@ ai/                     Even AI Voice 소스
 news/                   Even News 소스 (1.0.0)
   app.json              패키지 ID com.gyeongmindamu.evennews
   src/  tests/  index.html  vite.config.ts
-site/index.html         Pages 첫 페이지(세 앱으로 가는 카드)
-scripts/deploy-pages.sh 세 앱을 빌드·패키징해 main 과 gh-pages 로 배포
+nav/                    Even Navi 소스 (1.0.0)
+  app.json              패키지 ID com.gyeongmindamu.evennavi
+  src/  tests/  index.html  vite.config.ts
+site/index.html         Pages 첫 페이지(네 앱으로 가는 카드)
+scripts/deploy-pages.sh 네 앱을 빌드·패키징해 main 과 gh-pages 로 배포
 ```
 
 `main` 에는 소스만 둡니다. `gh-pages` 에는 빌드 결과와 `.ehpk` 가 앱별 폴더로 들어갑니다.
 
 ```
 gh-pages
-  index.html            세 앱으로 가는 첫 페이지
+  index.html            네 앱으로 가는 첫 페이지
   .nojekyll
   guide/                dist/* + ai-lens-guide.ehpk
   ai/                   dist/* + even-ai-voice.ehpk
   news/                 dist/* + even-news.ehpk
+  nav/                  dist/* + even-navi.ehpk
 ```
 
 ## 배포
 
-세 앱 모두 `base: './'` 로 빌드하므로 `/txdenton/guide/`, `/txdenton/ai/`, `/txdenton/news/` 같은 하위 경로에서
+세 앱 모두 `base: './'` 로 빌드하므로 `/txdenton/guide/`, `/txdenton/ai/`, `/txdenton/news/`, `/txdenton/nav/` 같은 하위 경로에서
 그대로 동작합니다. `.ehpk` 도 상대 경로라 하위 폴더에서 문제없이 열립니다.
 
 ```bash
