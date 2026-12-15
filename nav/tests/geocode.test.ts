@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   expandQuery,
+  isCategoryQuery,
   mergePlaces,
   nominatimUrl,
   photonUrl,
   parseNominatim,
   parsePhoton,
+  relevance,
   resetNominatimClock,
   searchPlaces,
   type Place,
@@ -153,6 +155,40 @@ describe('parseNominatim', () => {
   })
 })
 
+describe('relevance / isCategoryQuery — 줄 세우기', () => {
+  const HAN: Place = { name: 'Chợ Hàn', address: '', lat: 16.0684, lon: 108.2243, kind: 'marketplace', source: 'photon' }
+  const OTHER: Place = { name: 'Chợ Bắc Mỹ An', address: '', lat: 16.05, lon: 108.24, kind: 'marketplace', source: 'photon' }
+
+  it('같은 이름이 가장 높다', () => {
+    expect(relevance(HAN, ['Chợ Hàn'])).toBe(100)
+    expect(relevance(HAN, ['chợ hàn'])).toBe(100)
+    expect(relevance(HAN, ['Cho Han'])).toBe(100)
+  })
+
+  it('이름을 품으면 그다음, 낟말만 걸리면 낮다', () => {
+    expect(relevance({ name: 'Đối diện Chợ Hàn' }, ['Chợ Hàn'])).toBe(60)
+    expect(relevance(OTHER, ['Chợ Hàn'])).toBeGreaterThan(0)
+    expect(relevance(OTHER, ['Chợ Hàn'])).toBeLessThan(60)
+    expect(relevance(HAN, ['카페'])).toBe(0)
+  })
+
+  it('분류 한 낟말은 거리 순서로 고른다', () => {
+    expect(isCategoryQuery('카페')).toBe(true)
+    expect(isCategoryQuery('약국')).toBe(true)
+    expect(isCategoryQuery('Chợ Hàn')).toBe(false)
+    expect(isCategoryQuery('다낭 카페')).toBe(false)
+  })
+
+  it('분류 검색은 먼 곳의 같은 이름보다 가까운 곳을 앞에 둔다', () => {
+    const near: Place = { name: 'Cafe34', address: '', lat: 16.055, lon: 108.247, kind: 'cafe', source: 'photon' }
+    const far: Place = { name: 'Cafe', address: '', lat: 16.09, lon: 108.28, kind: 'cafe', source: 'photon' }
+    const byDistance = mergePlaces([[far], [near]], CENTER, 12, { byDistance: true })
+    expect(byDistance[0].name).toBe('Cafe34')
+    const byName = mergePlaces([[far], [near]], CENTER, 12, { queries: ['Cafe'] })
+    expect(byName[0].name).toBe('Cafe')
+  })
+})
+
 describe('mergePlaces', () => {
   const near: Place = { name: 'Chợ Hàn', address: '', lat: 16.0684, lon: 108.2243, kind: 'marketplace', source: 'photon' }
   const far: Place = { name: '벤타인 시장', address: '', lat: 10.7725, lon: 106.698, kind: 'marketplace', source: 'nominatim' }
@@ -206,15 +242,13 @@ describe('searchPlaces', () => {
     }
   }
 
-  it('Photon 과 Nominatim 을 합쳐 가까운 순으로 준다', async () => {
+  it('이름이 맞는 곳을 거리보다 앞에 둔다', async () => {
     const calls: string[] = []
     const f = fakeFetch({ 'photon.komoot.io': PHOTON, 'nominatim.openstreetmap.org': NOMINATIM }, calls)
     const res = await searchPlaces('Chợ Hàn', { center: CENTER, fetchImpl: f, sleep: async () => {} })
     expect(res.places.length).toBeGreaterThan(0)
-    expect(res.places.map((p) => p.name)).toContain('Chợ Hàn')
-    // 반경 안의 결과만, 가까운 순서
-    const distances = res.places.map((p) => p.distance ?? 0)
-    expect(distances).toEqual([...distances].sort((a, b) => a - b))
+    // "Chợ Hàn"(2.9km)이 더 가까운 "Bạch Đằng"(2.8km)보다 앞이다.
+    expect(res.places[0].name).toBe('Chợ Hàn')
     expect(res.nominatim).toBe(true)
     expect(calls.some((c) => c.includes('photon'))).toBe(true)
     expect(calls.some((c) => c.includes('nominatim'))).toBe(true)

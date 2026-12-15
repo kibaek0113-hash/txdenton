@@ -274,10 +274,76 @@ function keyOf(place: Place): string {
 }
 
 /**
- * 두 곳의 결과를 합친다: 같은 곳은 하나로, 지금 위치에서 가까운 순으로.
- * 위치를 알면 LOCAL_RADIUS_KM 밖은 버리되, 남는 것이 없으면 그대로 둔다.
+ * 이름으로 찾는 질의인가. "카페"·"약국"처럼 분류만 말한 한 낱말이면 가까운
+ * 순서가 쓸모 있고, "Chợ Hàn"처럼 이름을 말했으면 비슷한 이름이 먼저 와야 한다.
  */
-export function mergePlaces(lists: readonly Place[][], center?: LatLon | null, max = MAX_RESULTS): Place[] {
+export function isCategoryQuery(query: string): boolean {
+  const q = String(query ?? '')
+    .trim()
+    .toLowerCase()
+  if (!q || /\s/.test(q)) return false
+  return Object.prototype.hasOwnProperty.call(KO_WORDS, q)
+}
+
+function normName(value: string): string {
+  return deaccent(value.toLowerCase()).replace(/[^a-z0-9가-힣]/g, '')
+}
+
+/**
+ * 질의와 이름이 얼마나 맞는가 0~100. 같은 이름 100, 이름이 서로를 품으면 60,
+ * 낟말 하나만 걸리면 35 — 거리만으로 줄 세우면 "Chợ Hàn"을 찾았는데 1.5km
+ * 옆의 "Chợ Bắc Mỹ An"이 먼저 오는 일이 생긴다.
+ */
+export function relevance(place: Pick<Place, 'name'>, queries: readonly string[]): number {
+  const name = normName(place.name)
+  if (!name) return 0
+  const nameTokens = splitTokens(place.name)
+  let best = 0
+  for (const query of queries) {
+    const q = normName(query)
+    if (!q) continue
+    if (name === q) best = Math.max(best, 100)
+    else if (name.startsWith(q) || q.startsWith(name)) best = Math.max(best, 80)
+    else if (name.includes(q) || q.includes(name)) best = Math.max(best, 60)
+    else {
+      const tokens = splitTokens(query)
+      if (!tokens.length) continue
+      const hit = tokens.filter((t) => nameTokens.some((n) => n.includes(t))).length
+      if (hit) best = Math.max(best, 25 + Math.round((hit / tokens.length) * 20))
+    }
+  }
+  return best
+}
+
+function splitTokens(value: string): string[] {
+  return String(value ?? '')
+    .toLowerCase()
+    .split(/\s+/)
+    .map(normName)
+    .filter((t) => t.length > 1)
+}
+
+function deaccent(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+}
+
+/** 두 곳의 결과를 합친다: 같은 곳은 하나로, 질의에 맞는 이름과 가까운 순으로. */
+export interface MergeOptions {
+  /** 이 질의들에 이름이 맞는 곳을 앞에 둔다. */
+  queries?: readonly string[]
+  /** 이름 맞춤을 무시하고 거리만으로(분류 검색). */
+  byDistance?: boolean
+}
+
+export function mergePlaces(
+  lists: readonly Place[][],
+  center?: LatLon | null,
+  max = MAX_RESULTS,
+  opts: MergeOptions = {},
+): Place[] {
   const seen = new Set<string>()
   const merged: Place[] = []
   for (const list of lists) {
@@ -293,14 +359,23 @@ export function mergePlaces(lists: readonly Place[][], center?: LatLon | null, m
       merged.push({ ...place })
     }
   }
-  if (center && isCoordinate(center.lat, center.lon)) {
-    for (const place of merged) place.distance = haversine(center, place)
+  const hasCenter = !!(center && isCoordinate(center.lat, center.lon))
+  if (hasCenter) {
+    for (const place of merged) place.distance = haversine(center as LatLon, place)
     const near = merged.filter((p) => (p.distance ?? 0) <= LOCAL_RADIUS_KM * 1000)
-    const kept = near.length ? near : merged
-    kept.sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0))
-    return kept.slice(0, max)
+    if (near.length) merged.length = 0
+    if (near.length) merged.push(...near)
   }
-  return merged.slice(0, max)
+  const queries = opts.queries ?? []
+  const byName = !opts.byDistance && queries.length > 0
+  const scored = merged.map((place) => ({ place, rel: byName ? relevance(place, queries) : 0 }))
+  scored.sort((a, b) => {
+    if (byName && a.rel !== b.rel) return b.rel - a.rel
+    const da = a.place.distance ?? Number.POSITIVE_INFINITY
+    const db = b.place.distance ?? Number.POSITIVE_INFINITY
+    return da - db
+  })
+  return scored.map((s) => s.place).slice(0, max)
 }
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
@@ -413,7 +488,10 @@ export async function searchPlaces(query: string, opts: SearchOptions = {}): Pro
     }
   }
 
-  const places = mergePlaces([...photonLists, ...nominatimLists], center)
+  const places = mergePlaces([...photonLists, ...nominatimLists], center, MAX_RESULTS, {
+    queries,
+    byDistance: isCategoryQuery(query),
+  })
   const message =
     !photonOk && !nominatimOk
       ? '검색 서버에 닿지 못했습니다. 인터넷을 확인하고 한 번 더 눌러 주세요.'
