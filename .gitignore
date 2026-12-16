@@ -6,3 +6,6 @@ dist
 .env.local
 .env.*.local
 .vercel
+
+# 배포 스크립트 로그
+deploy-*.log
