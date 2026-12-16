@@ -103,7 +103,7 @@ describe('the live endpoint and setup message (gemini-4-live)', () => {
     expect(setup.setup.tools).toEqual([{ googleSearch: {} }])
   })
 
-  it('turns on both transcriptions, in Korean and with the trip’s words', () => {
+  it('turns on both transcriptions, in Korean and with the day’s words', () => {
     const setup = buildLiveSetup({ voice: 'Puck' }) as {
       setup: {
         model: string
@@ -114,7 +114,10 @@ describe('the live endpoint and setup message (gemini-4-live)', () => {
       }
     }
     expect(setup.setup.inputAudioTranscription.languageCodes).toEqual(['ko-KR'])
-    expect(setup.setup.inputAudioTranscription.customVocabulary).toContain('다낭')
+    // 1.4.3: the default vocabulary is everyday Korean; the wearer's own place is
+    // appended per session instead of the trip's names being fixed here.
+    expect(setup.setup.inputAudioTranscription.customVocabulary).toContain('날씨')
+    expect(setup.setup.inputAudioTranscription.customVocabulary).not.toContain('다낭')
     expect(setup.setup.outputAudioTranscription).toEqual({})
     expect(setup.setup.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe('Puck')
     expect(setup.setup.speechConfig.languageCode).toBe('ko-KR')

@@ -76,13 +76,15 @@ describe('Groq Whisper', () => {
     expect(buildGroqForm(toWav(PCM), 'whisper-large-v3', '').get('language')).toBeNull()
   })
 
-  it('nudges Whisper towards the trip’s words without inviting a repeat (1.0.5)', () => {
+  it('nudges Whisper towards the day’s words without inviting a repeat (1.0.5, 1.4.3)', () => {
     const form = buildGroqForm(toWav(PCM))
     const prompt = form.get('prompt')
     expect(typeof prompt).toBe('string')
-    for (const word of ['다낭', '호치민', '하노이', '날씨', '환율', '맛집', '쌀국수']) {
+    for (const word of ['날씨', '일정', '뉴스', '버스', '지하철', '길찾기', '주식', '환율', '통역']) {
       expect(prompt as string).toContain(word)
     }
+    // 1.4.3: the trip's names left the default hint with the trip.
+    expect(prompt as string).not.toContain('다낭')
     // Short enough that a quiet clip cannot echo the hint back as the question.
     expect([...(prompt as string)].length).toBeLessThanOrEqual(80)
     // No hint at all is still possible, for a caller that wants none.

@@ -6,7 +6,7 @@
 // own return, and never leaves (only the symbols go to the relay, see
 // dashboard.ts).
 
-import { weatherCodeLabel } from './weather'
+import { DEFAULT_CITY, weatherCodeLabel } from './weather'
 
 /** One line of the wearer's own stock list. */
 export interface StockEntry {
@@ -78,8 +78,13 @@ export const MAX_STOCKS = 6
 /** Where the free relay lives; the wearer may point the app at their own. */
 export const DEFAULT_RELAY_URL = 'https://txdenton.vercel.app/api/relay'
 
-/** The city the dashboard's first line shows until the wearer picks another. */
-export const DEFAULT_DASH_CITY = '다낭'
+/**
+ * The city the dashboard's first line shows when the wearer pinned none (1.4.3).
+ * Empty means "where I am now": the phone's GPS or the coordinate MacroDroid
+ * pushed is the place, and only with no fix at all does it fall back to
+ * `DEFAULT_CITY` (광주). See `loadDashboardWeather` in dashboard.ts.
+ */
+export const DEFAULT_DASH_CITY = ''
 
 // ── 이름·코드 → 종목 심볼 (1.1.1) ───────────────────────────────────────────
 // The wearer types `삼성전자`, `005930` or `NVDA` in the phone's row editor; the
@@ -593,6 +598,8 @@ export function buildSlimDashboard(input: DashboardInput, geo: ColumnGeometry): 
 /** The city the header shows, and what goes to the geocoder. */
 export function dashboardCity(text: string | null | undefined): { label: string; query: string } {
   const name = String(text || '').trim()
-  if (!name) return { label: '다낭', query: 'Da Nang' }
+  // Nothing pinned: the header is the place the weather came back for, so the
+  // last-resort city is all this can name (1.4.3).
+  if (!name) return { ...DEFAULT_CITY }
   return { label: name, query: name }
 }

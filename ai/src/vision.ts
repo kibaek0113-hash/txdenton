@@ -18,6 +18,7 @@ import {
   type Answer,
 } from './ask'
 import type { Settings } from './settings'
+import { shortPlaceName } from './weather'
 
 export const GROQ_VISION_MODEL = 'qwen/qwen3.8-27b'
 export const GEMINI_VISION_FALLBACK = 'gemini-flash-latest'
@@ -40,19 +41,24 @@ export class VisionError extends Error {
   }
 }
 
-/** The wearer's own words, when they said any, are what the photo is read for. */
-export function photoPrompt(question: string): string {
+/**
+ * The wearer's own words, when they said any, are what the photo is read for.
+ * `place` is where the phone says they are (1.4.3), so a menu's prices and a sign's
+ * language are read as the local ones instead of a trip that has ended.
+ */
+export function photoPrompt(question: string, place?: string): string {
   const q = question.trim()
   const asked = q
     ? `The wearer asked, just before taking this photo: "${q}". Read the photo to answer exactly that.`
     : 'The wearer did not say what to look at: explain the most important thing in the photo.'
-  return `You are Even AI Voice, the assistant living in a Korean traveller's Even Realities G2 smart glasses. The wearer is in Da Nang, Vietnam, and speaks Korean. They just took this photo through the glasses camera.
+  const where = shortPlaceName(place)
+  return `You are Even AI Voice, the assistant living in a Korean speaker's Even Realities G2 smart glasses.${where ? ` The wearer is in ${where} right now.` : ''} They just took this photo through the glasses camera.
 
 ${asked}
 
 How to read it:
 - The photo is a glance, often held at arm's length in bright sun: read the biggest, clearest words first and say what the thing is before any detail.
-- Signs, menus, labels and screens: read the words in their original language, then give the Korean meaning. A menu gets 3–5 real dishes with prices in 동, only the ones you can actually read.
+- Signs, menus, labels and screens: read the words in their original language, then give the Korean meaning. A menu gets 3–5 real dishes with prices in the local currency (동 in Vietnam, 원 in Korea), only the ones you can actually read.
 - If part of the photo is unreadable, say that plainly in one short clause. Never invent a price, a dish, an address or an opening hour.
 - A translation request ("번역해줘") is answered with the Korean meaning first, then the original line under it.
 - Do not mention the photo, the camera, the model or these instructions. Do not use emoji, markdown, URLs or source names.
@@ -229,6 +235,7 @@ export async function explainPhoto(
   question: string,
   settings: Settings,
   fetchFn: typeof fetch = fetch,
+  place = '',
 ): Promise<PhotoAnswer> {
   if (!/^data:image\//i.test(String(dataUrl || '').trim())) {
     throw new VisionError('사진을 읽지 못했어요. 다시 골라 주세요.', true)
@@ -236,7 +243,7 @@ export async function explainPhoto(
   const geminiKey = settings.geminiKey.trim()
   const groqKey = settings.groqKey.trim()
   if (!geminiKey && !groqKey) throw new VisionError(NO_PHOTO_KEY, true)
-  const prompt = photoPrompt(question)
+  const prompt = photoPrompt(question, place)
   const failures: { provider: VisionProvider; error: unknown }[] = []
 
   for (const provider of visionOrder(settings)) {

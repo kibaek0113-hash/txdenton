@@ -186,9 +186,11 @@ async function boot(settings: Record<string, unknown> = {}): Promise<void> {
   vi.resetModules()
   document.body.innerHTML = bodyHtml
   localStorage.clear()
+  // 1.4.3: a pinned city. The wearer who pins none gets the phone's own location;
+  // these tests are about the lens, so they keep the sky in one known place.
   localStorage.setItem(
     'even-ai-voice.settings.v1',
-    JSON.stringify({ groqKey: 'gsk_test', dashCity: '다낭', ...settings }),
+    JSON.stringify({ groqKey: 'gsk_test', dashCity: '광주', ...settings }),
   )
   await import('../src/main')
 }
@@ -257,7 +259,7 @@ describe('the idle dashboard on the lens', () => {
     const left = bridge.left.split('\n')
     expect(left[0]).toMatch(/^\d{2}:\d{2}$/)
     expect(left[1]).toMatch(/^12\.\d{1,2} \([일월화수목금토]\)$/)
-    expect(left[2]).toMatch(/^다낭 맑음 28°$/)
+    expect(left[2]).toMatch(/^광주 맑음 28°$/)
     expect(left[3]).toBe('$ 1,325원')
     expect(left[4]).toBe('100동 5.09원')
 
@@ -283,7 +285,7 @@ describe('the idle dashboard on the lens', () => {
     expect(preview.dataset.layout).toBe('cols2')
     const boxes = [...preview.querySelectorAll<HTMLElement>('.lens-box')]
     expect(boxes.map((b) => b.style.width)).toEqual(['172px', '396px', '576px'])
-    expect(boxes[0].textContent).toContain('다낭')
+    expect(boxes[0].textContent).toContain('광주')
     expect(boxes[1].textContent).toContain('▼1.2%')
 
     // Only the symbols were asked for: the purchase prices stayed on the device.
@@ -361,7 +363,7 @@ describe('the idle dashboard on the lens', () => {
   it('draws the slim strip at the top or the bottom, three visible lines and nothing else', async () => {
     await boot({ dashMode: 'slimTop', dashStocks: STOCK_LIST })
     await waitFor(
-      () => bridge.layout === 'slimTop' && bridge.body.includes('삼성전자') && bridge.body.includes('다낭 28°'),
+      () => bridge.layout === 'slimTop' && bridge.body.includes('삼성전자') && bridge.body.includes('광주 28°'),
       'the slim strip with its weather',
     )
     let lines = bridge.body.split('\n')
@@ -373,7 +375,7 @@ describe('the idle dashboard on the lens', () => {
     // 1.2.1: the four tabs open the header, then the clock, the sky and rates.
     // 1.3.0: five tabs are wider than four, so the slim strip drops the sky's
     // word first — the clock, both rates and the tab row all stay.
-    expect(lines[0]).toMatch(/^\[비서\] 사진 통역 뉴스 소리 · \d{2}:\d{2} · 다낭 28° · \$1,325 · 100동 5\.09$/)
+    expect(lines[0]).toMatch(/^\[비서\] 사진 통역 뉴스 소리 · \d{2}:\d{2} · 광주 28° · \$1,325 · 100동 5\.09$/)
     expect(lines[1]).toContain('삼성전자')
     expect(lines[1]).toContain(' · ')
     expect(bridge.status).toBe('')

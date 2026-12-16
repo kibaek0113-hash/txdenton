@@ -464,9 +464,10 @@ describe('the words a swipe and a tap need (1.3.1)', () => {
     for (const word of ['통역', '번역', '뉴스', '사진', '소리', '비서']) {
       expect(STT_PROMPT).toContain(word)
     }
-    // The trip words that made the hint useful in the first place are still there.
-    expect(STT_PROMPT).toContain('다낭')
-    expect(STT_PROMPT).toContain('쌀국수')
+    // 1.4.3: the hint's everyday words replaced the trip's, and the tab words stay.
+    expect(STT_PROMPT).toContain('날씨')
+    expect(STT_PROMPT).toContain('주식')
+    expect(STT_PROMPT).not.toContain('다낭')
     // Short stays the point: a long prompt is what Whisper echoes on a quiet clip.
     expect(STT_PROMPT.length).toBeLessThanOrEqual(70)
     const form = buildGroqForm(new Uint8Array([1, 2, 3]))

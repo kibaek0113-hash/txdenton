@@ -104,9 +104,12 @@ describe('the signals MacroDroid compares against', () => {
     expect(MEDIA_NEEDS_WEBHOOK).toContain('웹훅')
   })
 
-  it('tells Whisper the player words, without losing the trip’s', () => {
+  it('tells Whisper the player words, without losing the tab words', () => {
     for (const word of ['음악', '노래', '재생', '멈춰']) expect(STT_PROMPT).toContain(word)
-    for (const word of ['다낭', '쌀국수', '통역', '뉴스']) expect(STT_PROMPT).toContain(word)
+    // 1.4.3: everyday Korean instead of the trip's names — the tab words stay.
+    for (const word of ['날씨', '뉴스', '버스', '주식', '환율', '통역', '번역', '사진', '소리', '비서']) {
+      expect(STT_PROMPT).toContain(word)
+    }
     // Short stays the point: a long hint is what Whisper echoes on a quiet clip.
     expect([...STT_PROMPT].length).toBeLessThanOrEqual(70)
   })

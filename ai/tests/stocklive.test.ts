@@ -26,7 +26,9 @@ const QUOTES = [
   { symbol: '^KS11', label: '코스피', currency: 'KRW', price: 2480.54, changePercent: 0.3, ok: true },
 ]
 
-const UPDATED = '2026-12-13T03:00:00Z'
+// 1.4.3: a quote is stamped on the wearer's own clock, so this is a local 10:00
+// (the ISO string differs by machine, the label does not).
+const UPDATED = new Date(2026, 11, 13, 10, 0).toISOString()
 
 function snapshot(quotes = QUOTES, updatedAt = UPDATED): QuoteSnapshot {
   return { quotes: quotes.map((q) => ({ ...q })), fx: { usdKrw: 1325, vnd100Krw: 5.09 }, updatedAt }
@@ -40,9 +42,9 @@ function quoteResponse(quotes = QUOTES, updatedAt = UPDATED): Response {
 }
 
 /** Just after the snapshot was fetched: still fresh. */
-const NOW = new Date('2026-12-13T03:00:30Z')
+const NOW = new Date(Date.parse(UPDATED) + 30_000)
 /** Ten minutes later: past the minute the relay caches for. */
-const LATER = new Date('2026-12-13T03:10:00Z')
+const LATER = new Date(Date.parse(UPDATED) + 10 * 60_000)
 
 describe('reading a stock question (1.2.3)', () => {
   it('finds the stocks a sentence names, by the names people use', () => {

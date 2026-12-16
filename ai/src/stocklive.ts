@@ -168,15 +168,18 @@ function pickEntries(question: string, entries: readonly StockEntry[]): { picked
 
 // ── Saying the numbers ──────────────────────────────────────────────────────
 
-/** `12.14 23:41` in Da Nang, where the wearer is. */
+/**
+ * `12.14 23:41` on the wearer's own clock (1.4.3). It used to be Vietnam's UTC+7
+ * for the trip; a quote is stamped in the same time zone the ear is in, so the
+ * minute the price was taken matches the clock on the lens beside it.
+ */
 export function timeLabel(iso: string): string {
   const d = new Date(String(iso || ''))
   if (!Number.isFinite(d.getTime())) return ''
-  const shifted = new Date(d.getTime() + 7 * 3600_000)
-  const mm = shifted.getUTCMonth() + 1
-  const dd = shifted.getUTCDate()
-  const hh = String(shifted.getUTCHours()).padStart(2, '0')
-  const mi = String(shifted.getUTCMinutes()).padStart(2, '0')
+  const mm = d.getMonth() + 1
+  const dd = d.getDate()
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mi = String(d.getMinutes()).padStart(2, '0')
   return `${mm}.${dd} ${hh}:${mi}`
 }
 

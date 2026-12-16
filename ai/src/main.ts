@@ -112,7 +112,6 @@ import {
   type Settings,
 } from './settings'
 import {
-  DEFAULT_DASH_CITY,
   buildClockColumn,
   buildDashboardStatus,
   buildSlimDashboard,
@@ -121,7 +120,7 @@ import {
   type ColumnGeometry,
   type DashboardInput,
 } from './stocks'
-import type { WeatherNow } from './weather'
+import { shortPlaceName, type WeatherNow } from './weather'
 import {
   NO_SPEECH_MESSAGE,
   checkDeepgramKey,
@@ -837,7 +836,9 @@ async function showDashboardLens(): Promise<void> {
     fx: snapshot?.fx ?? null,
     now: new Date(),
     weather: weatherNow,
-    city: settings.dashCity || DEFAULT_DASH_CITY,
+    // 1.4.3: no pinned city means the place the sky came back for — the phone's
+    // location, named the way the lens can hold it.
+    city: String(settings.dashCity || '').trim() || herePlaceLabel(),
     // The slim strip has no status bar, so the bar opens its header (1.2.1).
     // One space between the four words here: the header also carries the clock,
     // the sky and both rates, and this is the one line that has all of them.
@@ -877,13 +878,43 @@ async function refreshQuotes(force = false): Promise<void> {
 async function refreshWeather(force = false): Promise<void> {
   if (!dashboardLive()) return
   if (!force && Date.now() - weatherAt < WEATHER_REFRESH_MS) return
-  const next = await loadDashboardWeather(settings.dashCity || DEFAULT_DASH_CITY)
+  // 1.4.3: with no city pinned, the sky is the weather where the phone says the
+  // wearer is (GPS, or the coordinate MacroDroid pushed to the relay). The home
+  // city is only what is left when neither source has ever answered.
+  const here = String(settings.dashCity || '').trim() ? null : await dashboardLocation()
+  const next = await loadDashboardWeather(settings.dashCity || '', fetch, here)
   // A failed lookup is retried at the next dashboard refresh, not in ten
   // minutes: the header keeps the clock either way.
   if (!next) return
   weatherNow = next
   weatherAt = Date.now()
   if (idleNow() && mode === 'assistant' && !popupTimer) await showDashboardLens()
+}
+
+/**
+ * The place name the lens and the prompts use for where the wearer is now: the
+ * neighbourhood the map gave for the last fix, shortened to what a lens line
+ * holds (1.4.3). Empty when there is no fresh fix — nothing is assumed then.
+ */
+function herePlaceLabel(): string {
+  return hereFix && locationIsFresh(hereFix) ? shortPlaceName(hereFix.label) : ''
+}
+
+/**
+ * The fix the dashboard's sky is taken at. A fix this screen already holds for
+ * ten minutes is still where the wearer is standing, so the phone is not asked
+ * again for every refresh; a failed read costs nothing, because the weather then
+ * falls back to the home city.
+ */
+async function dashboardLocation(): Promise<GeoFix | null> {
+  if (hereFix && Date.now() - hereFix.updatedAt <= LOCATION_REUSE_MS) return hereFix
+  const fix = await currentLocation({
+    relayUrl: settings.relayUrl,
+    token: settings.notifyToken,
+    timeoutMs: 3000,
+  })
+  if (fix) hereFix = fix
+  return fix ?? (hereFix && locationIsFresh(hereFix) ? hereFix : null)
 }
 
 async function refreshDashboard(force = false): Promise<void> {
@@ -1708,7 +1739,7 @@ async function explainPhotoWith(dataUrl: string): Promise<void> {
   })
   try {
     ui.showPhotoPreview(dataUrl)
-    const a = await explainPhoto(dataUrl, question, settings)
+    const a = await explainPhoto(dataUrl, question, settings, fetch, herePlaceLabel())
     const result: AskResult = {
       headline: a.headline,
       lines: a.lines,
@@ -1842,7 +1873,7 @@ async function finishSoundCapture(): Promise<void> {
     [BODY_ID]: '무엇인지 알아보고 있어요…',
   })
   try {
-    const a = await recognizeSound(toWav(pcm), settings, soundQuestion)
+    const a = await recognizeSound(toWav(pcm), settings, soundQuestion, fetch, herePlaceLabel())
     const result: AskResult = {
       headline: a.headline,
       lines: a.lines,

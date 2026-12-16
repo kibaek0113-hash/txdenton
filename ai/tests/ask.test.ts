@@ -26,6 +26,7 @@ import {
   parseAnswer,
   rankChatModels,
   resetGroqSearchProbe,
+  stampNow,
 } from '../src/ask'
 import { Conversation } from '../src/conversation'
 import { DEFAULT_SETTINGS } from '../src/settings'
@@ -96,7 +97,11 @@ describe('the assistant’s voice', () => {
     expect(prompt).toMatch(/no internet, no live data and no tools/)
     expect(prompt).toMatch(/Never invent a number/)
     expect(prompt).toContain('2026')
-    expect(prompt).toContain('Da Nang')
+    // 1.4.3: no fixed trip in the persona — the wearer is a Korean speaker, and
+    // the clock is their phone's, not Vietnam's.
+    expect(prompt).not.toContain('Da Nang')
+    expect(prompt).not.toContain('traveling in')
+    expect(prompt).toContain('a Korean speaker')
   })
 
   it('talks like a friend and bans manual-speak by name (1.0.4)', () => {
@@ -138,6 +143,27 @@ describe('the assistant’s voice', () => {
     expect(prompt).toContain('단학')
     expect(prompt).toContain('쌀구수')
     expect(prompt).toMatch(/never point out the mistake/)
+  })
+
+  it('writes the wearer’s own clock, not a fixed time zone (1.4.3)', () => {
+    // 10:30 on this device is 10:30 in the answer the ear hears, wherever the
+    // phone is — the trip's UTC+7 is gone.
+    const at = new Date(2026, 11, 16, 10, 30)
+    const stamp = stampNow(at)
+    expect(stamp).toContain('2026')
+    expect(stamp).toContain('12월')
+    expect(stamp).toContain('16일')
+    expect(stamp).toContain('10:30')
+    expect(buildSystemPrompt(at)).toContain(stamp)
+  })
+
+  it('names the wearer’s place when the phone sent one, and no place otherwise (1.4.3)', () => {
+    const inGwangju = buildSystemPrompt(NOW, {
+      location: { lat: 35.1595, lon: 126.8526, label: '광주광역시 서구 치평동', source: 'relay', updatedAt: NOW.getTime() },
+    })
+    expect(inGwangju).toContain('a Korean speaker in 광주 right now')
+    // Without a fix the persona assumes no city at all — they may be home.
+    expect(buildSystemPrompt(NOW)).toContain('The wearer is a Korean speaker, and you talk with them in Korean.')
   })
 
   it('says it can search only when the search tool is attached', () => {
@@ -673,19 +699,20 @@ describe('weather without Gemini (1.0.4)', () => {
     expect(r.headline).toContain('28')
   })
 
-  it('answers about 다낭 when the geocoder has never heard the word (1.0.5)', async () => {
-    // The geocoder knows Da Nang but not the misheard word, and the only key
-    // on the phone is out of quota: the question must still get a forecast.
+  it('answers about the home city when the geocoder has never heard the word (1.0.5)', async () => {
+    // The geocoder knows the last-resort city (광주) but not the misheard word, and
+    // the only key on the phone is out of quota: the question must still get a
+    // forecast. 1.4.3 moved that city from the trip (다낭) to home.
     const { fn } = makeFetch((url) => {
       if (url.includes('geocoding-api.open-meteo.com')) {
-        return url.includes('name=Da%20Nang') ? json(GEO) : json({ generationtime_ms: 0.1 })
+        return url.includes('name=Gwangju') ? json(GEO) : json({ generationtime_ms: 0.1 })
       }
       if (url.includes('api.open-meteo.com/v1/forecast')) return json(FORECAST)
       return json({ error: { message: 'rate limit reached' } }, 429)
     })
     const r = await askQuestion('오늘 단하 날씨 어때', [], { ...DEFAULT_SETTINGS, groqKey: 'gsk' }, fn, NOW)
     expect(r.provider).toBe('open-meteo')
-    expect(r.headline).toContain('다낭')
+    expect(r.headline).toContain('광주')
     expect(narrationFor(r)).toContain('비 올 확률은 29%예요')
   })
 
@@ -869,7 +896,9 @@ describe('local questions and the wearer’s location (1.1.2)', () => {
   it('asks for the neighbourhood when a local question has no fix — and only then', () => {
     const local = buildSystemPrompt(NOW, { local: true })
     expect(local).toContain('You cannot see the wearer\'s location')
-    expect(local).toContain('미케비치')
+    // 1.4.3: the example is no longer a beach in Da Nang — nothing is assumed.
+    expect(local).toContain('시청 근처')
+    expect(local).not.toContain('Da Nang')
     expect(buildSystemPrompt(NOW)).not.toContain('You cannot see the wearer\'s location')
     // A stale fix is not "here" either.
     const stale = { ...HERE, updatedAt: NOW.getTime() - 7 * 3600_000 }

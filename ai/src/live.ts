@@ -33,6 +33,7 @@ import { extractPlacesFromLines, navPlaces, type NavPlace } from './navigation'
 import type { GeoFix } from './location'
 import { looksLocal } from './ask'
 import type { Settings } from './settings'
+import { shortPlaceName } from './weather'
 
 /** The model id, as the Live API names it (`models/gemini-4-live` in setup). */
 export const LIVE_MODEL = 'gemini-4-live'
@@ -59,26 +60,36 @@ export const LIVE_COOLDOWN_MS = 10 * 60 * 1000
 export const LIVE_SILENCE_MS = 900
 
 /**
- * Words the trip keeps producing, so the input transcript spells them right
- * ("다낭" not "단학", "쌀국수" not "쌀구수"). The prompt fixes the meaning; this
- * fixes the spelling the phone and the conversation show.
+ * Words speech recognition should spell right in the input transcript ("쌀국수"
+ * not "쌀구수"). 1.4.3: the trip's names are no longer fixed here — the live setup
+ * appends the place the phone reports (see `liveVocabulary`), and the rest is what
+ * the wearer says any day: the clock, the weather, the news, the bus, prices.
  */
 export const LIVE_VOCABULARY = [
-  '다낭',
-  '호치민',
-  '하노이',
-  '호이안',
-  '나트랑',
-  '쌀국수',
-  '반미',
-  '분짜',
-  '미케비치',
-  '한시장',
-  '로키드',
-  '이븐 G2',
+  '날씨',
+  '일정',
+  '뉴스',
+  '버스',
+  '지하철',
+  '길찾기',
+  '맛집',
+  '주식',
   '환율',
-  '동',
+  '통역',
+  '번역',
+  '쌀국수',
+  '이븐 G2',
 ]
+
+/**
+ * The vocabulary for one session: the everyday words plus the place the wearer is
+ * in, so a neighbourhood name they say comes back spelled as the map spells it.
+ */
+export function liveVocabulary(place?: string): string[] {
+  const name = shortPlaceName(place)
+  if (!name || LIVE_VOCABULARY.includes(name)) return [...LIVE_VOCABULARY]
+  return [...LIVE_VOCABULARY, name]
+}
 
 /** The voice and language a live answer comes back in. */
 export interface LiveVoiceOptions {
@@ -150,7 +161,7 @@ export function buildLiveSetup(opts: LiveSetupOptions = {}): Record<string, unkn
       ...(search ? { tools: [{ googleSearch: {} }] } : {}),
       inputAudioTranscription: {
         languageCodes: [opts.language || 'ko-KR'],
-        customVocabulary: LIVE_VOCABULARY,
+        customVocabulary: liveVocabulary(opts.location?.label),
       },
       outputAudioTranscription: {},
       speechConfig: {

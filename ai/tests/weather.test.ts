@@ -12,6 +12,7 @@ import {
   lookupWeather,
   parseWeatherQuery,
   rainingNow,
+  shortPlaceName,
   weatherAnswer,
   weatherCodeLabel,
 } from '../src/weather'
@@ -174,22 +175,23 @@ describe('looking it up', () => {
     await expect(findPlace('단항', '단항', fn)).rejects.toMatchObject({ missing: true })
   })
 
-  it('answers about where the wearer is staying when the geocoder knows no such word (1.0.5)', async () => {
+  it('answers about the home city when the geocoder knows no such word (1.0.5)', async () => {
     const { fn, calls } = makeFetch((url) => {
       if (!url.startsWith(GEOCODE_URL)) return json(FORECAST)
-      return url.includes('name=Da%20Nang') ? json(GEO_DA_NANG) : json({ generationtime_ms: 0.1 })
+      return url.includes('name=Gwangju') ? json(GEO_DA_NANG) : json({ generationtime_ms: 0.1 })
     })
     const query = parseWeatherQuery('오늘 단하 날씨 어때')!
     expect(query).toMatchObject({ label: '단하', query: '단하', guessed: true })
 
     const w = await lookupWeather(query, fn)
 
-    // "단하" was asked of the geocoder once, came back empty, and the look-up
-    // then went to 다낭 instead of failing into a model with no forecast.
+    // "단하" was asked of the geocoder once, came back empty, and the look-up then
+    // went to the last-resort city (광주 since 1.4.3) instead of failing into a
+    // model with no forecast.
     expect(calls[0].url).toContain(`name=${encodeURIComponent('단하')}`)
-    expect(calls[1].url).toContain('name=Da%20Nang')
+    expect(calls[1].url).toContain('name=Gwangju')
     expect(calls[2].url).toContain('api.open-meteo.com/v1/forecast')
-    expect(w.place.name).toBe('다낭')
+    expect(w.place.name).toBe('광주')
     expect(w.tempC).toBe(28)
   })
 
@@ -316,6 +318,31 @@ describe('a place the wearer named', () => {
     expect(knownCity('DaNang')).toMatchObject({ label: '다낭' })
     expect(knownCity('ho chi minh')).toMatchObject({ label: '호치민' })
     expect(knownCity('오늘 뭐 먹지')).toBeNull()
+  })
+
+  it('reads a map’s accented spelling as the city the wearer says (1.4.3)', () => {
+    // The reverse geocoder writes "Đà Nẵng Mỹ Khê"; the wearer says 다낭.
+    expect(knownCity('Đà Nẵng Mỹ Khê')).toMatchObject({ label: '다낭' })
+    expect(knownCity('Đà Lạt')).toMatchObject({ label: '달랏' })
+  })
+})
+
+describe('the place name a lens line holds (1.4.3)', () => {
+  it('keeps the city, drops the neighbourhood and the administrative word', () => {
+    expect(shortPlaceName('광주광역시 서구 치평동')).toBe('광주')
+    expect(shortPlaceName('서울특별시 강남구 역삼동')).toBe('서울')
+    expect(shortPlaceName('전주시 완산구')).toBe('전주')
+    expect(shortPlaceName('Đà Nẵng Mỹ Khê')).toBe('다낭')
+    expect(shortPlaceName('Lisbon Santa Maria Maior')).toBe('Lisbon')
+  })
+
+  it('has nothing to say about no label', () => {
+    expect(shortPlaceName('')).toBe('')
+    expect(shortPlaceName(null)).toBe('')
+  })
+
+  it('moved the last-resort city from the trip to home', () => {
+    expect(DEFAULT_CITY).toEqual({ label: '광주', query: 'Gwangju' })
   })
 })
 

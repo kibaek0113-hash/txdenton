@@ -6,7 +6,7 @@
 // looking at the lens never waits on a request.
 
 import { DEFAULT_RELAY_URL, stockSymbols, type StockEntry } from './stocks'
-import { knownCity, lookupWeather, type WeatherNow } from './weather'
+import { DEFAULT_CITY, knownCity, lookupWeather, shortPlaceName, type WeatherNow, type WeatherQuery } from './weather'
 
 export { DEFAULT_RELAY_URL }
 
@@ -223,14 +223,33 @@ export class QuoteBoard {
  * The weather for the dashboard's first line, through the free Open-Meteo
  * lookup the answers already use (cached there for ten minutes, so a wearer's
  * ten-minute-old sky is reused instead of asked again).
+ *
+ * 1.4.3: a city the wearer pinned wins; with none pinned ("자동"), the sky is the
+ * weather at the coordinates the phone or MacroDroid reported, labelled with the
+ * neighbourhood the map gave. Only with no fix at all does it come from
+ * `DEFAULT_CITY`.
  */
 export async function loadDashboardWeather(
   city: string,
   fetchImpl: typeof fetch = fetch,
+  here?: { lat: number; lon: number; label?: string } | null,
 ): Promise<WeatherNow | null> {
-  const place = knownCity(city) ?? { label: String(city || '').trim() || '다낭', query: String(city || '').trim() || 'Da Nang' }
+  const text = String(city || '').trim()
+  const pinned = text ? knownCity(text) ?? { label: text, query: text } : null
+  const coords =
+    here && Number.isFinite(here.lat) && Number.isFinite(here.lon) ? { lat: here.lat, lon: here.lon } : null
+  const query: WeatherQuery = pinned
+    ? { ...pinned, day: 'today' }
+    : coords
+      ? {
+          label: shortPlaceName(here?.label) || '현재 위치',
+          query: '',
+          day: 'today',
+          coords,
+        }
+      : { ...DEFAULT_CITY, day: 'today' }
   try {
-    return await lookupWeather({ label: place.label, query: place.query, day: 'today' }, fetchImpl)
+    return await lookupWeather(query, fetchImpl)
   } catch {
     return null
   }

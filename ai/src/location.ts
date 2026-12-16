@@ -21,7 +21,7 @@ export interface GeoFix {
   lon: number
   /** Metres, when the source reported it. */
   accuracy?: number
-  /** A short neighbourhood name ("다낭 미케비치"), when one could be found. */
+  /** A short neighbourhood name ("광주 치평동"), when one could be found. */
   label?: string
   source: 'gps' | 'relay'
   /** When the fix was taken, ms since epoch. */
@@ -402,11 +402,15 @@ export function locationPrompt(fix: GeoFix | null, now: number = Date.now()): st
   )
 }
 
-/** The honest rule when the wearer asked something local and there is no fix. */
+/**
+ * The honest rule when the wearer asked something local and there is no fix.
+ * 1.4.3: no fixed trip. Nothing is known about the country, so the model answers
+ * what does not depend on place and asks for the neighbourhood.
+ */
 export const NO_LOCATION_RULE =
-  '- You cannot see the wearer\'s location in this request. Do not guess a neighbourhood, a street or a distance. Answer about the area they are travelling in (Da Nang) from what you know, and add one short sentence asking them to say the neighbourhood ("미케비치 근처") or to turn phone location on so you can point at the closest place.'
+  '- You cannot see the wearer\'s location in this request. Do not guess a neighbourhood, a street or a distance, and do not assume a city or a country. Answer what does not depend on where they are, and add one short sentence asking them to say the neighbourhood ("시청 근처") or to turn phone location on so you can point at the closest place.'
 
-/** The phone card's line: `📍 다낭 미케비치 · 3분 전` or what is missing. */
+/** The phone card's line: `📍 광주 치평동 · 3분 전` or what is missing. */
 export function locationLine(fix: GeoFix | null, now: number = Date.now()): string {
   if (!fix) return '위치 미연결 — 지역명을 말하거나 MacroDroid 위치를 켜 주세요'
   const where = fix.label || formatCoordinate(fix)

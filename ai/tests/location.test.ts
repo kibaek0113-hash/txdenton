@@ -347,7 +347,9 @@ describe('what the assistant is told', () => {
 
   it('tells the model to ask for the neighbourhood when there is no fix', () => {
     expect(NO_LOCATION_RULE).toContain('Do not guess')
-    expect(NO_LOCATION_RULE).toContain('미케비치')
+    // 1.4.3: no fixed trip in the rule — the example neighbourhood is plain.
+    expect(NO_LOCATION_RULE).toContain('시청 근처')
+    expect(NO_LOCATION_RULE).not.toContain('Da Nang')
   })
 
   it('formats a coordinate to four decimals', () => {

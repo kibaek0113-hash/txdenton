@@ -222,6 +222,14 @@ const RETIRED_CHAT_MODELS = [
 /** The pause 1.0.1 shipped as its default; 1.0.2 shortens it (see DEFAULT_SETTINGS). */
 const LEGACY_SILENCE_MS = 1200
 
+/**
+ * 1.4.2 pinned 다낭 for everyone as the dashboard's city, because the wearer was
+ * on that trip. 1.4.3 lets an empty value mean "where I am now", so a stored
+ * 다낭 is the old default rather than a choice and is moved to auto — otherwise
+ * coming home would still show the trip's sky (see `DEFAULT_DASH_CITY`).
+ */
+const LEGACY_DASH_CITY = '다낭'
+
 function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
 }
@@ -265,7 +273,7 @@ export function parseSettings(raw: string | null | undefined): Settings {
     const legacyDashOn = (obj as { dashOn?: unknown }).dashOn
     s.dashMode = isDashboardMode(obj.dashMode) ? obj.dashMode : legacyDashOn === false ? 'off' : DEFAULT_DASH_MODE
     s.dashStocks = typeof obj.dashStocks === 'string' ? obj.dashStocks : DEFAULT_STOCK_LINES
-    s.dashCity = text(obj.dashCity) || DEFAULT_DASH_CITY
+    s.dashCity = text(obj.dashCity) === LEGACY_DASH_CITY ? DEFAULT_DASH_CITY : text(obj.dashCity)
     s.notifyOn = obj.notifyOn === true
     s.notifyToken = text(obj.notifyToken)
     s.notifySec = clampNotifySec(obj.notifySec ?? DEFAULT_NOTIFY_SEC)

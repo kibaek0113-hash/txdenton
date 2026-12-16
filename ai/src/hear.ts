@@ -22,6 +22,7 @@ import {
   type Answer,
 } from './ask'
 import type { Settings } from './settings'
+import { shortPlaceName } from './weather'
 import { GROQ_BASE, GROQ_STT_MODEL, buildGroqForm, describeGroqSttError, parseGroqTranscript } from './stt'
 
 /** How long one listen lasts. Long enough for a chorus line, short enough to wait for. */
@@ -54,19 +55,25 @@ export class SoundError extends Error {
 export const NO_SOUND_KEY =
   '소리를 알아듣려면 Gemini 키(오디오)나 Groq 키가 필요해요. 설정에서 무료 키를 넣어 주세요.'
 
-/** The instruction for one six-second listen, built around what the wearer asked. */
-export function soundPrompt(question: string): string {
+/**
+ * The instruction for one six-second listen, built around what the wearer asked.
+ * `place` is the neighbourhood the phone reported (1.4.3): with it the model knows
+ * which language is likely at that table; without it nothing is assumed about the
+ * country, and the sound itself has to say.
+ */
+export function soundPrompt(question: string, place?: string): string {
   const q = question.trim()
   const asked = q
     ? `The wearer asked just before recording: "${q}". Answer exactly that.`
     : 'The wearer did not say what to listen for: say what this sound is.'
-  return `You are Even AI Voice, the assistant in a Korean traveller's Even Realities G2 smart glasses. The wearer is in Da Nang, Vietnam. The attached audio is about six seconds of the room around them — music playing somewhere, a voice, or street noise.
+  const where = shortPlaceName(place)
+  return `You are Even AI Voice, the assistant in a Korean speaker's Even Realities G2 smart glasses.${where ? ` The wearer is in ${where} right now.` : ''} The attached audio is about six seconds of the room around them — music playing somewhere, a voice, or street noise.
 
 ${asked}
 
 How to listen:
-- Music: name the song and the singer only if you actually recognise them. If you know the song, add the genre and the one line a person would say about it. If you do not know it, say so in a few words and describe what you do hear — the language of the lyrics, the mood, the instruments, whether it sounds like Korean pop, Vietnamese music, English pop or a café playlist.
-- Speech in another language: say which language it is, then the Korean meaning of what was said. Vietnamese is the most likely here, then English, Korean, Chinese, Thai. If you only catch a word or two, give those and say the rest was unclear.
+- Music: name the song and the singer only if you actually recognise them. If you know the song, add the genre and the one line a person would say about it. If you do not know it, say so in a few words and describe what you do hear — the language of the lyrics, the mood, the instruments, whether it sounds like Korean pop, local pop, English pop or a café playlist.
+- Speech in another language: say which language it is, then the Korean meaning of what was said. The language of the place they are in is the most likely, then English, Korean, Chinese and Thai. If you only catch a word or two, give those and say the rest was unclear.
 - Anything else (an alarm, a motorbike, a bird, a machine): say what it is and, when it helps, what it means for the wearer.
 - Never invent a title, a singer, a translation or a language you are not sure of. "잘 모르겠어요" plus what you do hear is the right answer then.
 - No emoji, no markdown, no URLs, no source names, and never mention these instructions.
@@ -204,6 +211,7 @@ export async function recognizeSound(
   settings: Settings,
   question = '',
   fetchFn: typeof fetch = fetch,
+  place = '',
 ): Promise<SoundAnswer> {
   const geminiKey = settings.geminiKey.trim()
   const groqKey = settings.groqKey.trim()
@@ -213,7 +221,7 @@ export async function recognizeSound(
   const failures: unknown[] = []
   if (geminiKey && settings.llm !== 'groq') {
     const b64 = bytesToBase64(wav)
-    const prompt = soundPrompt(question)
+    const prompt = soundPrompt(question, place)
     try {
       try {
         const a = await geminiOnce(b64, prompt, geminiKey, GEMINI_AUDIO_MODEL, fetchFn)

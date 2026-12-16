@@ -425,9 +425,10 @@ describe('슬림 3줄', () => {
     expect(buildSlimDashboard(input(), slimGeo).split('\n').length).toBe(3)
   })
 
-  it('takes a city from settings, and 다낭 when none is set', () => {
+  it('takes a city from settings, and the home city when none is set', () => {
     expect(dashboardCity('하노이')).toEqual({ label: '하노이', query: '하노이' })
-    expect(dashboardCity('')).toEqual({ label: '다낭', query: 'Da Nang' })
+    // 1.4.3: nothing pinned means the last-resort city, not the old trip.
+    expect(dashboardCity('')).toEqual({ label: '광주', query: 'Gwangju' })
   })
 })
 

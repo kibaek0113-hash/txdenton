@@ -25,10 +25,11 @@ export const DEEPGRAM_STT_MODEL = 'nova-3'
 export const STT_LANGUAGE = 'ko'
 /**
  * Words Whisper should expect from this wearer, as its `prompt` hint. The
- * recording is two or three seconds of Bluetooth audio about a trip, so the
- * names and dishes that come up there are exactly the ones it mishears most
- * ("단학" for 다낭). The hint is deliberately short: a long prompt invites
- * Whisper to repeat it on a quiet clip, which is what 1.0.2 had to undo.
+ * recording is two or three seconds of Bluetooth audio about everyday life, so
+ * the words that come up every day are exactly the ones it mishears most ("단학"
+ * for "단낭", a place name, is the classic). The hint is deliberately short: a
+ * long prompt invites Whisper to repeat it on a quiet clip, which is what 10.2
+ * had to undo.
  *
  * 1.3.1 adds the five tab words. "통역 열어줘" said into the glasses came back as
  * "동역은 토요일에도 운영돼요" — the one word the whole interpreter tab waits for
@@ -41,9 +42,14 @@ export const STT_LANGUAGE = 'ko'
  * their own. 곡 and 일시정지 are not listed: both are ordinary Korean Whisper
  * already knows, and the hint has to stay short enough that a quiet clip cannot
  * echo it back as a sentence.
+ *
+ * 1.4.3 takes the trip's words (다낭·쌀국수·미케비치) out of the default and puts the
+ * everyday Korean ones in — weather, schedule, news, bus and subway, directions,
+ * food, stocks and the exchange rate — because the wearer is no longer on that
+ * trip. The five tab words and the player words stay exactly as they were.
  */
 export const STT_PROMPT =
-  '다낭, 호치민, 하노이, 날씨, 환율, 맛집, 쌀국수, 통역, 번역, 뉴스, 사진, 소리, 비서, 음악, 노래, 재생, 멈춰'
+  '날씨, 일정, 뉴스, 버스, 지하철, 길찾기, 주식, 환율, 통역, 번역, 사진, 소리, 비서, 음악, 노래, 재생, 멈춰'
 /** A 20-second clip uploads in a moment; this only stops a dead connection. */
 export const STT_TIMEOUT_MS = 30000
 

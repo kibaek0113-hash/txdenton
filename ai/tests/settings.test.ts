@@ -95,7 +95,7 @@ describe('parseSettings', () => {
     expect(parseSettings(JSON.stringify({ silenceMs: 1500 })).silenceMs).toBe(1500)
   })
 
-  it('starts 1.1.1 with the two-column dashboard, the brief’s four stocks and Da Nang', () => {
+  it('starts 1.4.3 with the two-column dashboard and the brief’s four stocks', () => {
     expect(DEFAULT_SETTINGS.dashMode).toBe('cols2')
     expect(DEFAULT_SETTINGS.dashStocks.split('\n')).toEqual([
       '삼성전자(005930.KS)',
@@ -103,7 +103,8 @@ describe('parseSettings', () => {
       '엔비디아(NVDA)',
       '코스피(^KS11)',
     ])
-    expect(DEFAULT_SETTINGS.dashCity).toBe('다낭')
+    // 1.4.3: no city pinned — the dashboard's sky is where the phone says they are.
+    expect(DEFAULT_SETTINGS.dashCity).toBe('')
     expect(DEFAULT_SETTINGS.relayUrl).toBe('https://txdenton.vercel.app/api/relay')
     // Notifications stay off until the wearer sets MacroDroid up; the secret is
     // made on the first run (main.ts), so a saved 1.0.x device has none yet.
@@ -126,6 +127,10 @@ describe('parseSettings', () => {
     expect(s.dashMode).toBe('slimBottom')
     expect(s.dashStocks).toBe('삼성전자(005930.KS)@56000\nNVDA@135.5')
     expect(s.dashCity).toBe('하노이')
+    // 1.4.2's default (다낭) was nobody's choice, so 1.4.3 moves it to auto — the
+    // wearer came home and the trip's sky should not follow them.
+    expect(parseSettings(JSON.stringify({ dashCity: '다낭' })).dashCity).toBe('')
+    expect(parseSettings(JSON.stringify({ dashCity: '  ' })).dashCity).toBe('')
     expect(s.notifyOn).toBe(true)
     expect(s.notifyToken).toBe('abcdefghijklmnopqrstuvwx')
     expect(s.notifySec).toBe(8)

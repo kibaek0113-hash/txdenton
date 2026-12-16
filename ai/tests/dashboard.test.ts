@@ -244,4 +244,46 @@ describe('loadDashboardWeather', () => {
     }) as unknown as typeof fetch
     expect(await loadDashboardWeather('다낭', offline)).toBeNull()
   })
+
+  it('with no city pinned, asks the forecast at the phone’s own coordinates (1.4.3)', async () => {
+    const fetchImpl = vi.fn(async (url: unknown) =>
+      jsonResponse(String(url).includes('geocoding') ? geocode : forecast),
+    ) as unknown as typeof fetch
+    const weather = await loadDashboardWeather('', fetchImpl, {
+      lat: 35.1595,
+      lon: 126.8526,
+      label: '광주광역시 서구 치평동',
+    })
+    // The city the wearer calls where they are, not the neighbourhood line.
+    expect(weather?.place.name).toBe('광주')
+    expect(weather?.tempC).toBe(28)
+    const called = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]))
+    // A coordinate needs no geocoder: one forecast call, at that point.
+    expect(called.some((u) => u.includes('geocoding-api.open-meteo.com'))).toBe(false)
+    const forecastUrl = called.find((u) => u.includes('/v1/forecast')) ?? ''
+    expect(forecastUrl).toContain('latitude=35.1595')
+    expect(forecastUrl).toContain('longitude=126.8526')
+  })
+
+  it('with no city and no fix at all, falls back to the home city (1.4.3)', async () => {
+    const fetchImpl = vi.fn(async (url: unknown) =>
+      jsonResponse(String(url).includes('geocoding') ? geocode : forecast),
+    ) as unknown as typeof fetch
+    const weather = await loadDashboardWeather('', fetchImpl)
+    expect(weather?.place.name).toBe('광주')
+    const called = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]))
+    expect(called.some((u) => u.includes('name=Gwangju'))).toBe(true)
+  })
+
+  it('keeps a city the wearer pinned, whatever the phone says', async () => {
+    const fetchImpl = vi.fn(async (url: unknown) =>
+      jsonResponse(String(url).includes('geocoding') ? geocode : forecast),
+    ) as unknown as typeof fetch
+    const weather = await loadDashboardWeather('부산', fetchImpl, { lat: 35.1595, lon: 126.8526 })
+    expect(weather?.place.name).toBe('부산')
+    const called = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]))
+    // The dictionary's own spelling goes to the geocoder, not the phone's fix.
+    expect(called.some((u) => u.includes('name=Busan'))).toBe(true)
+    expect(called.some((u) => u.includes('latitude=35.1595'))).toBe(false)
+  })
 })

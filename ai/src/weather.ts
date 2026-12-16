@@ -16,8 +16,12 @@ export const WEATHER_TIMEOUT_MS = 8000
 /** A place's weather is worth reusing for this long between questions. */
 export const WEATHER_CACHE_MS = 10 * 60 * 1000
 
-/** The wearer is staying in Da Nang: a weather question with no place means here. */
-export const DEFAULT_CITY = { label: '다낭', query: 'Da Nang' } as const
+/**
+ * The last-resort place for a weather question with no place in it (1.4.3): the
+ * wearer's home city, not the trip they were on. Everything before this is the
+ * phone's own location — see `parseWeatherQuery`'s `here` and the dashboard.
+ */
+export const DEFAULT_CITY = { label: '광주', query: 'Gwangju' } as const
 
 export class WeatherError extends Error {
   constructor(
@@ -84,7 +88,7 @@ export interface WeatherQuery {
   /**
    * The place was taken from the sentence because the dictionary does not hold
    * it ("단학"). A word like that is often a misheard city, so a geocoder that
-   * has never heard of it falls back to where the wearer is staying.
+   * has never heard of it falls back to the last-resort city (`DEFAULT_CITY`).
    */
   guessed?: boolean
   /**
@@ -181,6 +185,18 @@ function squash(text: string): string {
   return text.replace(/[\s.,!?~'"()[\]]/g, '').toLowerCase()
 }
 
+/**
+ * The same letters without their diacritics, so a name the map writes as
+ * "Đà Nẵng" meets the alias "da nang" (1.4.3: the place name now comes back
+ * from the phone's coordinates, in whatever spelling the map uses).
+ */
+function fold(text: string): string {
+  return squash(text)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+}
+
 /** A place the wearer named, if it is one this app knows by its speech spellings. */
 export function knownCity(text: string): { label: string; query: string } | null {
   const flat = squash(text)
@@ -189,7 +205,33 @@ export function knownCity(text: string): { label: string; query: string } | null
   for (const { alias, c } of entries) {
     if (alias && flat.includes(alias)) return { label: c.label, query: c.query }
   }
+  // A map's spelling keeps its accents ("Đà Nẵng Mỹ Khê"), which the aliases do
+  // not. Three letters is the floor: below that a folded match is noise.
+  const plain = fold(text)
+  for (const { alias, c } of entries) {
+    const folded = fold(alias)
+    if (folded.length >= 3 && plain.includes(folded)) return { label: c.label, query: c.query }
+  }
   return null
+}
+
+/** Administrative words that add nothing to a city's name on a lens line. */
+const CITY_SUFFIX = /(특별자치시|특별자치도|광역시|특별시|시|군|도)$/u
+
+/**
+ * A place name short enough for the dashboard's first line (1.4.3). The phone's
+ * location arrives as "광주광역시 치평동" or "Đà Nẵng Mỹ Khê", but the wearer
+ * calls where they are by the city, so the neighbourhood goes first and the
+ * administrative word after it ("광주광역시" → "광주").
+ */
+export function shortPlaceName(label: string | null | undefined): string {
+  const tidy = String(label || '').replace(/\s+/g, ' ').trim()
+  if (!tidy) return ''
+  const known = knownCity(tidy)
+  if (known) return known.label
+  const head = tidy.split(/[\s,]+/)[0] || tidy
+  const short = head.replace(CITY_SUFFIX, '').trim()
+  return (short.length >= 2 ? short : head).slice(0, 12)
 }
 
 /** A city name the dictionary does not hold, taken from the question itself. */
@@ -229,9 +271,10 @@ const DAY_MARKS: { day: WeatherDayKey; re: RegExp }[] = [
 ]
 
 /**
- * Reads a weather question: the place (defaulting to where the wearer is staying)
- * and the day it is about. `null` means the question is not one Open-Meteo can
- * answer, and it goes to the model as before.
+ * Reads a weather question: the place (the city the wearer named, else where the
+ * phone says they are standing, else `DEFAULT_CITY`) and the day it is about.
+ * `null` means the question is not one Open-Meteo can answer, and it goes to the
+ * model as before.
  *
  * `here` is where the phone says the wearer is standing (1.1.2). A question with
  * no city in it is answered at those coordinates; a city the wearer did name is
@@ -386,12 +429,13 @@ export async function lookupWeather(
         timezone: 'auto',
       }
     : await findPlace(query.query, query.label, fetchFn).catch(async (e) => {
-        // A word the dictionary does not hold is often a misheard 다낭 ("단학",
-        // "단낭"): speech recognition writes it, the geocoder has never heard of
-        // it. Where the wearer is staying answers the question better than handing
-        // it to a model that has no forecast — but only when the geocoder really
-        // said it knows no such place. A failed request keeps its error, and a city
-        // the wearer actually named is never quietly swapped for another.
+        // A word the dictionary does not hold is often a misheard city ("단학"
+        // for "다낭"): speech recognition writes it, the geocoder has never heard
+        // of it. The last-resort city (광주, or wherever the wearer's own city is)
+        // answers better than handing it to a model that has no forecast — but only
+        // when the geocoder really said it knows no such place. A failed request
+        // keeps its error, and a city the wearer actually named is never quietly
+        // swapped for another.
         if (!query.guessed || !(e instanceof WeatherError) || !e.missing) throw e
         return findPlace(DEFAULT_CITY.query, DEFAULT_CITY.label, fetchFn)
       })

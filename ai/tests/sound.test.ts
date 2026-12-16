@@ -59,7 +59,9 @@ describe('one listen', () => {
     const p = soundPrompt('무슨 말이야?')
     expect(p).toContain('무슨 말이야?')
     expect(p).toContain('[요약]')
-    expect(p).toContain('Vietnam')
+    // 1.4.3: no country is assumed; the place comes from the phone when it has one.
+    expect(p).not.toContain('Vietnam')
+    expect(soundPrompt('무슨 말이야?', '광주광역시 치평동')).toContain('The wearer is in 광주 right now')
     // A title is never invented: the prompt says so in words the model follows.
     expect(p).toContain('Never invent a title')
   })

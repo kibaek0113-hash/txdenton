@@ -2,7 +2,7 @@
   "package_id": "com.gyeongmindamu.evenaivoice",
   "edition": "202601",
   "name": "Even AI Voice",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [
@@ -16,7 +16,7 @@
     },
     {
       "name": "location",
-      "desc": "Reads the phone's location once when the wearer asks for a nearby place (\"가까운 쌀국수 맛집\", \"여기 날씨\"). Used only for that answer; if the phone refuses, the last location MacroDroid sent is used."
+      "desc": "Reads the phone's location when the wearer asks for a nearby place (\"가까운 맛집\", \"여기 날씨\") and, with no city pinned in the dashboard settings, for the weather on the idle lens (1.4.3). Used only for those answers; if the phone refuses, the last location MacroDroid sent is used — and with neither, the weather comes from the home city."
     },
     {
       "name": "network",
