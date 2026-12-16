@@ -85,6 +85,18 @@ import {
 } from './photo'
 import { explainPhoto } from './vision'
 import {
+  CONTINUOUS_ANSWER_HINT,
+  CONTINUOUS_HINT,
+  CONTINUOUS_LENS_BODY,
+  CONTINUOUS_LENS_HINT,
+  CONTINUOUS_LENS_STATUS,
+  CONTINUOUS_LIVE_HINT,
+  CONTINUOUS_STOPPED_NOTE,
+  FOLLOWUP_POLL_MS,
+  FOLLOWUP_SETTLE_MS,
+  FollowUpState,
+} from './followup'
+import {
   PHOTO_QUESTION_KEY,
   PENDING_PHOTO_BLOCKED,
   parsePendingPhotoQuestion,
@@ -1109,7 +1121,9 @@ async function reopenAnswer(): Promise<void> {
   await showAnswerLens()
 }
 
-function answerHint(): string {
+function answerHint(followUpComing = false): string {
+  // 1.4.4: with the loop running, the useful line is that the mic comes back.
+  if (followUpComing) return CONTINUOUS_ANSWER_HINT
   // With the dashboard on, the idle lens's double tap belongs to folding it
   // (1.1.1), so only a dashboard-free lens promises the answer back.
   return dashboardLive()
@@ -1137,6 +1151,9 @@ async function setMode(
   const previous = mode
   const changed = mode !== next
   mode = next
+  // 1.4.4: the loop is the 비서 tab's; leaving it ends the wait instead of leaving
+  // a mic that would open on a camera or news screen.
+  if (next !== 'assistant') stopFollowUp()
   if (changed) {
     settings = { ...settings, mode: next }
     persist(settings)
@@ -1317,6 +1334,9 @@ async function handleTap(): Promise<void> {
     await startTrans()
     return
   }
+  // 1.4.4: the wearer's own tap starts (or restarts) the 연속 대화 loop, with a
+  // clean silence count; the loop's own call to startListening keeps its count.
+  if (settings.handsFree) followUp.begin()
   await startListening()
 }
 
@@ -1329,8 +1349,21 @@ async function handleTap(): Promise<void> {
  * where they made one.
  */
 async function handleDoubleTap(): Promise<void> {
+  // 1.4.4: two taps are the way out of 연속 대화. The loop is dropped first, so
+  // neither the voice stop below nor the answer that follows can reopen the mic;
+  // everything the two taps already meant goes on as before.
+  const loop = settings.handsFree && (followUp.active || followUpTimer !== null)
+  if (loop) stopFollowUp()
   if (voiceSpeaking()) {
     stopVoice()
+    if (loop) ui.setAskNote(CONTINUOUS_STOPPED_NOTE, 'ok')
+    return
+  }
+  if (loop && listening() && !soundRecorder) {
+    // Mid-listen: what was already said is still answered, and the microphone
+    // stays shut after that answer (the loop is already stopped above).
+    await finishListening()
+    ui.setAskNote(CONTINUOUS_STOPPED_NOTE, 'ok')
     return
   }
   if (soundRecorder) {
@@ -1372,6 +1405,7 @@ async function handleDoubleTap(): Promise<void> {
   // An answer being looked at goes away first, whichever tab is open.
   if (phase === 'answer') {
     await putAnswerAway(false)
+    if (loop) ui.setAskNote(CONTINUOUS_STOPPED_NOTE, 'ok')
     return
   }
   // 📷·📰·🎵 are tabs, not rooms: two taps come back out to 비서.
@@ -1396,7 +1430,13 @@ async function handleDoubleTap(): Promise<void> {
  */
 async function presentResult(
   answer: AskResult,
-  opts: { speak?: boolean; here?: GeoFix | null; lens?: { status: string; body: string } } = {},
+  opts: {
+    speak?: boolean
+    here?: GeoFix | null
+    lens?: { status: string; body: string }
+    /** 1.4.4: 이 답 뒤에 연속 대화로 마이크를 다시 연다(비서 탭의 질문만). */
+    followUp?: boolean
+  } = {},
 ): Promise<void> {
   lastAnswer = answer
   const meta = answerMeta(answer)
@@ -1405,7 +1445,10 @@ async function presentResult(
   saveLastAnswer()
   ui.renderLog(conversation.all())
   ui.showAnswer(answer, meta, opts.here ?? hereFix)
-  ui.setAskNote(answerHint())
+  // 1.4.4: the hint promises the next listen only when this answer will really
+  // be followed by one (the loop is on and has not been stopped).
+  const willFollow = opts.followUp === true && settings.handsFree && followUp.active
+  ui.setAskNote(answerHint(willFollow))
   ui.setStatus('ok', meta)
   setPhase('answer')
   if (opts.lens) {
@@ -1418,6 +1461,9 @@ async function presentResult(
   }
   if (opts.speak !== false && settings.ttsOn) speakAnswer(answer)
   else ui.setTtsBusy(false)
+  // The last thing: the loop is armed only after the answer owns the screen and
+  // the ear, so its wait is measured from a state it can trust.
+  if (opts.followUp) armFollowUp('answer')
 }
 
 // ── 📷 사진 ─────────────────────────────────────────────────────────────────
@@ -2085,6 +2131,8 @@ function speakAnswer(answer: AskResult): void {
 /** True while MacroDroid is (probably) still reading the line we handed over. */
 let webhookSpeaking = false
 let webhookTimer: ReturnType<typeof setTimeout> | null = null
+/** A POST still on its way: MacroDroid may start reading any moment (1.4.4). */
+let webhookInFlight = 0
 /** No line needs credit for longer than this, however slowly it is read. */
 const WEBHOOK_READ_MAX_MS = 90_000
 /** Bumped by every stop, so a line still in flight can be cancelled on arrival. */
@@ -2112,10 +2160,15 @@ async function speakThroughWebhook(text: string, maxChars = SPEECH_MAX_CHARS): P
   const hook = normalizeWebhookUrl(settings.ttsWebhookUrl)
   if (!hook) return
   const epoch = voiceEpoch
+  // 1.4.4: the loop must not open the mic while this POST may still turn into
+  // MacroDroid's voice (the answer would be talked over, then cut by __STOP__).
+  webhookInFlight += 1
   // 1.4.1: the webhook module cleans the line for speech (no markdown, links,
   // emoji, and no more than a couple of sentences), and hands back exactly what
   // it sent so the reading estimate below matches the spoken line.
-  const result = await sendSpeechWebhook(hook, text, undefined, { maxChars })
+  const result = await sendSpeechWebhook(hook, text, undefined, { maxChars }).finally(() => {
+    webhookInFlight = Math.max(0, webhookInFlight - 1)
+  })
   if (!result.ok) {
     ui.showTtsTest({ ok: false, message: result.message ?? 'MacroDroid 웹훅을 부르지 못했어요.' })
     return
@@ -2309,6 +2362,99 @@ function listening(): boolean {
   return phase === 'listening'
 }
 
+/** 연속 대화 (1.4.4) is on and the loop is running: the next listen opens by itself. */
+function continuous(): boolean {
+  return settings.handsFree && followUp.active
+}
+
+// ── 🔁 연속 대화 (1.4.4) ─────────────────────────────────────────────────────
+// The decision of whether the mic may open again lives in followup.ts; here is
+// the waiting and the actual reopening. Its three rules:
+//   · the answer's own voice must stop first (the phone reader, MacroDroid's
+//     estimate, Gemini's audio), then a short settle pause — otherwise the
+//     microphone hears the answer it is about to answer;
+//   · the wearer ends the loop themselves (two taps, 정지, leaving the screen) or
+//     by not speaking twice in a row (followup.ts);
+//   · the next question of theirs starts the loop again.
+const followUp = new FollowUpState()
+let followUpTimer: ReturnType<typeof setTimeout> | null = null
+/** When the settle pause is over; 0 while nothing is armed. */
+let followUpDueAt = 0
+/** How long the mic waits after the answer's voice stops. */
+let followUpSettleMs = FOLLOWUP_SETTLE_MS
+
+/** The settle wait, shortened in tests (the 1.3 s is for the wearer's ears). */
+export function setFollowUpSettleMs(ms: number): void {
+  followUpSettleMs = Math.max(0, Math.round(ms))
+}
+
+function clearFollowUp(): void {
+  if (followUpTimer) clearTimeout(followUpTimer)
+  followUpTimer = null
+  followUpDueAt = 0
+}
+
+/**
+ * Ends the loop for now: no microphone opens behind the wearer. The setting stays
+ * on, so the next question they ask starts it again. Returns whether a loop was
+ * running (what the phone says depends on it).
+ */
+function stopFollowUp(): boolean {
+  const was = followUp.active || followUpTimer !== null
+  clearFollowUp()
+  followUp.stop()
+  return was
+}
+
+/**
+ * Arms the next listen after an answer (`answer`) or after a listen that heard
+ * nothing (`silent`). Called from the places an answer or an empty recording
+ * lands; `settings.handsFree` off means nothing happens at all.
+ */
+function armFollowUp(from: 'answer' | 'silent'): void {
+  clearFollowUp()
+  if (!settings.handsFree) return
+  const choice = from === 'answer' ? followUp.answered() : followUp.heardNothing()
+  if (!choice.reopen) {
+    if (choice.note) ui.setAskNote(choice.note, 'error')
+    return
+  }
+  openFollowUpWhenQuiet()
+}
+
+/**
+ * Waits for the answer's voice to finish, then the settle pause, then opens the
+ * microphone as if the wearer had tapped. Anything the wearer does meanwhile
+ * (another question, a tab, a stop) cancels by changing the phase, so the loop
+ * never starts talking over a screen they moved on to.
+ */
+function openFollowUpWhenQuiet(): void {
+  followUpDueAt = 0
+  const tick = () => {
+    followUpTimer = null
+    if (!settings.handsFree || !followUp.active) return
+    // 비서 tab only: in 📷·📰·🎵·🌐 the tap means something else.
+    if (mode !== 'assistant') return
+    // An answer on the lens or the idle screen is what the loop follows; a
+    // recording or a question already under way is the wearer's own move.
+    if (phase !== 'answer' && phase !== 'idle') return
+    // Still being read (or about to be): wait for the ear to be free.
+    if (busy || voiceSpeaking() || webhookInFlight > 0) {
+      followUpTimer = setTimeout(tick, FOLLOWUP_POLL_MS)
+      return
+    }
+    if (!followUpDueAt) followUpDueAt = Date.now() + followUpSettleMs
+    const left = followUpDueAt - Date.now()
+    if (left > 0) {
+      followUpTimer = setTimeout(tick, Math.min(left, FOLLOWUP_POLL_MS))
+      return
+    }
+    followUpDueAt = 0
+    void startListening()
+  }
+  followUpTimer = setTimeout(tick, FOLLOWUP_POLL_MS)
+}
+
 // ── Listening ───────────────────────────────────────────────────────────────
 async function startListening(): Promise<void> {
   if (busy || phase === 'thinking' || listening()) return
@@ -2357,12 +2503,14 @@ async function startListening(): Promise<void> {
   }
   ui.setHeard(null)
   ui.setMicLevel(0)
-  ui.setAskNote(HINT)
+  ui.setAskNote(continuous() ? CONTINUOUS_HINT : HINT)
   setPhase('listening')
-  ui.setStatus('busy', '듣고 있어요')
+  ui.setStatus('busy', continuous() ? '듣고 있어요 · 연속 대화' : '듣고 있어요')
   await paintPage('page', {
-    [STATUS_ID]: lensStatus(['듣는 중', '탭하면 바로 질문']),
-    [BODY_ID]: '말씀하세요…',
+    [STATUS_ID]: continuous()
+      ? lensStatus([CONTINUOUS_LENS_STATUS, CONTINUOUS_LENS_HINT])
+      : lensStatus(['듣는 중', '탭하면 바로 질문']),
+    [BODY_ID]: continuous() ? CONTINUOUS_LENS_BODY : '말씀하세요…',
   })
 
   if (route === 'browser') {
@@ -2446,12 +2594,14 @@ function requireLiveKey(): void {
 async function startLiveListening(): Promise<void> {
   ui.setHeard(null)
   ui.setMicLevel(0)
-  ui.setAskNote(LIVE_HINT)
+  ui.setAskNote(continuous() ? CONTINUOUS_LIVE_HINT : LIVE_HINT)
   setPhase('listening')
-  ui.setStatus('busy', '듣고 있어요 · Gemini 4 Live')
+  ui.setStatus('busy', continuous() ? '듣고 있어요 · Gemini 4 Live · 연속 대화' : '듣고 있어요 · Gemini 4 Live')
   await paintPage('page', {
-    [STATUS_ID]: lensStatus(['실시간 듣는 중', '톡: 말 끝내기']),
-    [BODY_ID]: LIVE_LENS_BODY,
+    [STATUS_ID]: continuous()
+      ? lensStatus([CONTINUOUS_LENS_STATUS, '실시간', CONTINUOUS_LENS_HINT])
+      : lensStatus(['실시간 듣는 중', '톡: 말 끝내기']),
+    [BODY_ID]: continuous() ? CONTINUOUS_LENS_BODY : LIVE_LENS_BODY,
   })
 
   // The question is not known yet, so the model gets where the wearer is
@@ -2561,7 +2711,7 @@ async function finishLiveListening(): Promise<void> {
     ui.renderLog(conversation.all())
     answerLensText = buildFullLensText(buildAnswerDoc(result), lensGeo)
     ui.showAnswer(result, meta, hereFix)
-    ui.setAskNote(answerHint())
+    ui.setAskNote(answerHint(settings.handsFree && followUp.active))
     ui.setStatus('ok', meta)
     setPhase('answer')
     await showAnswerLens()
@@ -2572,6 +2722,10 @@ async function finishLiveListening(): Promise<void> {
       ui.setTtsBusy(true)
       watchLiveVoice()
     } else speakAnswer(result)
+    // 1.4.4: 연속 대화 — a live turn is a new socket, opened once this answer's
+    // voice is done (the same wait the ordinary route uses). The loop itself was
+    // begun by the tap that opened this listen (`startListening`).
+    armFollowUp('answer')
   } catch (e) {
     const heard = session.partial.heard
     live = null
@@ -2656,6 +2810,9 @@ async function noSpeech(): Promise<void> {
   ui.setAskNote(NO_SPEECH_MESSAGE, 'error')
   setPhase('idle')
   await restoreIdleLens()
+  // 1.4.4: in 연속 대화 an empty listen is not the end — one more try, and the
+  // loop's own guard (followup.ts) ends it when the silence repeats.
+  armFollowUp('silent')
 }
 
 async function transcribeAndAsk(pcm: Int16Array): Promise<void> {
@@ -2785,7 +2942,7 @@ async function ask(text: string, viaVoice: boolean): Promise<void> {
       snapshot: board.current,
       refresh: () => board.refresh(true),
     })
-    await presentResult(answer, { here })
+    await presentResult(answer, { here, followUp: true })
   } catch (e) {
     await fail(e instanceof Error ? e.message : '답변을 만들지 못했어요.')
   } finally {
@@ -2861,6 +3018,8 @@ glasses.onInput((input) => {
     if (input === 'scrollDown') void handleTabSwipe('next')
     else void handleTabSwipe('prev')
   } else if (input === 'foregroundExit') {
+    // 1.4.4: the screen is gone, so the mic must not open behind it.
+    stopFollowUp()
     void cancelListening()
     // The room must survive the screen going away: that is exactly when
     // MacroDroid has to find it open (the guide app's 1.0.2 lesson).
@@ -2899,12 +3058,17 @@ ui.mountUi(settings, glasses.isReal, {
     if (busy || phase === 'thinking') return
     void (async () => {
       if (phase === 'listening') await cancelListening()
+      // 1.4.4: a typed question is the wearer's own move too, so the loop (and its
+      // silence count) starts over here as it does on a tap.
+      if (settings.handsFree) followUp.begin()
       await ask(text, false)
     })()
   },
   onPrefs: (patch) => {
     settings = { ...settings, ...patch }
     persist(settings)
+    // 1.4.4: turning 연속 대화 off also ends a wait that is already running.
+    if (patch.handsFree === false) stopFollowUp()
     if (patch.ttsOn === false && phase !== 'listening') stopVoice()
     // A new countdown value applies to the answer already on the lens.
     if (patch.autoClearSec !== undefined && phase === 'answer') armAutoClear()
@@ -2960,6 +3124,8 @@ ui.mountUi(settings, glasses.isReal, {
     const relayChanged = next.relayUrl !== settings.relayUrl || next.notifyToken !== settings.notifyToken
     settings = next
     persist(settings)
+    // 1.4.4: saving the settings with 연속 대화 off also ends a wait in progress.
+    if (!settings.handsFree) stopFollowUp()
     ui.syncSettings(settings)
     // A new relay or token is a new room: the old fix is not that server's.
     if (relayChanged) {
@@ -3026,7 +3192,12 @@ ui.mountUi(settings, glasses.isReal, {
       )
   },
   onReplay: () => replay(),
-  onStop: () => stopVoice(),
+  onStop: () => {
+    // 1.4.4: the phone's 정지 also ends 연속 대화 — otherwise the mic reopens the
+    // moment the voice it stopped falls silent.
+    if (settings.handsFree && stopFollowUp()) ui.setAskNote(CONTINUOUS_STOPPED_NOTE, 'ok')
+    stopVoice()
+  },
   onTtsTest: () => {
     if (!speechAvailable()) {
       if (!normalizeWebhookUrl(settings.ttsWebhookUrl)) {
@@ -3045,6 +3216,8 @@ ui.mountUi(settings, glasses.isReal, {
     if (r.ok) watchVoice()
   },
   onClear: () => {
+    // 1.4.4: a new conversation is not a loop to keep listening into.
+    stopFollowUp()
     stopVoice()
     void cancelListening()
     autoClear.cancel()
@@ -3179,7 +3352,11 @@ function lookForPhotoOnReturn(): void {
 // Leaving the screen keeps the app open in the Even app: stop asking for
 // notifications it cannot show, and start again when it comes back.
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') return
+  if (document.visibilityState === 'hidden') {
+    // 1.4.4: the screen went away — no microphone opens behind it.
+    stopFollowUp()
+    return
+  }
   void refreshDashboard()
   void pollNotifyNow()
   // A photo may have landed while the phone was away (the relay room survives

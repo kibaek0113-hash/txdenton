@@ -20,7 +20,7 @@
         <span id="glasses-link" class="link-badge" data-state="connecting" title="안경(Even Hub) 연결 상태">
           <i aria-hidden="true"></i><b id="glasses-link-text">연결 중…</b>
         </span>
-        <span id="app-ver" class="pill">1.4.3</span>
+        <span id="app-ver" class="pill">1.4.4</span>
       </div>
     </header>
 
@@ -543,6 +543,15 @@
           필요한 질문은 Gemini가 구글에서 먼저 찾고, Gemini 한도(429)나 지역 차단에 걸리면 Groq 검색이 이어받아요.
           일반 질문은 그대로 Groq이 답합니다. 이 스위치를 끄면 실시간 자료를 전혀 쓰지 않아요.
         </p>
+
+        <label class="check">
+          <input id="set-handsfree" type="checkbox" />
+          <span>연속 대화 (답변 후 자동 듣기)</span>
+        </label>
+        <small>
+          켜 두면 AI가 대답을 끝낸 뒤 안경 다리를 다시 누르지 않아도 자동으로 마이크를 엽니다. (끄고 싶을 땐 두 번
+          톡하거나 스위치를 끄세요. 배터리가 조금 더 빨리 닳을 수 있습니다.)
+        </small>
 
         <label>
           마이크

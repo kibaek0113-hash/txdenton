@@ -65,6 +65,12 @@ export interface Settings {
   web: boolean
   /** Send the question by itself when the wearer stops talking. */
   autoStop: boolean
+  /**
+   * 연속 대화 (1.4.4): open the microphone again by itself once the answer is
+   * done, so a conversation needs no tap for every turn. Off by default — the
+   * temple tap stays the only thing that opens the mic until the wearer asks.
+   */
+  handsFree: boolean
   /** A pause this long (ms) ends the question. */
   silenceMs: number
   /**
@@ -149,6 +155,9 @@ export const DEFAULT_SETTINGS: Settings = {
   // a Gemini key the answer is looked up before it is spoken.
   web: true,
   autoStop: true,
+  // 1.4.4: the mic opens only on a tap unless the wearer turns 연속 대화 on
+  // (battery, and a mic that opens by itself is a surprise the first time).
+  handsFree: false,
   // 1.0.2 shortened this from 1.2 s: the extra pause was Bluetooth hiss that
   // Whisper turned into repeated phrases.
   silenceMs: 800,
@@ -256,6 +265,8 @@ export function parseSettings(raw: string | null | undefined): Settings {
     // A saved false stays false; anything else means "on", which is a fresh install.
     s.web = s.web !== false
     s.autoStop = s.autoStop !== false
+    // 연속 대화 is opt-in: anything but a saved true is off.
+    s.handsFree = obj.handsFree === true
     if (typeof s.silenceMs !== 'number' || !Number.isFinite(s.silenceMs)) s.silenceMs = DEFAULT_SETTINGS.silenceMs
     s.silenceMs = Math.min(3000, Math.max(500, Math.round(s.silenceMs / 100) * 100))
     // 1.0.1 saved the old 1.2 s pause for everyone, so a stored 1200 is moved to

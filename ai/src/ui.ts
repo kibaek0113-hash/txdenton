@@ -175,6 +175,12 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
     current = { ...current, autoStop }
     handlers.onPrefs({ autoStop })
   })
+  // 1.4.4: 연속 대화 — the mic opens by itself after each answer.
+  $<HTMLInputElement>('#set-handsfree').addEventListener('change', (e) => {
+    const handsFree = (e.target as HTMLInputElement).checked
+    current = { ...current, handsFree }
+    handlers.onPrefs({ handsFree })
+  })
   $<HTMLInputElement>('#set-silence').addEventListener('input', (e) => {
     const ms = Number((e.target as HTMLInputElement).value)
     $('#silence-label').textContent = silenceLabel(ms)
@@ -368,6 +374,7 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
       micSource: $<HTMLSelectElement>('#set-mic').value as Settings['micSource'],
       web: $<HTMLInputElement>('#set-web').checked,
       autoStop: $<HTMLInputElement>('#set-autostop').checked,
+      handsFree: $<HTMLInputElement>('#set-handsfree').checked,
       silenceMs: Number($<HTMLInputElement>('#set-silence').value),
       // A switch that is disabled (no engine yet) must not save the “off” it
       // shows: the wearer's own choice is what is kept until it can be used.
@@ -484,6 +491,7 @@ function fillForm(s: Settings): void {
   $<HTMLSelectElement>('#set-mic').value = s.micSource
   $<HTMLInputElement>('#set-web').checked = s.web
   $<HTMLInputElement>('#set-autostop').checked = s.autoStop
+  $<HTMLInputElement>('#set-handsfree').checked = s.handsFree
   $<HTMLInputElement>('#set-silence').value = String(s.silenceMs)
   $('#silence-label').textContent = silenceLabel(s.silenceMs)
   $<HTMLInputElement>('#set-tts').checked = s.ttsOn

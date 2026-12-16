@@ -113,6 +113,18 @@ describe('parseSettings', () => {
     expect(DEFAULT_SETTINGS.notifyToken).toBe('')
   })
 
+  it('keeps 연속 대화 off until the wearer turns it on (1.4.4)', () => {
+    // The mic opened only on a tap, which is what every earlier version did.
+    expect(DEFAULT_SETTINGS.handsFree).toBe(false)
+    expect(parseSettings(JSON.stringify({ groqKey: 'gsk_1' })).handsFree).toBe(false)
+    // A saved true is the wearer's own choice and is kept.
+    expect(parseSettings(JSON.stringify({ handsFree: true })).handsFree).toBe(true)
+    // Anything else that is not true stays off rather than becoming “on”.
+    expect(parseSettings(JSON.stringify({ handsFree: 'yes' })).handsFree).toBe(false)
+    expect(parseSettings(JSON.stringify({ handsFree: 1 })).handsFree).toBe(false)
+    expect(parseSettings(JSON.stringify({ handsFree: false })).handsFree).toBe(false)
+  })
+
   it('keeps the dashboard shape, the stock list and the secret the wearer chose', () => {
     const s = parseSettings(
       JSON.stringify({
