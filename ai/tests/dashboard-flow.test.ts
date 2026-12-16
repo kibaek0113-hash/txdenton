@@ -150,7 +150,12 @@ const FORECAST = {
 const net = {
   quoteUrls: [] as string[],
   pollUrls: [] as string[],
+  locationUrls: [] as string[],
+  weatherUrls: [] as string[],
+  geocodeUrls: [] as string[],
   inbox: [] as unknown[],
+  /** The relay's stored fix, when a test pretends MacroDroid pushed one. */
+  fix: null as { lat: number; lon: number; label: string } | null,
 }
 
 function response(body: unknown): Response {
@@ -168,8 +173,23 @@ async function fakeFetch(input: unknown): Promise<Response> {
     const next = net.inbox.shift()
     return response({ ok: true, notification: next ?? null })
   }
-  if (url.includes('geocoding-api.open-meteo.com')) return response(GEOCODE)
-  if (url.includes('api.open-meteo.com')) return response(FORECAST)
+  if (url.includes('geocoding-api.open-meteo.com')) {
+    net.geocodeUrls.push(url)
+    return response(GEOCODE)
+  }
+  if (url.includes('api.open-meteo.com')) {
+    net.weatherUrls.push(url)
+    return response(FORECAST)
+  }
+  if (url.includes('action=location')) {
+    net.locationUrls.push(url)
+    const fix = net.fix
+    return response(
+      fix
+        ? { ok: true, hasLocation: true, ...fix, updatedAt: new Date().toISOString(), ageMs: 0 }
+        : { ok: true, hasLocation: false },
+    )
+  }
   throw new Error(`unexpected request ${url}`)
 }
 
@@ -237,7 +257,11 @@ beforeEach(() => {
   bridge.inputCbs = []
   net.quoteUrls = []
   net.pollUrls = []
+  net.locationUrls = []
+  net.weatherUrls = []
+  net.geocodeUrls = []
   net.inbox = []
+  net.fix = null
   clearWeatherCache()
   vi.stubGlobal('fetch', vi.fn(fakeFetch))
 })
@@ -358,6 +382,32 @@ describe('the idle dashboard on the lens', () => {
     await waitFor(dashboardUp, 'the dashboard after the switch')
     const saved = JSON.parse(localStorage.getItem('even-ai-voice.settings.v1') ?? '{}')
     expect(saved.dashMode).toBe('cols2')
+  })
+
+  it('with no city pinned, the sky is the weather where the phone says they are (1.4.3)', async () => {
+    // The relay holds the wearer's own coordinate (MacroDroid pushed it), and the
+    // dashboard's city field is empty — so the first line is home, not the trip.
+    net.fix = { lat: 35.1595, lon: 126.8526, label: '광주 치평동' }
+    await boot({ dashCity: '', dashStocks: STOCK_LIST })
+    await waitFor(dashboardUp, 'the two-column dashboard')
+    await waitFor(() => bridge.left.includes('맑음 28°'), 'the weather at the wearer’s place')
+
+    expect(bridge.left.split('\n')[2]).toMatch(/^광주 맑음 28°$/)
+    // The fix came from the relay, and the forecast was asked at that coordinate
+    // — a coordinate needs no geocoder at all.
+    expect(net.locationUrls.length).toBeGreaterThan(0)
+    expect(net.weatherUrls.some((u) => u.includes('latitude=35.1595'))).toBe(true)
+    expect(net.geocodeUrls).toEqual([])
+  })
+
+  it('with no city and no fix at all, falls back to the home city (1.4.3)', async () => {
+    await boot({ dashCity: '', dashStocks: STOCK_LIST })
+    await waitFor(dashboardUp, 'the two-column dashboard')
+    await waitFor(() => bridge.left.includes('맑음 28°'), 'the fallback sky')
+
+    expect(bridge.left.split('\n')[2]).toMatch(/^광주 맑음 28°$/)
+    // No fix: the geocoder is asked for the last-resort city by name.
+    expect(net.geocodeUrls.some((u) => u.includes('name=Gwangju'))).toBe(true)
   })
 
   it('draws the slim strip at the top or the bottom, three visible lines and nothing else', async () => {

@@ -661,8 +661,10 @@ Even 앱 웹뷰에는 음성 엔진이 없으므로, 답변 본문을 MacroDroid
    `LIVE_VOCABULARY` 도 같은 기준으로 바뀌고, 세션마다 `liveVocabulary(위치)` 가 지금 동네 이름을 덧붙입니다.
 7. **시세 시각** — `timeLabel()` 이 고정 +7시간 대신 기기 로컬 시각으로 적습니다.
 8. **테스트** — `weather.test`(2곳 이름 매칭·`shortPlaceName`·폴백 광주), `dashboard.test`(좌표 직접 조회, 폴백 광주,
-   고정 도시 우선 3개 추가), `ask.test`(로컬 시계·위치 표기), `settings.test`(다낭→자동 이동), `stt`·`media`·`tab-swipe`
-   (새 힌트), `live`(어휘), `stocklive`(로컬 시각)를 새 동작에 맞게 고쳤습니다. `tsc --noEmit` 통과, 46개 파일 771개 통과.
+   고정 도시 우선 3개 추가), `dashboard-flow.test`(고정 도시 없이 중계 위치가 오면 그 좌표 날씨가 첫 줄에, 위치가
+   없으면 광주 — main.ts 배선까지 2개), `ask.test`(로컬 시계·위치 표기), `settings.test`(다낭→자동 이동),
+   `stt`·`media`·`tab-swipe`(새 힌트), `live`(어휘), `stocklive`(로컬 시각)를 새 동작에 맞게 고쳤습니다.
+   `tsc --noEmit` 통과, 46개 파일 773개 통과.
 
 ## 1.4.2에서 바뀐 것 (요약)
 
