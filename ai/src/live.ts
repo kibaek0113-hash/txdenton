@@ -620,6 +620,8 @@ export class LiveSession {
       if (this.ready || this.closed || this.errorTimer) return
       this.errorTimer = setTimeout(() => {
         this.errorTimer = null
+        // The setup may have been accepted while this waited.
+        if (this.ready || this.closed) return
         this.fail(new LiveError('Gemini 4 Live에 연결하지 못했어요. 인터넷과 키를 확인해 주세요.'))
       }, LIVE_ERROR_GRACE_MS)
     }
@@ -770,6 +772,8 @@ export class LiveSession {
     }
     if (update.setupComplete) {
       this.ready = true
+      // An `error` event that came before the setup finished is moot now.
+      this.clearErrorTimer()
       this.settleOpen()
     }
     if (update.inputText) {

@@ -483,6 +483,23 @@ describe('one live session', () => {
     }
   })
 
+  it('does not fail a setup that finished while the error grace was running', async () => {
+    vi.useFakeTimers()
+    try {
+      const { socket, session } = harness()
+      const opened = session.open()
+      socket.open()
+      socket.onerror?.({})
+      socket.push({ setupComplete: {} })
+      await opened
+      await vi.advanceTimersByTimeAsync(LIVE_ERROR_GRACE_MS + 100)
+      expect(session.isReady).toBe(true)
+      expect(session.partial.said).toBe('')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('hands back the words heard so far when the answer fails', async () => {
     const { socket, session } = harness()
     const opened = session.open()
