@@ -1,7 +1,7 @@
 // 이 폰에만 저장되는 설정. 토큰·웹훅 주소는 여기에만 있고 코드·저장소에는 없다.
 
 import { DEFAULT_RELAY_URL, parseLocationLink } from './location'
-import type { TravelMode } from './route'
+import type { RouteEngine, TravelMode } from './route'
 import { normalizeWebhookUrl } from './webhook'
 import { clampTtsRate, DEFAULT_TTS_RATE } from './tts'
 
@@ -14,6 +14,11 @@ export interface Settings {
   locationToken: string
   /** 기본 이동 수단. */
   mode: TravelMode
+  /**
+   * 도보 경로를 누가 계산하는가(1.1.3). 기본은 티맵 보행자 — 한국 길·골목을 안다.
+   * 해외에서는 티맵이 못 알아보므로 앱이 무료 도보(OSM routed-foot)로 넘어간다.
+   */
+  engine: RouteEngine
   /** 이어폰 음성 안내를 쓸지. */
   voice: boolean
   /** MacroDroid TTS 웹훅('' 이면 폰 음성만). */
@@ -30,6 +35,7 @@ export const DEFAULT_SETTINGS: Settings = {
   relayUrl: DEFAULT_RELAY_URL,
   locationToken: '',
   mode: 'foot',
+  engine: 'tmap',
   voice: true,
   ttsWebhookUrl: '',
   ttsRate: DEFAULT_TTS_RATE,
@@ -93,6 +99,7 @@ export function parseSettings(raw: string | null | undefined): Settings {
     }
     s.locationToken = typeof s.locationToken === 'string' ? s.locationToken.trim() : ''
     s.mode = s.mode === 'driving' ? 'driving' : 'foot'
+    s.engine = s.engine === 'osm' ? 'osm' : 'tmap'
     s.voice = s.voice !== false
     s.ttsWebhookUrl = normalizeWebhookUrl(s.ttsWebhookUrl)
     s.ttsRate = clampTtsRate(typeof s.ttsRate === 'number' ? s.ttsRate : DEFAULT_TTS_RATE)

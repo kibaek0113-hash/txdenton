@@ -30,7 +30,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const SERVICE = 'txdenton-relay';
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 
 const MAX_PHOTO_BYTES = 4 * 1024 * 1024; // 4MB (Vercel 요청 본문 한도 4.5MB)
 const PHOTO_TTL_SECONDS = 180;
@@ -894,6 +894,9 @@ async function handleHealth(req, res, store) {
         // 1.5.0: 국내 동네 가게 이름 찾기(Even Navi 1.1.1)가 있는 빌드인지 확인하는 값.
         placeTtlSeconds: PLACE_TTL_SECONDS,
         placeMaxLimit: PLACE_MAX_LIMIT,
+        // 1.6.0: 티맵 보행자 경로(Even Navi 1.1.3)가 있는 빌드인지 확인하는 값.
+        walkTtlSeconds: WALK_TTL_SECONDS,
+        walkProvider: tmapAppKey() ? 'tmap' : 'none',
       },
       now: new Date().toISOString(),
     },
@@ -3428,6 +3431,298 @@ async function handlePlace(req, res, url) {
   sendJson(req, res, 200, payload, { 'X-Relay-Place': 'miss' });
 }
 
+/* ══════════════════════════════════════ 🚶 티맵 보행자 경로 (1.6.0)
+ *
+ *   GET ?action=walk&startLat=35.1462&startLng=126.8441&endLat=35.1537&endLng=126.8496
+ *       [&startName=티파라치][&endName=서부경찰서][&nocache=1]
+ *   → { ok, provider:'tmap', start, end, totalDistance, totalTime,
+ *       steps:[{ turnType, description, name, distance, time, lat, lon }],
+ *       geometry:[[lng,lat],...], source:'TMAP pedestrian', updatedAt }
+ *
+ *   왜 중계를 거치나: TMAP appKey 는 비밀이라 안경 앱(웹뷰)에 넣을 수 없다. 키는
+ *   Vercel 환경변수 TMAP_APP_KEY 에만 두고, 여기서 SK open API 를 대신 부른다.
+ *   TMAP Free 는 보행자 경로 1,000건/일이고 한도를 넘으면 429 로 막힌다(0원).
+ *   그때도 앱이 멈추지 않도록 실패는 모두 ok:false 로 답하고, 앱은 무료 도보
+ *   (routing.openstreetmap.de/routed-foot)로 넘어간다.
+ *
+ *   키가 없으면(tmap_not_configured) 절대 밖으로 나가지 않고 그대로 알린다.
+ */
+
+const WALK_TTL_SECONDS = 60;
+const WALK_FETCH_TIMEOUT_MS = 7000;
+/** 같은 코너를 다시 계산할 때(엔진 전환·재시도) 하루 한도를 아끼는 캐시. */
+const WALK_CACHE_MAX = 100;
+const walkCache = new Map();
+
+/** 테스트에서는 TXDENTON_TMAP_BASE 로 가짜 서버를 가리킨다. */
+function tmapBase() {
+  return String(process.env.TXDENTON_TMAP_BASE || 'https://apis.openapi.sk.com').replace(/\/+$/, '');
+}
+
+function tmapAppKey() {
+  return String(process.env.TMAP_APP_KEY || '').trim();
+}
+
+function tmapCoordinate(value, limit) {
+  // 빈 값은 0 이 아니라 "없음"이다(Number(null) === 0 에 속지 않는다).
+  if (value === null || value === undefined || String(value).trim() === '') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || Math.abs(n) > limit) return null;
+  return n;
+}
+
+function tmapPoint(feature) {
+  const p =
+    feature && feature.properties && typeof feature.properties === 'object' ? feature.properties : {};
+  const coords =
+    feature && feature.geometry && Array.isArray(feature.geometry.coordinates)
+      ? feature.geometry.coordinates
+      : null;
+  if (!coords || coords.length < 2) return null;
+  const lon = tmapCoordinate(coords[0], 180);
+  const lat = tmapCoordinate(coords[1], 90);
+  if (lon === null || lat === null) return null;
+  return { lon, lat, p };
+}
+
+/**
+ * TMAP 보행자 GeoJSON(FeatureCollection) → 우리가 쓰는 모양.
+ *
+ *   Point      : 회전 지점(turnType, description, name)
+ *   LineString : 그 지점에서 다음 지점까지의 길(distance, time, name)
+ *
+ *   TMAP 은 회전의 distance·time 을 LineString 쪽에 담는다(Point 에는 없을 때가
+ *   많다). 그래서 Point 의 index 와 같은 LineString 들의 거리·시간을 더해 회전
+ *   하나의 구간 길이로 삼는다.
+ */
+function parseTmapPedestrian(json) {
+  const features = Array.isArray(json && json.features) ? json.features : [];
+  if (!features.length) return null;
+
+  const geometry = [];
+  const lineTotals = new Map();
+  const points = [];
+
+  for (const feature of features) {
+    if (!feature || typeof feature !== 'object') continue;
+    const kind = feature.geometry && feature.geometry.type;
+    const props = feature.properties && typeof feature.properties === 'object' ? feature.properties : {};
+    if (kind === 'LineString') {
+      const coords = Array.isArray(feature.geometry.coordinates) ? feature.geometry.coordinates : [];
+      for (const pair of coords) {
+        const lon = tmapCoordinate(Array.isArray(pair) ? pair[0] : null, 180);
+        const lat = tmapCoordinate(Array.isArray(pair) ? pair[1] : null, 90);
+        if (lon === null || lat === null) continue;
+        const last = geometry[geometry.length - 1];
+        // 이어 붙이는 자리의 같은 점은 한 번만.
+        if (last && last[0] === round(lon, 7) && last[1] === round(lat, 7)) continue;
+        geometry.push([round(lon, 7), round(lat, 7)]);
+      }
+      const idx = Number(props.index);
+      if (Number.isFinite(idx)) {
+        const prev = lineTotals.get(idx) || { distance: 0, time: 0, name: '' };
+        const d = Number(props.distance);
+        const t = Number(props.time);
+        const road = prev.name || tidyText(props.name === null || props.name === undefined ? '' : props.name).slice(0, 60);
+        lineTotals.set(idx, {
+          distance: prev.distance + (Number.isFinite(d) ? Math.max(0, d) : 0),
+          time: prev.time + (Number.isFinite(t) ? Math.max(0, t) : 0),
+          name: road,
+        });
+      }
+      continue;
+    }
+    if (kind === 'Point') {
+      const point = tmapPoint(feature);
+      if (point) points.push(point);
+    }
+  }
+
+  if (!points.length) return null;
+
+  const steps = points.map(({ lon, lat, p }) => {
+    const idx = Number(p.index);
+    const line = Number.isFinite(idx) ? lineTotals.get(idx) : null;
+    const ownD = Number(p.distance);
+    const ownT = Number(p.time);
+    const distance = Number.isFinite(ownD) ? Math.max(0, ownD) : line ? line.distance : 0;
+    const time = Number.isFinite(ownT) ? Math.max(0, ownT) : line ? line.time : 0;
+    const turnType = Number(p.turnType);
+    return {
+      ...(Number.isFinite(turnType) ? { turnType } : {}),
+      description: tidyText(p.description === null || p.description === undefined ? '' : p.description).slice(0, 120),
+      name: tidyText(p.name === null || p.name === undefined ? '' : p.name).slice(0, 60) || (line ? line.name : ''),
+      distance: Math.round(distance),
+      time: Math.round(time),
+      lat: round(lat, 7),
+      lon: round(lon, 7),
+    };
+  });
+
+  const head = (features[0] && features[0].properties) || {};
+  let totalDistance = Number(head.totalDistance);
+  let totalTime = Number(head.totalTime);
+  if (!Number.isFinite(totalDistance) || totalDistance <= 0) {
+    totalDistance = 0;
+    for (const line of lineTotals.values()) totalDistance += line.distance;
+  }
+  if (!Number.isFinite(totalTime) || totalTime <= 0) {
+    totalTime = steps.reduce((sum, s) => sum + s.time, 0);
+  }
+
+  return {
+    totalDistance: Math.round(totalDistance),
+    totalTime: Math.round(totalTime),
+    steps,
+    geometry,
+  };
+}
+
+async function handleWalk(req, res, url) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    fail(req, res, 405, 'method_not_allowed', 'walk 는 GET 으로 호출해 주세요.');
+    return;
+  }
+  const startLat = tmapCoordinate(url.searchParams.get('startLat'), 90);
+  const startLng = tmapCoordinate(url.searchParams.get('startLng'), 180);
+  const endLat = tmapCoordinate(url.searchParams.get('endLat'), 90);
+  const endLng = tmapCoordinate(url.searchParams.get('endLng'), 180);
+  if (startLat === null || startLng === null || endLat === null || endLng === null) {
+    fail(
+      req,
+      res,
+      400,
+      'missing_coordinates',
+      'startLat·startLng·endLat·endLng 를 모두 넣어 주세요. 예) ?action=walk&startLat=35.1462&startLng=126.8441&endLat=35.1537&endLng=126.8496',
+    );
+    return;
+  }
+  const startName = tidyText(url.searchParams.get('startName') || '').slice(0, 60);
+  const endName = tidyText(url.searchParams.get('endName') || '').slice(0, 60);
+  const start = { lat: round(startLat, 7), lon: round(startLng, 7), ...(startName ? { name: startName } : {}) };
+  const end = { lat: round(endLat, 7), lon: round(endLng, 7), ...(endName ? { name: endName } : {}) };
+
+  const key = `${start.lat},${start.lon}|${end.lat},${end.lon}`;
+  const now = Date.now();
+  if (!flag(url, 'nocache')) {
+    const hit = walkCache.get(key);
+    if (hit && now - hit.at <= WALK_TTL_SECONDS * 1000) {
+      sendJson(req, res, 200, { ...hit.payload, cached: true, ageMs: now - hit.at }, { 'X-Relay-Walk': 'hit' });
+      return;
+    }
+  }
+
+  const appKey = tmapAppKey();
+  if (!appKey) {
+    sendJson(
+      req,
+      res,
+      200,
+      {
+        ok: false,
+        error: 'tmap_not_configured',
+        message: '티맵 키가 중계에 아직 없습니다. Vercel 환경변수 TMAP_APP_KEY 를 넣어 주세요.',
+      },
+      { 'X-Relay-Walk': 'unconfigured' },
+    );
+    return;
+  }
+
+  const body = {
+    startX: String(start.lon),
+    startY: String(start.lat),
+    endX: String(end.lon),
+    endY: String(end.lat),
+    ...(startName ? { startName } : {}),
+    ...(endName ? { endName } : {}),
+    reqCoordType: 'WGS84GEO',
+    resCoordType: 'WGS84GEO',
+  };
+
+  let parsed = null;
+  let failure = null;
+  try {
+    const upstream = await fetch(`${tmapBase()}/tmap/routes/pedestrian?version=1`, {
+      method: 'POST',
+      headers: {
+        appKey,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(WALK_FETCH_TIMEOUT_MS),
+    });
+    if (!upstream.ok) {
+      // TMAP 은 { error: { code, message } } 로 이유를 알려 준다.
+      let detail = '';
+      try {
+        const errJson = await upstream.json();
+        detail = tidyText((errJson && errJson.error && errJson.error.message) || '').slice(0, 120);
+      } catch {
+        /* 본문이 JSON 이 아닐 수 있다 */
+      }
+      failure = {
+        status: upstream.status,
+        error:
+          upstream.status === 429
+            ? 'tmap_quota'
+            : upstream.status === 401 || upstream.status === 403
+              ? 'tmap_unauthorized'
+              : 'tmap_unavailable',
+        message:
+          upstream.status === 429
+            ? '티맵 무료 한도(보행자 경로 1,000건/일)를 넘었어요. 무료 도보로 안내합니다.'
+            : upstream.status === 401 || upstream.status === 403
+              ? '티맵 키가 거절되었어요. 무료 도보로 안내합니다.'
+              : `티맵 경로를 받지 못했어요(${upstream.status}). 무료 도보로 안내합니다.`,
+        ...(detail ? { detail } : {}),
+      };
+    } else {
+      parsed = parseTmapPedestrian(await upstream.json());
+      if (!parsed) {
+        failure = { status: 502, error: 'tmap_empty', message: '티맵이 빈 경로를 주었어요. 무료 도보로 안내합니다.' };
+      }
+    }
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.warn('[txdenton-relay] walk', err && err.message ? err.message : err);
+    failure = { status: 502, error: 'tmap_unavailable', message: '티맵 경로를 받지 못했어요. 무료 도보로 안내합니다.' };
+  }
+
+  if (!parsed) {
+    sendJson(
+      req,
+      res,
+      200,
+      { ok: false, provider: 'tmap', start, end, ...failure },
+      { 'X-Relay-Walk': 'error' },
+    );
+    return;
+  }
+
+  const payload = {
+    ok: true,
+    provider: 'tmap',
+    start,
+    end,
+    totalDistance: parsed.totalDistance,
+    totalTime: parsed.totalTime,
+    steps: parsed.steps,
+    geometry: parsed.geometry,
+    source: 'TMAP pedestrian',
+    updatedAt: new Date().toISOString(),
+    cached: false,
+  };
+  walkCache.set(key, { at: now, payload });
+  if (walkCache.size > WALK_CACHE_MAX) {
+    for (const oldest of walkCache.keys()) {
+      walkCache.delete(oldest);
+      if (walkCache.size <= WALK_CACHE_MAX) break;
+    }
+  }
+  sendJson(req, res, 200, payload, { 'X-Relay-Walk': 'miss' });
+}
+
 module.exports = async function handler(req, res) {
   setBaseHeaders(res);
 
@@ -3470,6 +3765,8 @@ module.exports = async function handler(req, res) {
             'GET  ?action=transit&op=search|near|arrive            → 버스·지하철 실시간 도착(무료·키 없음, 15초 캐시)',
           place:
             'GET  ?action=place&q=티파라치[&lat=35.1498&lon=126.8427][&limit=10]  → 국내 상호·주소 찾기(무료·키 없음, 10분 캐시)',
+          walk:
+            'GET  ?action=walk&startLat=..&startLng=..&endLat=..&endLng=..[&startName=][&endName=]  → 티맵 보행자 경로(키는 서버에만, 1분 캐시)',
         },
       });
       return;
@@ -3488,7 +3785,8 @@ module.exports = async function handler(req, res) {
       action !== 'news' &&
       action !== 'widget' &&
       action !== 'transit' &&
-      action !== 'place'
+      action !== 'place' &&
+      action !== 'walk'
     ) {
       if (!token) {
         fail(req, res, 400, 'missing_token', 'token 이 필요합니다. ?token=... 또는 X-Relay-Token 헤더로 6자 이상 보내 주세요.');
@@ -3577,6 +3875,11 @@ module.exports = async function handler(req, res) {
       // 🏪 국내 동네 가게 이름도 공개 자료다(카카오맵이 지도 화면에서 쓰는 검색).
       case 'place': {
         await handlePlace(req, res, url);
+        return;
+      }
+      // 🚶 티맵 보행자 경로 — 키는 이 서버의 환경변수에만 있고 응답에는 담지 않는다.
+      case 'walk': {
+        await handleWalk(req, res, url);
         return;
       }
       default:

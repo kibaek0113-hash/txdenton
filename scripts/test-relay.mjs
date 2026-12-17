@@ -17,6 +17,8 @@
  *      — TXDENTON_TRANSIT_* 로 가짜 원천을 가리킨다.
  *   1.2.0 추가: ?action=news (카테고리 4개 · 제목/출처/시각/링크/3줄 · 5분 캐시 · 토큰 없이 ·
  *      구글이 죽으면 지난 헤드라인) — TXDENTON_NEWS_BASE 로 가짜 구글 뉴스를 가리킨다.
+ *   1.6.0 추가: ?action=walk (티맵 보행자 경로 — 키는 서버 환경변수에만, 1분 캐시,
+ *      한도·키 오류는 ok:false 로 답해 앱이 무료 도보로 넘어가게) — TXDENTON_TMAP_BASE.
  */
 
 import http from 'node:http';
@@ -2154,6 +2156,221 @@ async function testPlaceLocal(base, place) {
   });
 }
 
+/* ------------------------------------------------- 🚶 티맵 보행자 경로 */
+
+/**
+ * 진짜 SK open API 를 부르지 않는다. TMAP 보행자 응답(GeoJSON FeatureCollection)의
+ * 모양을 그대로 흉내 낸다 — Point(회전) 다음에 LineString(그 회전에서 다음 회전까지의 길).
+ * appKey 헤더가 맞지 않으면 401, endLat=0 이면 429(하루 한도) 를 준다.
+ */
+function startMockTmap() {
+  const calls = [];
+  const server = http.createServer(async (req, res) => {
+    let raw = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk) => {
+      raw += chunk;
+    });
+    await once(req, 'end');
+    const send = (payload, status = 200) => {
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(payload));
+    };
+    let body = null;
+    try {
+      body = raw ? JSON.parse(raw) : null;
+    } catch {
+      body = null;
+    }
+    calls.push({ method: req.method, url: req.url, appKey: req.headers.appkey || req.headers.appKey, body });
+    if (req.method !== 'POST' || !/\/tmap\/routes\/pedestrian/.test(String(req.url))) {
+      send({ error: { code: 'BAD_REQUEST', message: 'wrong endpoint' } }, 400);
+      return;
+    }
+    if ((req.headers.appkey || req.headers.appKey) !== 'test-tmap-key') {
+      send({ error: { code: 'UNAUTHORIZED', message: 'invalid appKey' } }, 401);
+      return;
+    }
+    if (body && Number(body.endY) === 0) {
+      send({ error: { code: 'QUOTA_EXCEEDED', message: 'daily quota exceeded' } }, 429);
+      return;
+    }
+    send({
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [126.8441097, 35.1461521] },
+          properties: {
+            totalDistance: 1180,
+            totalTime: 880,
+            index: 0,
+            pointIndex: 0,
+            turnType: 200,
+            pointType: 'SP',
+            description: '출발지',
+          },
+        },
+        {
+          type: 'Feature',
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [126.8441097, 35.1461521],
+              [126.8452, 35.1474],
+            ],
+          },
+          properties: { index: 0, lineIndex: 0, name: '마륵로', distance: 420, time: 310, roadType: 2 },
+        },
+        {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [126.8452, 35.1474] },
+          properties: { index: 1, pointIndex: 1, turnType: 12, pointType: 'GP', description: '좌회전' },
+        },
+        {
+          type: 'Feature',
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [126.8452, 35.1474],
+              [126.8466, 35.1492],
+              [126.8481, 35.1511],
+            ],
+          },
+          properties: { index: 1, lineIndex: 0, name: '상무대로', distance: 510, time: 370, roadType: 2 },
+        },
+        {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [126.8481, 35.1511] },
+          properties: { index: 2, pointIndex: 2, turnType: 211, pointType: 'GP', description: '횡단보도' },
+        },
+        {
+          type: 'Feature',
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [126.8481, 35.1511],
+              [126.8491, 35.1526],
+            ],
+          },
+          properties: { index: 2, lineIndex: 0, name: '', distance: 250, time: 200, roadType: 3 },
+        },
+        {
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [126.8491, 35.1526] },
+          properties: { index: 3, pointIndex: 3, turnType: 201, pointType: 'EP', description: '도착지' },
+        },
+      ],
+    });
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () =>
+      resolve({ server, calls, url: `http://127.0.0.1:${server.address().port}` }),
+    );
+  });
+}
+
+async function testWalkLocal(base, tmap) {
+  console.log('\n[8] ?action=walk (가짜 티맵 보행자 경로)');
+  const walk = (extra) =>
+    `?action=walk&startLat=35.1461521&startLng=126.8441097&endLat=35.1526&endLng=126.8491&startName=${encodeURIComponent('티파라치')}&endName=${encodeURIComponent('서부경찰서')}${extra || ''}`;
+  const hits = () => tmap.calls.length;
+
+  process.env.TMAP_APP_KEY = 'test-tmap-key';
+
+  await check('ok: 거리·시간·회전·선을 정규화해 준다', async () => {
+    const r = await call(base, walk('&nocache=1'));
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.ok, true, r.text);
+    assert.equal(r.json.provider, 'tmap');
+    assert.equal(r.json.totalDistance, 1180);
+    assert.equal(r.json.totalTime, 880);
+    assert.equal(r.json.steps.length, 4);
+    assert.equal(r.json.steps[0].turnType, 200);
+    assert.equal(r.json.steps[1].turnType, 12);
+    // 회전 Step 의 name 은 그 회전에서 걷기 시작하는 길 이름(LineString 의 name)이다.
+    assert.equal(r.json.steps[1].name, '상무대로');
+    // Point 에 distance 가 없으면 그 index 의 LineString 거리를 그 구간 길이로 쓴다.
+    assert.equal(r.json.steps[0].distance, 420);
+    assert.equal(r.json.steps[1].distance, 510);
+    assert.equal(r.json.steps[2].distance, 250);
+    assert.equal(r.json.steps[2].turnType, 211);
+    assert.equal(r.json.steps[3].turnType, 201);
+    assert.equal(r.json.steps[3].lat, 35.1526);
+    assert.ok(r.json.geometry.length >= 4, `geometry ${r.json.geometry.length}`);
+    assert.deepEqual(r.json.geometry[0], [126.8441097, 35.1461521]);
+    assert.equal(r.json.start.name, '티파라치');
+    assert.equal(r.json.end.name, '서부경찰서');
+    return `${r.json.totalDistance}m · ${r.json.totalTime}초 · ${r.json.steps.length}회전`;
+  });
+
+  await check('appKey 는 헤더로만 나가고 응답에는 없다', async () => {
+    const last = tmap.calls[tmap.calls.length - 1];
+    assert.equal(last.appKey, 'test-tmap-key');
+    assert.ok(last.body && last.body.startX && last.body.startY && last.body.endX && last.body.endY);
+    assert.equal(last.body.reqCoordType, 'WGS84GEO');
+    assert.equal(last.body.resCoordType, 'WGS84GEO');
+    const r = await call(base, walk('&nocache=1'));
+    assert.ok(!r.text.includes('test-tmap-key'), '응답 본문에 키가 있어서는 안 된다');
+    return 'POST 본문 startX/startY · appKey 헤더 · 응답에 키 없음';
+  });
+
+  await check('같은 구간은 1분 캐시(티맵 하루 1,000건을 아낀다)', async () => {
+    const before = hits();
+    const again = await call(base, walk(''));
+    assert.equal(again.status, 200, again.text);
+    assert.equal(again.json.ok, true);
+    assert.equal(again.json.cached, true);
+    assert.equal(again.headers.get('x-relay-walk'), 'hit');
+    assert.equal(hits(), before, '캐시가 살아 있으면 티맵을 다시 부르지 않는다');
+    const fresh = await call(base, walk('&nocache=1'));
+    assert.equal(fresh.json.cached, false);
+    assert.equal(hits(), before + 1);
+    return '캐시 적중 + nocache 1회 호출';
+  });
+
+  await check('키가 없으면 tmap_not_configured (밖으로 나가지 않는다)', async () => {
+    const saved = process.env.TMAP_APP_KEY;
+    delete process.env.TMAP_APP_KEY;
+    try {
+      const before = hits();
+      const r = await call(base, walk('&nocache=1'));
+      assert.equal(r.status, 200, r.text);
+      assert.equal(r.json.ok, false);
+      assert.equal(r.json.error, 'tmap_not_configured');
+      assert.equal(hits(), before, '키가 없으면 티맵을 부르지 않는다');
+    } finally {
+      process.env.TMAP_APP_KEY = saved;
+    }
+  });
+
+  await check('한도 초과(429)는 ok:false tmap_quota — 앱이 무료 도보로 넘어간다', async () => {
+    const r = await call(
+      base,
+      '?action=walk&startLat=35.1461521&startLng=126.8441097&endLat=0&endLng=126.8491&nocache=1',
+    );
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.ok, false);
+    assert.equal(r.json.error, 'tmap_quota');
+    assert.equal(r.json.provider, 'tmap');
+  });
+
+  await check('좌표가 빠지면 400, POST 는 405, token 은 필요 없다', async () => {
+    const none = await call(base, '?action=walk&startLat=35.1');
+    assert.equal(none.status, 400);
+    assert.equal(none.json.error, 'missing_coordinates');
+    const post = await call(base, walk(''), { method: 'POST' });
+    assert.equal(post.status, 405);
+  });
+
+  await check('health 가 walk 가 있다는 값을 알려 준다', async () => {
+    const r = await call(base, '?action=health');
+    assert.equal(r.status, 200);
+    assert.equal(r.json.limits.walkTtlSeconds, 60);
+    assert.equal(r.json.limits.walkProvider, 'tmap');
+  });
+}
+
 /* -------------------------------------------------------------------- run */
 
 const relay = await startRelay();
@@ -2163,6 +2380,7 @@ const upstream = await startMockUpstream();
 const news = await startMockNews();
 const transit = await startMockTransit();
 const place = await startMockPlace();
+const tmap = await startMockTmap();
 // 시세 테스트는 이 스크립트가 띄운 가짜 Yahoo/환율 서버만 본다.
 process.env.TXDENTON_YAHOO_BASE = upstream.url;
 process.env.TXDENTON_FX_BASE = upstream.url;
@@ -2177,6 +2395,9 @@ process.env.TXDENTON_TRANSIT_SUBWAY_BASE = `${transit.url}/subway`;
 process.env.TXDENTON_TRANSIT_DATA_BASE = `${transit.url}/data`;
 // 국내 상호도 진짜 카카오맵을 부르지 않는다.
 process.env.TXDENTON_KAKAO_PLACE_BASE = place.url;
+// 티맵 보행자 경로도 진짜 SK open API 를 부르지 않는다.
+process.env.TXDENTON_TMAP_BASE = tmap.url;
+process.env.TMAP_APP_KEY = 'test-tmap-key';
 
 console.log('txdenton relay 자체 점검');
 console.log(`relay: ${base}/api/relay`);
@@ -2189,6 +2410,7 @@ try {
   await testNewsLocal(base, news);
   await testTransitLocal(base, transit);
   await testPlaceLocal(base, place);
+  await testWalkLocal(base, tmap);
   await testNotifyLocal(base);
   await testLocationLocal(base);
   await testKvMode(base, mock);
@@ -2199,6 +2421,7 @@ try {
   news.server.close();
   transit.server.close();
   place.server.close();
+  tmap.server.close();
   fs.rmSync(process.env.TXDENTON_RELAY_TMP, { recursive: true, force: true });
 }
 

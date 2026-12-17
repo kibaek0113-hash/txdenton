@@ -12,8 +12,9 @@ describe('parseSettings', () => {
     expect(parseSettings('{망가진')).toEqual(DEFAULT_SETTINGS)
   })
 
-  it('기본은 도보·음성 켜짐·자동 GPS', () => {
+  it('기본은 도보·티맵·음성 켜짐·자동 GPS', () => {
     expect(DEFAULT_SETTINGS.mode).toBe('foot')
+    expect(DEFAULT_SETTINGS.engine).toBe('tmap')
     expect(DEFAULT_SETTINGS.voice).toBe(true)
     expect(DEFAULT_SETTINGS.gpsMode).toBe('auto')
     expect(DEFAULT_SETTINGS.relayUrl).toBe(DEFAULT_RELAY_URL)
@@ -128,5 +129,12 @@ describe('usesGps / usesRelay', () => {
 
   it('토큰이 없으면 중계는 꺼진 것', () => {
     expect(usesRelay(DEFAULT_SETTINGS)).toBe(false)
+  })
+
+  it('도보 엔진은 tmap·osm 만 받고, 모르는 값은 티맵으로 되돌린다', () => {
+    expect(parseSettings(JSON.stringify({ engine: 'osm' })).engine).toBe('osm')
+    expect(parseSettings(JSON.stringify({ engine: 'tmap' })).engine).toBe('tmap')
+    expect(parseSettings(JSON.stringify({ engine: 'kakao' })).engine).toBe('tmap')
+    expect(parseSettings('{}').engine).toBe('tmap')
   })
 })

@@ -89,6 +89,7 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
       voice: $<HTMLInputElement>('#set-voice').checked,
       ttsRate: clampTtsRate(Number($<HTMLInputElement>('#set-tts-rate').value)),
       gpsMode: $<HTMLSelectElement>('#set-gps-mode').value as Settings['gpsMode'],
+      engine: $<HTMLSelectElement>('#set-route-engine').value === 'osm' ? 'osm' : 'tmap',
     })
   })
 
@@ -125,6 +126,7 @@ function fillForm(s: Settings): void {
   $<HTMLInputElement>('#set-tts-webhook').value = s.ttsWebhookUrl
   $<HTMLInputElement>('#set-voice').checked = s.voice
   $<HTMLSelectElement>('#set-gps-mode').value = s.gpsMode
+  $<HTMLSelectElement>('#set-route-engine').value = s.engine
   $<HTMLInputElement>('#set-tts-rate').value = String(s.ttsRate)
   $<HTMLInputElement>('#q').value = s.lastQuery
 }
@@ -135,6 +137,7 @@ export function syncSettings(s: Settings): void {
   setModeButtons(s.mode)
   $<HTMLInputElement>('#set-voice').checked = s.voice
   $<HTMLSelectElement>('#set-gps-mode').value = s.gpsMode
+  $<HTMLSelectElement>('#set-route-engine').value = s.engine
   $<HTMLInputElement>('#set-tts-rate').value = String(s.ttsRate)
   $<HTMLInputElement>('#set-relay-link').value = relayLinkText(s)
   $<HTMLInputElement>('#set-tts-webhook').value = s.ttsWebhookUrl

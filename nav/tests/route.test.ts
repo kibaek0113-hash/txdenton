@@ -10,11 +10,17 @@ import {
   maneuverLine,
   mapLinks,
   nextStep,
+  footRouteUrl,
   parseGeometry,
   parseRoute,
   parseStep,
+  parseTmapRoute,
+  parseTmapStep,
   remaining,
   routeUrl,
+  tmapInstruction,
+  tmapKind,
+  tmapWalkUrl,
   travelDuration,
   type Route,
 } from '../src/route'
@@ -352,5 +358,112 @@ describe('nextStep', () => {
     const route = buildRoute()
     expect(nextStep(route, 0)?.instruction).toBe('우회전')
     expect(nextStep(route, 3)).toBeNull()
+  })
+})
+
+describe('티맵 보행자 경로 (1.1.3)', () => {
+  /** 중계가 돌려주는 모양 그대로(티파라치 → 서부경찰서 쪽 짧은 길). */
+  const WALK = {
+    ok: true,
+    provider: 'tmap',
+    totalDistance: 1180,
+    totalTime: 880,
+    steps: [
+      { turnType: 200, description: '출발지', name: '마륵로', distance: 420, time: 310, lat: 35.1461521, lon: 126.8441097 },
+      { turnType: 12, description: '좌회전', name: '상무대로', distance: 510, time: 370, lat: 35.1474, lon: 126.8452 },
+      { turnType: 211, description: '횡단보도', name: '', distance: 250, time: 200, lat: 35.1511, lon: 126.8481 },
+      { turnType: 201, description: '도착지', name: '', distance: 0, time: 0, lat: 35.1526, lon: 126.8491 },
+    ],
+    geometry: [
+      [126.8441097, 35.1461521],
+      [126.8452, 35.1474],
+      [126.8481, 35.1511],
+      [126.8491, 35.1526],
+    ],
+  }
+  const source = { mode: 'foot' as const, to: { lat: 35.1526, lon: 126.8491 }, destinationName: '서부경찰서' }
+
+  it('무료 도보는 routed-foot 으로 걷는 길만 묻는다(차도 우회로를 피한다)', () => {
+    const url = footRouteUrl({ mode: 'foot', from: { lat: 35.1461521, lon: 126.8441097 }, to: { lat: 35.1526, lon: 126.8491 } })
+    expect(url).toContain('https://routing.openstreetmap.de/routed-foot/route/v1/foot/')
+    expect(url).toContain('126.844110,35.146152;126.849100,35.152600')
+    expect(url).toContain('geometries=geojson')
+    expect(url).toContain('steps=true')
+    expect(url).not.toContain('router.project-osrm.org')
+  })
+
+  it('티맵은 중계 ?action=walk 으로 부르고, 주소에 키를 넣지 않는다', () => {
+    const url = tmapWalkUrl(
+      { mode: 'foot', from: { lat: 35.1461521, lon: 126.8441097 }, to: { lat: 35.1526, lon: 126.8491 }, destinationName: '서부경찰서' },
+      'https://txdenton.vercel.app/api/relay?action=location&token=abc',
+    )
+    const parsed = new URL(url)
+    expect(parsed.origin).toBe('https://txdenton.vercel.app')
+    expect(parsed.pathname).toBe('/api/relay')
+    expect(parsed.searchParams.get('action')).toBe('walk')
+    expect(parsed.searchParams.get('startLat')).toBe('35.146152')
+    expect(parsed.searchParams.get('startLng')).toBe('126.844110')
+    expect(parsed.searchParams.get('endLat')).toBe('35.152600')
+    expect(parsed.searchParams.get('endLng')).toBe('126.849100')
+    expect(parsed.searchParams.get('endName')).toBe('서부경찰서')
+    expect(parsed.searchParams.get('token')).toBeNull()
+    expect(url).not.toMatch(/appKey|APP_KEY/)
+  })
+
+  it('turnType 을 우리 화살표로 옮긴다(11~19·125~129·200·201·211~217)', () => {
+    expect(tmapKind(11)).toBe('straight')
+    expect(tmapKind(12)).toBe('left')
+    expect(tmapKind(13)).toBe('right')
+    expect(tmapKind(14)).toBe('uturn')
+    expect(tmapKind(16)).toBe('sharpLeft')
+    expect(tmapKind(17)).toBe('slightLeft')
+    expect(tmapKind(18)).toBe('slightRight')
+    expect(tmapKind(19)).toBe('sharpRight')
+    expect(tmapKind(200)).toBe('depart')
+    expect(tmapKind(201)).toBe('arrive')
+    for (const code of [125, 126, 127, 128, 129, 211, 212, 213, 214, 215, 216, 217]) {
+      expect(tmapKind(code)).toBe('straight')
+    }
+    // 모르는 코드는 길을 막지 않고 직진으로 걷는다.
+    expect(tmapKind(999)).toBe('straight')
+  })
+
+  it('육교·계단·횡단보도는 직진 화살표지만 문구에 시설을 남긴다', () => {
+    expect(tmapInstruction(12)).toBe('좌회전')
+    expect(tmapInstruction(127)).toBe('계단')
+    expect(tmapInstruction(125)).toBe('육교')
+    expect(tmapInstruction(213)).toBe('횡단보도')
+    expect(tmapInstruction(777, '보행자도로를 따라 이동')).toBe('보행자도로를 따라 이동')
+  })
+
+  it('중계의 답을 거리·시간·회전·선으로 읽는다', () => {
+    const route = parseTmapRoute(WALK, source)!
+    expect(route.mode).toBe('foot')
+    expect(route.distance).toBe(1180)
+    expect(route.duration).toBe(880) // 티맵이 준 걷는 시간을 그대로 쓴다
+    expect(route.steps.length).toBe(4)
+    expect(route.steps[0].kind).toBe('depart')
+    expect(route.steps[1].instruction).toBe('좌회전')
+    expect(route.steps[1].road).toBe('상무대로')
+    expect(route.steps[1].distance).toBe(510)
+    expect(route.steps[2].instruction).toBe('횡단보도')
+    expect(route.steps[3].kind).toBe('arrive')
+    expect(route.points.length).toBe(4)
+    expect(route.destination.name).toBe('서부경찰서')
+  })
+
+  it('도착 구간이 빠져 있으면 목적지 좌표로 채운다', () => {
+    const noArrive = { ...WALK, steps: WALK.steps.slice(0, 3) }
+    const route = parseTmapRoute(noArrive, source)!
+    const last = route.steps[route.steps.length - 1]
+    expect(last.kind).toBe('arrive')
+    expect(last.location.lat).toBeCloseTo(35.1526, 6)
+  })
+
+  it('실패(ok:false)·빈 답이면 null — 앱이 무료 도보로 넘어간다', () => {
+    expect(parseTmapRoute({ ok: false, error: 'tmap_quota' }, source)).toBeNull()
+    expect(parseTmapRoute({ ok: true, steps: [] }, source)).toBeNull()
+    expect(parseTmapRoute(null, source)).toBeNull()
+    expect(parseTmapStep({ turnType: 12 })).toBeNull()
   })
 })

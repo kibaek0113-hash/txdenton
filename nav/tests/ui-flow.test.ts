@@ -66,6 +66,33 @@ function jsonResponse(body: unknown): Response {
   return { ok: true, json: async () => body } as Response
 }
 
+/** 중계 `?action=walk` 가 돌려주는 티맵 보행자 경로(위 OSRM 과 같은 길, 4구간). */
+const TMAP_WALK = {
+  ok: true,
+  provider: 'tmap',
+  totalDistance: 2400,
+  totalTime: 1800,
+  steps: [
+    { turnType: 200, description: '출발지', name: 'Võ Nguyên Giáp', distance: 900, time: 675, lat: 16.0544, lon: 108.2472 },
+    { turnType: 12, description: '좌회전', name: 'Nguyễn Văn Linh', distance: 800, time: 600, lat: 16.06, lon: 108.24 },
+    { turnType: 13, description: '우회전', name: 'Trần Phú', distance: 700, time: 525, lat: 16.065, lon: 108.23 },
+    { turnType: 201, description: '도착지', name: '', distance: 0, time: 0, lat: 16.0684, lon: 108.2243 },
+  ],
+  geometry: [
+    [108.2472, 16.0544],
+    [108.245, 16.058],
+    [108.24, 16.06],
+    [108.235, 16.063],
+    [108.23, 16.065],
+    [108.2243, 16.0684],
+  ],
+}
+
+let tmapHits = 0
+let footHits = 0
+/** 티맵이 한도를 넘은 상황(429)을 흉내 낼 때. */
+let tmapDown = false
+
 /** 차랑 경로 응답을 잠갔다 풀어 주는 문(모드 전환 중간 상태를 보려고). */
 let osrmGate: Promise<void> | null = null
 
@@ -95,6 +122,21 @@ beforeAll(async () => {
     if (url.includes('nominatim.openstreetmap.org')) return jsonResponse([])
     if (url.includes('router.project-osrm.org')) {
       if (osrmGate) await osrmGate
+      return jsonResponse(OSRM)
+    }
+    if (url.includes('action=walk')) {
+      tmapHits += 1
+      if (tmapDown) {
+        return jsonResponse({
+          ok: false,
+          error: 'tmap_quota',
+          message: '티맵 무료 한도(보행자 경로 1,000건/일)를 넘었어요. 무료 도보로 안내합니다.',
+        })
+      }
+      return jsonResponse(TMAP_WALK)
+    }
+    if (url.includes('routing.openstreetmap.de')) {
+      footHits += 1
       return jsonResponse(OSRM)
     }
     return { ok: false, json: async () => ({}) } as Response
@@ -235,4 +277,33 @@ describe('Even Navi 폰 화면', () => {
     expect(document.querySelectorAll('#steps li').length).toBe(4)
     expect(text('#steps li:nth-child(2) .txt')).toContain('좌회전')
   })
+
+  it('도보 엔진을 바꾸면 다시 계산하고, 어느 엔진인지 화면에 남긴다(1.1.3)', async () => {
+    // 차량에서 도보(티맵)로 돌아온다.
+    ;(document.querySelector('.seg-btn[data-mode="foot"]') as HTMLButtonElement).click()
+    await new Promise((r) => setTimeout(r, 600))
+    expect(text('#search-note')).toContain('티맵 보행자')
+    expect(tmapHits).toBeGreaterThan(0)
+
+    // 무료 도보(OSM routed-foot)로 바꾸고 저장하면 그쪽으로 다시 계산한다.
+    const select = document.querySelector('#set-route-engine') as HTMLSelectElement
+    const beforeFoot = footHits
+    select.value = 'osm'
+    document.querySelector('#settings-form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+    await new Promise((r) => setTimeout(r, 700))
+    expect(text('#search-note')).toContain('무료 도보')
+    expect(footHits).toBeGreaterThan(beforeFoot)
+    expect(document.querySelectorAll('#steps li').length).toBe(4)
+
+    // 티맵이 한도를 넘어도(ok:false) 무료 도보로 안내를 이어 간다.
+    tmapDown = true
+    const beforeFallback = footHits
+    select.value = 'tmap'
+    document.querySelector('#settings-form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+    await new Promise((r) => setTimeout(r, 700))
+    expect(text('#search-note')).toContain('무료 도보')
+    expect(text('#search-note')).toContain('한도')
+    expect(footHits).toBeGreaterThan(beforeFallback)
+    tmapDown = false
+  }, 25_000)
 })

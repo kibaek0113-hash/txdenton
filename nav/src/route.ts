@@ -13,6 +13,19 @@ import { sanitizeLensText } from './lens'
 
 export type TravelMode = 'foot' | 'driving'
 
+/**
+ * 도보 경로를 누가 계산하는가(1.1.3).
+ *
+ *   `tmap` : 티맵 보행자 경로(SK open API). 중계(`?action=walk`)를 거친다 — 키는
+ *            서버에만 있다. 한국 길·골목·육교·계단을 안다.
+ *   `osm`  : 무료 도보(OSM routed-foot). 키가 필요 없고 해외에서도 된다.
+ *
+ * 예전에는 공개 데모 서버(`router.project-osrm.org`)의 foot 이었는데, 그 서버는
+ * 차도망을 그대로 쓰는 탓에 1.4km 짜리 유턴 우회로를 내놓았다. routed-foot 은
+ * 걸을 수 있는 길만 보고 계산한다.
+ */
+export type RouteEngine = 'tmap' | 'osm'
+
 /** 회전의 종류 — 아이콘과 문구가 여기서 갈린다. */
 export type ManeuverKind =
   | 'depart'
@@ -130,8 +143,7 @@ export function maneuverKind(type: string, modifier: string): ManeuverKind {
   return MODIFIERS[m] ?? 'other'
 }
 
-/** 회전 종류 → 한국어 문구. */
-export function kindInstruction(kind: ManeuverKind, type = '', exit?: number): string {
+/** 회전 종류 → 한국어 문구. */export function kindInstruction(kind: ManeuverKind, type = '', exit?: number): string {
   const t = (type || '').toLowerCase()
   switch (kind) {
     case 'depart':
@@ -216,6 +228,40 @@ export interface RouteSource {
 /** OSRM 경로 URL. base 를 비우면 공개 데모 서버. */
 export const OSRM_BASE = 'https://router.project-osrm.org'
 
+/** 무료 도보(OSM) — 걸을 수 있는 길만 아는 라우터. 키가 없다. */
+export const OSM_FOOT_BASE = 'https://routing.openstreetmap.de/routed-foot'
+
+/** 도보 경로 URL — engine 에 따라 부르는 곳이 다르다. */
+export function footRouteUrl(req: RouteRequest, base = OSM_FOOT_BASE): string {
+  const from = `${req.from.lon.toFixed(6)},${req.from.lat.toFixed(6)}`
+  const to = `${req.to.lon.toFixed(6)},${req.to.lat.toFixed(6)}`
+  return (
+    `${base.replace(/\/+$/, '')}/route/v1/foot/${from};${to}` +
+    '?overview=full&steps=true&alternatives=false&annotations=false&geometries=geojson'
+  )
+}
+
+/**
+ * 티맵 보행자 경로를 중계에 부탁하는 주소. 키는 여기 들어가지 않는다(서버 환경변수).
+ * relayUrl 은 `https://txdenton.vercel.app/api/relay` 처럼 이미 action 이 붙은 주소다.
+ */
+export function tmapWalkUrl(req: RouteRequest, relayUrl: string): string {
+  let url: URL
+  try {
+    url = new URL(relayUrl)
+  } catch {
+    return ''
+  }
+  url.search = ''
+  url.searchParams.set('action', 'walk')
+  url.searchParams.set('startLat', req.from.lat.toFixed(6))
+  url.searchParams.set('startLng', req.from.lon.toFixed(6))
+  url.searchParams.set('endLat', req.to.lat.toFixed(6))
+  url.searchParams.set('endLng', req.to.lon.toFixed(6))
+  if (req.destinationName) url.searchParams.set('endName', req.destinationName)
+  return url.toString()
+}
+
 export function routeUrl(req: RouteRequest, base = OSRM_BASE): string {
   const profile = req.mode === 'foot' ? 'foot' : 'driving'
   const from = `${req.from.lon.toFixed(6)},${req.from.lat.toFixed(6)}`
@@ -284,6 +330,131 @@ export function parseRoute(json: unknown, req: RouteSource): Route | null {
     duration: travelDuration(distance, req.mode, osrmDuration),
     steps,
     // 선이 없으면(옛 응답·데모 서버 설정) 회전 지점들로라도 길을 그린다.
+    points: line.length >= 2 ? line : steps.map((s) => s.location),
+  }
+}
+
+/* ────────────────────────────── 티맵 보행자 경로 (1.1.3) ──────────────────────────────
+ *
+ * 중계가 돌려주는 모양(GeoJSON 을 우리 모양으로 줄인 것):
+ *   { ok, totalDistance, totalTime, geometry:[[lng,lat],...],
+ *     steps:[{ turnType, description, name, distance, time, lat, lon }] }
+ *
+ * turnType 은 티맵의 회전 코드다. 우리 큰 화살표는 일곱 가지(직진·좌·우·약좌·약우·
+ * 유턴·도착)뿐이므로, 육교·지하보도·계단·경사로·에스컬레이터·횡단보도는 모두
+ * "직진"으로 걷되 안내 문구에 그 시설 이름을 남긴다(계단을 만나기 전에 알 수 있게).
+ */
+export const TMAP_TURNS: Record<number, { kind: ManeuverKind; label: string }> = {
+  11: { kind: 'straight', label: '직진' },
+  12: { kind: 'left', label: '좌회전' },
+  13: { kind: 'right', label: '우회전' },
+  14: { kind: 'uturn', label: '유턴' },
+  16: { kind: 'sharpLeft', label: '8시 방향 좌회전' },
+  17: { kind: 'slightLeft', label: '10시 방향 좌회전' },
+  18: { kind: 'slightRight', label: '2시 방향 우회전' },
+  19: { kind: 'sharpRight', label: '4시 방향 우회전' },
+  125: { kind: 'straight', label: '육교' },
+  126: { kind: 'straight', label: '지하보도' },
+  127: { kind: 'straight', label: '계단' },
+  128: { kind: 'straight', label: '경사로' },
+  129: { kind: 'straight', label: '에스컬레이터' },
+  200: { kind: 'depart', label: '출발' },
+  201: { kind: 'arrive', label: '목적지 도착' },
+}
+
+/** 211~217 은 모두 횡단보도다(건너는 방향만 다르다). */
+function tmapCrosswalk(turnType: number): boolean {
+  return turnType >= 211 && turnType <= 217
+}
+
+/** 티맵 turnType → 우리 회전 종류. 모르는 코드는 직진으로 걷는다. */
+export function tmapKind(turnType: number): ManeuverKind {
+  const known = TMAP_TURNS[turnType]
+  if (known) return known.kind
+  return 'straight'
+}
+
+/** 티맵 turnType → 한국어 안내. 모르는 코드는 티맵 설명을 그대로 쓴다. */
+export function tmapInstruction(turnType: number, description = ''): string {
+  const known = TMAP_TURNS[turnType]
+  if (known) return known.label
+  if (tmapCrosswalk(turnType)) return '횡단보도'
+  const text = sanitizeLensText(String(description || '')).trim()
+  return text ? text.slice(0, 20) : '직진'
+}
+
+/** 중계가 준 티맵 한 구간 → 우리 step. */
+export function parseTmapStep(raw: unknown): RouteStep | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const o = raw as Record<string, unknown>
+  const lat = Number(o.lat)
+  const lon = Number(o.lon)
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null
+  const turnRaw = Number(o.turnType)
+  const turnType = Number.isFinite(turnRaw) ? Math.round(turnRaw) : 0
+  const kind = tmapKind(turnType)
+  const description = typeof o.description === 'string' ? o.description : ''
+  const name = typeof o.name === 'string' ? o.name : ''
+  return {
+    kind,
+    instruction: tmapInstruction(turnType, description),
+    road: sanitizeLensText(name),
+    distance: Math.max(0, Number(o.distance) || 0),
+    duration: Math.max(0, Number(o.time) || 0),
+    location: { lat, lon },
+    type: String(turnType),
+    modifier: '',
+  }
+}
+
+/**
+ * 중계(`?action=walk`)의 답 → Route. 실패(ok:false)·빈 경로면 null 이고,
+ * 그러면 앱이 무료 도보로 넘어간다.
+ */
+export function parseTmapRoute(json: unknown, req: RouteSource): Route | null {
+  if (!json || typeof json !== 'object') return null
+  const body = json as {
+    ok?: unknown
+    totalDistance?: unknown
+    totalTime?: unknown
+    steps?: unknown
+    geometry?: unknown
+  }
+  if (body.ok === false) return null
+  if (!Array.isArray(body.steps)) return null
+  const steps: RouteStep[] = []
+  for (const item of body.steps) {
+    const step = parseTmapStep(item)
+    if (step) steps.push(step)
+  }
+  if (steps.length < 2) return null
+  const distance = Math.max(
+    0,
+    Number(body.totalDistance) || steps.reduce((sum, s) => sum + s.distance, 0),
+  )
+  const tmapTime = Math.max(0, Number(body.totalTime) || 0)
+  // 티맵 마지막 구간이 "도착"이 아니면 목적지 좌표로 도착 구간을 채운다(안내가 끝나게).
+  const last = steps[steps.length - 1]
+  if (last.kind !== 'arrive') {
+    steps.push({
+      kind: 'arrive',
+      instruction: '목적지 도착',
+      road: '',
+      distance: 0,
+      duration: 0,
+      location: { lat: req.to.lat, lon: req.to.lon },
+      type: '201',
+      modifier: '',
+    })
+  }
+  const line = parseGeometry(body.geometry)
+  return {
+    mode: req.mode,
+    destination: { name: req.destinationName, lat: req.to.lat, lon: req.to.lon },
+    distance,
+    duration: tmapTime > 0 ? tmapTime : travelDuration(distance, 'foot'),
+    steps,
     points: line.length >= 2 ? line : steps.map((s) => s.location),
   }
 }

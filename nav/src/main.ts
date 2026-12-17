@@ -1,4 +1,4 @@
-// Even Navi 1.1.2 의 두뇌: 위치 · 목적지 · 경로 · 안경 HUD · 큰 방향 화살표 · 이어폰 안내.
+// Even Navi 1.1.3 의 두뇌: 위치 · 목적지 · 경로 · 안경 HUD · 큰 방향 화살표 · 이어폰 안내.
 //
 //   위치(GPS + MacroDroid 중계)
 //        │ 12초마다 / 걸을 때마다
@@ -26,12 +26,17 @@ import {
   announceText,
   initialProgress,
   mapLinks,
+  footRouteUrl,
   nextStep,
   parseRoute,
+  parseTmapRoute,
   remaining,
   routeUrl,
+  tmapWalkUrl,
   type Route,
   type RouteProgress,
+  type RouteRequest,
+  type RouteSource,
   type TravelMode,
 } from './route'
 import { searchPlaces } from './geocode'
@@ -428,16 +433,71 @@ async function chooseDestination(place: SavedPlace): Promise<void> {
   ui.setStepProgress(route, progress, null)
   const rem = remaining(route, progress, fix, route.mode)
   ui.setLive(rem.distance, rem.duration, false)
-  ui.showSearchNote(`${route.destination.name} · ${route.steps.length - 1}구간`, 'ok')
+  ui.showSearchNote(
+    engineNote ? `${routeSummary(route)} — ${engineNote}` : routeSummary(route),
+    engineNote ? 'error' : 'ok',
+  )
   ui.setStatus('ok', '경로 준비됨 · 톡: 안내 시작')
   void paint(true)
 }
 
+/**
+ * 도보 경로 두 엔진(1.1.3).
+ *
+ *   tmap — 중계 `?action=walk`(키는 서버에만). 한국 길·골목·육교·계단을 안다.
+ *          하루 1,000건을 넘거나, 키가 없거나, 해외라 길을 못 찾으면
+ *   osm  — 무료 도보(OSM routed-foot)로 저절로 넘어간다. 예전 공개 데모 서버
+ *          (router.project-osrm.org)는 차도망이라 1.4km 유턴 우회로를 냈다.
+ *
+ * 차량은 그대로 OSRM 데모 서버(도로망)를 쓴다.
+ */
+let engineNote = ''
+
 async function buildRoute(dest: SavedPlace, from: GeoFix): Promise<Route | null> {
   const req = { mode: settings.mode, from, to: dest, destinationName: dest.name }
+  const source = { mode: settings.mode, to: dest, destinationName: dest.name }
+  engineNote = ''
+  if (settings.mode === 'foot') {
+    if (settings.engine === 'tmap') {
+      const relayed = await tmapRoute(req, source)
+      if (relayed) return relayed
+    }
+    const walking = await getJson(footRouteUrl(req))
+    const parsed = parseRoute(walking, source)
+    if (!parsed && settings.engine === 'tmap' && !engineNote) {
+      engineNote = '무료 도보로도 길을 찾지 못했습니다.'
+    }
+    return parsed
+  }
   const json = await getJson(routeUrl(req))
   if (!json) return null
-  return parseRoute(json, { mode: settings.mode, to: dest, destinationName: dest.name })
+  return parseRoute(json, source)
+}
+
+/** 티맵 보행자 경로 — 중계가 ok:false 면 이유를 engineNote 에 남기고 null. */
+async function tmapRoute(
+  req: RouteRequest,
+  source: RouteSource,
+): Promise<Route | null> {
+  const url = tmapWalkUrl(req, settings.relayUrl)
+  if (!url) {
+    engineNote = '중계 주소가 없어 무료 도보로 안내합니다.'
+    return null
+  }
+  const json = await getJson(url)
+  if (!json) {
+    engineNote = '티맵에 닿지 못해 무료 도보로 안내합니다.'
+    return null
+  }
+  const relayed = parseTmapRoute(json, source)
+  if (!relayed) {
+    const message = (json as { message?: unknown }).message
+    engineNote =
+      typeof message === 'string' && message.trim()
+        ? `${message.trim()} (무료 도보로 안내합니다)`
+        : '티맵이 경로를 주지 않아 무료 도보로 안내합니다.'
+  }
+  return relayed
 }
 
 async function getJson(url: string): Promise<unknown> {
@@ -493,6 +553,13 @@ async function refreshHere(): Promise<GeoFix | null> {
     refreshing = false
     void paint(true)
   }
+}
+
+/** "티파라치 · 7구간 · 티맵 보행자" — 어느 엔진이 만든 길인지 화면에 남긴다. */
+function routeSummary(route: Route): string {
+  const engine =
+    route.mode === 'driving' ? '차량' : settings.engine === 'tmap' && !engineNote ? '티맵 보행자' : '무료 도보'
+  return `${route.destination.name} · ${route.steps.length - 1}구간 · ${engine}`
 }
 
 // ── 안내 시작·중지 ────────────────────────────────────────────────────────
@@ -609,6 +676,14 @@ function applySettings(next: Settings, note?: string): void {
     startMonitor()
   }
   if (before.mode !== settings.mode && destination) void chooseDestination(destination)
+  if (before.engine !== settings.engine && destination) {
+    // 걷던 중에 엔진을 바꾸면 새 엔진으로 다시 계산하고 안내도 이어 간다.
+    const wasWalking = navigating && before.mode === 'foot' && settings.mode === 'foot'
+    const target = destination
+    void chooseDestination(target).then(() => {
+      if (wasWalking && route && !navigating) startGuidance()
+    })
+  }
   void paint(true)
 }
 
