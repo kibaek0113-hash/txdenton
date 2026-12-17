@@ -246,6 +246,14 @@ const RETIRED_CHAT_MODELS = [
   'meta-llama/llama-4-scout-17b-16e-instruct',
 ]
 
+/**
+ * Gemini chat models older builds saved that Gemini has since shut down
+ * (1.5.1). `gemini-2.5-flash` was turned off on 2026-12-01, so a key that never
+ * called it gets a 404 for the name; a saved value that matches one moves to the
+ * current default instead of being asked before every question.
+ */
+const RETIRED_GEMINI_CHAT_MODELS = ['gemini-2.5-flash']
+
 /** The pause 1.0.1 shipped as its default; 1.0.2 shortens it (see DEFAULT_SETTINGS). */
 const LEGACY_SILENCE_MS = 1200
 
@@ -279,6 +287,7 @@ export function parseSettings(raw: string | null | undefined): Settings {
     if (RETIRED_CHAT_MODELS.includes(s.groqChatModel)) s.groqChatModel = GROQ_CHAT_MODEL
     s.deepgramModel = text(obj.deepgramModel) || DEEPGRAM_STT_MODEL
     s.geminiModel = text(obj.geminiModel) || GEMINI_CHAT_MODEL
+    if (RETIRED_GEMINI_CHAT_MODELS.includes(s.geminiModel.toLowerCase())) s.geminiModel = GEMINI_CHAT_MODEL
     if (!['phone', 'glasses', 'browser'].includes(s.micSource)) s.micSource = 'phone'
     // A saved false stays false; anything else means "on", which is a fresh install.
     s.web = s.web !== false

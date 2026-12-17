@@ -92,4 +92,14 @@ describe('intent and the search route', () => {
     expect(wantsLookup('모나리자 누가 그렸어')).toBe(true)
     expect(wantsLookup('안녕')).toBe(false)
   })
+
+  it('searches a school or schedule question instead of guessing (1.5.1)', () => {
+    // A date the model cannot know from memory: the answer is today's calendar.
+    expect(classifyIntent('방학')).toBe('realtime')
+    for (const q of ['언제 방학해', '방학', '개학 언제야', '수강신청 일정', '학사일정 알려 줘', '일정']) {
+      expect(wantsSearch(q), q).toBe(true)
+    }
+    // An ordinary question still stays on plain chat.
+    expect(classifyIntent('고마워')).toBe('chat')
+  })
 })

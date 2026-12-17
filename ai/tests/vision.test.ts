@@ -231,8 +231,9 @@ describe('a retired photo model no longer ends the photo (1.5.0)', () => {
   }
 
   it('walks the whole ladder before giving the photo up', () => {
+    // 1.5.1: chat's default is the Lite, and a Lite name is kept for the end of
+    // the ladder — a photo starts on Flash whatever chat is set to.
     expect(geminiVisionModels(DEFAULT_SETTINGS)).toEqual([
-      'gemini-2.5-flash',
       'gemini-flash-latest',
       'gemini-3.8-flash',
       'gemini-3.5-flash-lite',
@@ -245,7 +246,9 @@ describe('a retired photo model no longer ends the photo (1.5.0)', () => {
       'gemini-3.5-flash-lite',
       'gemini-2.5-flash-lite',
     ])
-    expect(geminiVisionModels({ geminiModel: '  ' })[0]).toBe('gemini-2.5-flash')
+    // A strong name the wearer chose is still asked first.
+    expect(geminiVisionModels({ geminiModel: 'gemini-3.8-flash' })[0]).toBe('gemini-3.8-flash')
+    expect(geminiVisionModels({ geminiModel: '  ' })[0]).toBe('gemini-flash-latest')
   })
 
   it('answers with the first Gemini name this account still has', async () => {
@@ -258,7 +261,6 @@ describe('a retired photo model no longer ends the photo (1.5.0)', () => {
     expect(r.provider).toBe('gemini')
     expect(r.model).toBe('gemini-3.5-flash-lite')
     expect(modelsCalled(urls)).toEqual([
-      'gemini-2.5-flash',
       'gemini-flash-latest',
       'gemini-3.8-flash',
       'gemini-3.5-flash-lite',

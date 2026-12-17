@@ -14,6 +14,18 @@
 // Gemini rate limit falls back to `gemini-2.5-flash-lite` (its own, larger free
 // quota) and then to Groq's own web-search models (`groq/compound`).
 //
+// 1.5.1 moves everyday Gemini chat onto a model that answers in a second or two.
+// `gemini-2.5-flash` was shut down on 2026-12-01 and its endpoint now routes to
+// `gemini-3.5-flash-lite` (Gemini deprecations), so asking for it first spent a
+// refused request before every ordinary question. Chat now starts on
+// `gemini-3.5-flash-lite` with the least thinking it accepts, walks
+// `[model that already answered] → setting → gemini-3.5-flash-lite →
+// gemini-flash-latest → gemini-3.8-flash → gemini-2.5-flash-lite`, and keeps the
+// Google Search tool on the searched route exactly as before. A Gemini 3.8 Flash
+// refuses `thinkingLevel: minimal`, so a refused thinking config is retried with
+// none instead of ending the question — the same shape vision.ts settled on in
+// 1.5.0.
+//
 // The answer is asked for in three plain-text blocks rather than JSON: Groq's
 // server-side JSON validator can reject a perfectly good generation, and a
 // rejected call looks to the wearer like the assistant is broken. Plain text has
@@ -53,12 +65,32 @@ export const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/mod
 export const GROQ_CHAT_MODEL = 'openai/gpt-oss-120b'
 export const GROQ_CHAT_ALT = 'qwen/qwen3-32b'
 export const GROQ_CHAT_FAST = 'openai/gpt-oss-20b'
-export const GEMINI_CHAT_MODEL = 'gemini-2.5-flash'
+/**
+ * Everyday chat (1.5.1). `gemini-2.5-flash` was shut down on 2026-12-01 and the
+ * endpoint now routes to `gemini-3.5-flash-lite`, which is also the fastest of
+ * the live Flash names — it thinks at `minimal` by default, so an ordinary
+ * question is answered in a second or two instead of after the model has
+ * reasoned about it. The strong `gemini-3.8-flash` is kept further down the
+ * ladder, not at the top.
+ */
+export const GEMINI_CHAT_MODEL = 'gemini-3.5-flash-lite'
 export const GEMINI_CHAT_FALLBACK = 'gemini-flash-latest'
 /**
- * The light Gemini model, used when the main one is out of free quota: it has its
- * own (larger) daily allowance, so a 429 on `gemini-2.5-flash` does not have to
- * end the question.
+ * The live Flash names, best last (1.5.1). A name that was shut down answers
+ * nothing (the endpoint may still 404 a key that never called it), so the ladder
+ * cannot stop at the 2.5 pair the way it did before 1.5.0.
+ */
+export const GEMINI_CHAT_CURRENT = ['gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-3.8-flash'] as const
+/**
+ * Names Gemini has shut down. A wearer's saved setting that matches one is moved
+ * to the end of the ladder instead of being asked first, so an upgrade does not
+ * spend a 404 before every question (settings.ts moves it to the new default).
+ */
+export const GEMINI_CHAT_RETIRED = ['gemini-2.5-flash'] as const
+/**
+ * The light Gemini model, used when the main names are out of free quota: it has
+ * its own (larger) daily allowance, so a 429 on the rest of the ladder does not
+ * have to end the question.
  */
 export const GEMINI_CHAT_LITE = 'gemini-2.5-flash-lite'
 /**
@@ -81,7 +113,7 @@ export const GEMINI_SEARCH_TOOL = { google_search: {} } as const
  * first instead of guessed.
  */
 const REAL_TIME_WORDS =
-  /(날씨|기온|강수|강우|비가|비 와|비 오|눈이|눈 오|태풍|미세먼지|초미세먼지|황사|습도|바람|뉴스|속보|실시간|최신|최근|현재|지금|오늘|내일|모레|글피|이번 ?주|다음 ?주|이번 ?달|이번 ?해|환율|환전|주가|증시|코스피|코스닥|시세|비트코인|코인|금리|몇 ?시|개장|마감|경기 ?결과|순위|영업시간|영업 ?중|휴무|문 ?여|문 ?닫|지연|결항|항공편|티켓|예매|선거|발표|출시|weather|forecast|news|today|tomorrow|tonight|right now|latest|current|exchange rate|stock price|open now|opening hours)/i
+  /(날씨|기온|강수|강우|비가|비 와|비 오|눈이|눈 오|태풍|미세먼지|초미세먼지|황사|습도|바람|뉴스|속보|실시간|최신|최근|현재|지금|오늘|내일|모레|글피|이번 ?주|다음 ?주|이번 ?달|이번 ?해|환율|환전|주가|증시|코스피|코스닥|시세|비트코인|코인|금리|몇 ?시|개장|마감|경기 ?결과|순위|영업시간|영업 ?중|휴무|문 ?여|문 ?닫|지연|결항|항공편|티켓|예매|선거|발표|출시|방학|개학|개강|종강|학기|학사|수강신청|공휴일|연휴|시험 ?기간|weather|forecast|news|today|tomorrow|tonight|right now|latest|current|exchange rate|stock price|open now|opening hours)/i
 
 /** True when answering well needs data from today rather than memory. */
 export function looksRealTime(question: string): boolean {
@@ -470,6 +502,8 @@ export function buildGeminiRequest(
   turns: readonly Turn[],
   now: Date = new Date(),
   opts: PromptOptions = {},
+  model = GEMINI_CHAT_MODEL,
+  thinking: Record<string, string | number> | null = geminiChatThinkingConfig(model),
 ): Record<string, unknown> {
   const contents: { role: 'user' | 'model'; parts: { text: string }[] }[] = []
   for (const m of contextMessages(turns)) {
@@ -487,6 +521,8 @@ export function buildGeminiRequest(
     contents,
     generationConfig: { temperature: 0.6, maxOutputTokens: MAX_ANSWER_TOKENS },
   }
+  const generationConfig = body.generationConfig as Record<string, unknown>
+  if (thinking && Object.keys(thinking).length) generationConfig.thinkingConfig = thinking
   if (opts.search) body.tools = [GEMINI_SEARCH_TOOL]
   return body
 }
@@ -831,6 +867,38 @@ function geminiText(json: unknown): string {
   return parts.map((p) => (typeof p?.text === 'string' ? p.text : '')).join('')
 }
 
+/**
+ * How much a chat model may think before it answers (1.5.1). Everyday chat asks
+ * for the least: `gemini-3.5-flash-lite` takes `thinkingLevel: 'minimal'` (its
+ * own default), the older 2.5 Flash takes `thinkingBudget: 0`, and the rest of
+ * the Gemini 3/4 Flash line — which refuses `minimal` — takes `low`.
+ */
+export function geminiChatThinkingConfig(model: string): Record<string, string | number> {
+  const id = String(model || '').toLowerCase()
+  if (id === 'gemini-3.5-flash-lite') return { thinkingLevel: 'minimal' }
+  if (id.includes('gemini-2.5') && !id.includes('pro')) return { thinkingBudget: 0 }
+  if (/gemini/.test(id)) return { thinkingLevel: 'low' }
+  return {}
+}
+
+/**
+ * The thinking configs to try for one chat model, in order: its own, then none
+ * at all. A model that refuses the level (`thinking_level="MINIMAL" is not
+ * available for 3.8 Flash`, `Thought signatures are required`) is asked again
+ * without a thinking config rather than losing the question to one 400.
+ */
+export function geminiChatThinkingAttempts(model: string): (Record<string, string | number> | null)[] {
+  const primary = geminiChatThinkingConfig(model)
+  if (!Object.keys(primary).length) return [null]
+  return [primary, null]
+}
+
+/**
+ * A 400 that names thinking or a thought signature: the model does not take this
+ * thinking config. Retried with the next one (see `geminiChatThinkingAttempts`).
+ */
+const THINKING_REFUSED = /thinking|thought.?signature/i
+
 async function geminiOnce(
   question: string,
   turns: readonly Turn[],
@@ -842,16 +910,26 @@ async function geminiOnce(
 ): Promise<Answer & { searched: boolean }> {
   const search = !!opts.search
   let searched = search
-  let res = await postGemini(question, turns, apiKey, model, fetchFn, now, opts)
-  if (!res.ok && search) {
-    const message = await readError(res)
-    if (!SEARCH_TOOL_REFUSED.test(message)) throw describeGeminiError(res.status, message)
-    // The answer matters more than the search: ask again without the tool.
-    searched = false
-    res = await postGemini(question, turns, apiKey, model, fetchFn, now, { ...opts, search: false })
+  for (const thinking of geminiChatThinkingAttempts(model)) {
+    let res = await postGemini(question, turns, apiKey, model, fetchFn, now, opts, thinking)
+    if (!res.ok) {
+      const message = await readError(res)
+      // The model does not take this thinking level: ask again with the next
+      // config instead of failing the question on one 400.
+      if (res.status === 400 && thinking && THINKING_REFUSED.test(message)) continue
+      if (search && SEARCH_TOOL_REFUSED.test(message)) {
+        // The answer matters more than the search: ask again without the tool.
+        searched = false
+        res = await postGemini(question, turns, apiKey, model, fetchFn, now, { ...opts, search: false }, thinking)
+        if (!res.ok) throw describeGeminiError(res.status, await readError(res))
+      } else {
+        throw describeGeminiError(res.status, message)
+      }
+    }
+    return { ...parseAnswer(geminiText(await res.json().catch(() => ({})))), searched }
   }
-  if (!res.ok) throw describeGeminiError(res.status, await readError(res))
-  return { ...parseAnswer(geminiText(await res.json().catch(() => ({})))), searched }
+  // Every thinking config was refused by this name: another name may take it.
+  throw new AskError('이 Gemini 모델을 쓸 수 없어요. 다른 모델로 다시 해 볼게요.', false, true)
 }
 
 /**
@@ -869,6 +947,7 @@ async function postGemini(
   fetchFn: typeof fetch,
   now: Date,
   opts: PromptOptions = {},
+  thinking: Record<string, string | number> | null = geminiChatThinkingConfig(model),
 ): Promise<Response> {
   return timedFetch(
     fetchFn,
@@ -876,7 +955,7 @@ async function postGemini(
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify(buildGeminiRequest(question, turns, now, opts)),
+      body: JSON.stringify(buildGeminiRequest(question, turns, now, opts, model, thinking)),
     },
   )
 }
@@ -890,26 +969,56 @@ export async function askGemini(
   now: Date = new Date(),
   opts: PromptOptions = {},
 ): Promise<Answer & { model: string; searched: boolean }> {
-  const opts2: PromptOptions = { ...opts }
-  try {
-    const answer = await geminiOnce(question, turns, apiKey, model, fetchFn, now, opts2)
-    if (!answer.headline && !answer.detail) throw new AskError('답변이 비어 있어요. 다시 물어봐 주세요.', false)
-    return { ...answer, model }
-  } catch (e) {
-    if (e instanceof AskError && e.modelMissing && model !== GEMINI_CHAT_FALLBACK) {
-      const answer = await geminiOnce(question, turns, apiKey, GEMINI_CHAT_FALLBACK, fetchFn, now, opts2)
-      if (!answer.headline && !answer.detail) throw new AskError('답변이 비어 있어요. 다시 물어봐 주세요.', false)
-      return { ...answer, model: GEMINI_CHAT_FALLBACK }
+  const models = geminiChatModels(model)
+  let last: unknown
+  for (const name of models) {
+    try {
+      const answer = await geminiOnce(question, turns, apiKey, name, fetchFn, now, { ...opts })
+      if (!answer.headline && !answer.detail) {
+        throw new AskError('답변이 비어 있어요. 다시 한 번 묻어봐 주세요.', false)
+      }
+      // The name further down the ladder is the one this account still has.
+      if (name !== models[0]) learnedGeminiChat = name
+      return { ...answer, model: name }
+    } catch (e) {
+      last = e
+      if (!(e instanceof AskError)) throw e
+      // A missing name and a spent quota are both per model: the next name on
+      // the ladder has its own. A bad key or a blocked region is neither, and
+      // stops here instead of spending the same refusal four more times.
+      if (e.modelMissing || e.rateLimited) continue
+      throw e
     }
-    // Out of quota on one model is not out of quota on the account: the light
-    // model keeps its own, larger free allowance and answers the same question.
-    if (e instanceof AskError && e.rateLimited && model !== GEMINI_CHAT_LITE) {
-      const answer = await geminiOnce(question, turns, apiKey, GEMINI_CHAT_LITE, fetchFn, now, opts2)
-      if (!answer.headline && !answer.detail) throw new AskError('답변이 비어 있어요. 다시 물어봐 주세요.', false)
-      return { ...answer, model: GEMINI_CHAT_LITE }
-    }
-    throw e
   }
+  throw last instanceof AskError ? last : new AskError('답변을 만들지 못했어요.', false)
+}
+
+/**
+ * The model a question already answered with (1.5.1). A shut-down name in the
+ * wearer's saved setting costs only the first question of a session: from then
+ * on the name that did answer is asked first.
+ */
+let learnedGeminiChat = ''
+
+/** For a test that runs more than one session in one process. */
+export function resetGeminiChatModelCache(): void {
+  learnedGeminiChat = ''
+}
+
+/**
+ * The Gemini names to try for one question, in order: the model that already
+ * answered, the wearer's setting, then the live Flash names from the fastest,
+ * and the 2.5 Lite last for its own free allowance (1.5.1). A saved name Gemini
+ * has shut down goes to the end instead of being asked first, so upgrading does
+ * not spend a 404 before every question. Duplicates are dropped, so a setting
+ * that names a fallback does not spend it twice.
+ */
+export function geminiChatModels(model: string): string[] {
+  const chosen = String(model ?? '').trim() || GEMINI_CHAT_MODEL
+  const retired = (m: string) => GEMINI_CHAT_RETIRED.some((r) => r === m.toLowerCase())
+  const live = retired(chosen) ? [] : [chosen]
+  const ladder = [learnedGeminiChat, ...live, ...GEMINI_CHAT_CURRENT, GEMINI_CHAT_LITE, chosen]
+  return ladder.filter((m, i) => !!m && ladder.indexOf(m) === i)
 }
 
 // ── One question in ─────────────────────────────────────────────────────────

@@ -103,6 +103,9 @@ export function dataUrlParts(dataUrl: string): { mimeType: string; data: string 
 export function visionThinkingConfig(model: string): Record<string, string | number> {
   const id = String(model || '').toLowerCase()
   if (id === 'gemini-2.5-flash') return { thinkingLevel: 'minimal' }
+  // 1.5.1: the Lite that chat now defaults to reads a photo at once too, and
+  // `minimal` is its own default level rather than a downgrade of its thinking.
+  if (id === 'gemini-3.5-flash-lite') return { thinkingLevel: 'minimal' }
   if (id.includes('gemini-2.5') && !id.includes('pro')) return { thinkingBudget: 0 }
   if (/gemini-[34](\b|[.\-])|gemini-flash-(latest|lite-latest)/.test(id)) return { thinkingLevel: 'low' }
   return {}
@@ -376,12 +379,20 @@ export function resetVisionModelCache(): void {
 /**
  * The Gemini names to try for one photo, in order: the model that already
  * answered, the wearer's setting, the `-latest` alias, the current Flash pair,
- * then the 2.5 Lite that an existing project may still call. Duplicates are
- * dropped, so a setting that names a fallback does not spend it twice.
+ * then the Lite names and the 2.5 Lite that an existing project may still call.
+ * Duplicates are dropped, so a setting that names a fallback does not spend it
+ * twice.
+ *
+ * 1.5.1: everyday chat now defaults to the Lite, and the saved setting it shares
+ * with photos carries that name over. A Lite name is kept for the end of the
+ * ladder anyway — a menu held at arm's length is read better by the Flash — so a
+ * photo starts on Flash even when chat is set to the Lite.
  */
 export function geminiVisionModels(settings: Pick<Settings, 'geminiModel'>): string[] {
-  const chosen = String(settings?.geminiModel ?? '').trim() || GEMINI_CHAT_MODEL
-  const ladder = [learnedGeminiVision, chosen, GEMINI_VISION_FALLBACK, ...GEMINI_VISION_CURRENT, GEMINI_CHAT_LITE]
+  const chosen = String(settings?.geminiModel ?? '').trim()
+  const names = [learnedGeminiVision, chosen, GEMINI_VISION_FALLBACK, ...GEMINI_VISION_CURRENT, GEMINI_CHAT_LITE]
+  const lite = (m: string) => /lite/i.test(m)
+  const ladder = [...names.filter((m) => !!m && !lite(m)), ...names.filter((m) => !!m && lite(m))]
   return ladder.filter((m, i) => !!m && ladder.indexOf(m) === i)
 }
 

@@ -50,6 +50,19 @@ describe('parseSettings', () => {
     expect(parseSettings(JSON.stringify({ groqChatModel: 'qwen/qwen3-32b' })).groqChatModel).toBe('qwen/qwen3-32b')
   })
 
+  it('moves the shut-down gemini-2.5-flash to the current default (1.5.1)', () => {
+    // Every build before 1.5.1 offered this name as the default, so a saved
+    // setting often names it — and asking it first was a refused request.
+    expect(parseSettings(JSON.stringify({ geminiModel: 'gemini-2.5-flash' })).geminiModel).toBe(
+      DEFAULT_SETTINGS.geminiModel,
+    )
+    expect(DEFAULT_SETTINGS.geminiModel).toBe('gemini-3.5-flash-lite')
+    // A live name the wearer chose is left alone.
+    expect(parseSettings(JSON.stringify({ geminiModel: 'gemini-3.8-flash' })).geminiModel).toBe(
+      'gemini-3.8-flash',
+    )
+  })
+
   it('repairs an unknown engine, mic or model name', () => {
     const s = parseSettings(
       JSON.stringify({

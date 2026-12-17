@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AskError,
+  GEMINI_CHAT_CURRENT,
   GEMINI_CHAT_LITE,
+  GEMINI_CHAT_MODEL,
   GEMINI_SEARCH_TOOL,
   GROQ_CHAT_ALT,
   GROQ_CHAT_MODEL,
@@ -20,11 +22,15 @@ import {
   buildSystemPrompt,
   checkGeminiKey,
   checkGroqKey,
+  geminiChatModels,
+  geminiChatThinkingAttempts,
+  geminiChatThinkingConfig,
   looksLocal,
   looksRealTime,
   narrationFor,
   parseAnswer,
   rankChatModels,
+  resetGeminiChatModelCache,
   resetGroqSearchProbe,
   stampNow,
 } from '../src/ask'
@@ -58,6 +64,12 @@ function bodyOf(init?: RequestInit): Record<string, unknown> {
 
 const NOW = new Date('2026-12-13T03:00:00Z')
 const GOOD = `[요약] 다낭은 지금 선선해요\n[핵심]\n낮에는 27도까지 올라가요\n저녁엔 22도로 떨어져요\n바람이 조금 불어요\n[본문] 요즘 다낭은 낮이 덥고 저녁이 선선해요. 얇은 긴팔을 하나 챙기면 좋아요.`
+
+// 1.5.1 remembers the Gemini name that answered across questions, so every test
+// starts from a fresh session.
+beforeEach(() => {
+  resetGeminiChatModelCache()
+})
 
 describe('the assistant’s voice', () => {
   const prompt = buildSystemPrompt(NOW)
@@ -370,14 +382,16 @@ describe('askGemini', () => {
     expect(a.headline).toBe('다낭은 지금 선선해요')
   })
 
-  it('falls back to gemini-flash-latest when the picked model is gone', async () => {
+  it('moves a shut-down saved name to the end instead of asking it first (1.5.1)', async () => {
     const { fn, calls } = makeFetch((url) => {
       if (url.includes('gemini-2.5-flash')) return json({ error: { message: 'not found' } }, 404)
       return json({ candidates: [{ content: { parts: [{ text: GOOD }] } }] })
     })
     const a = await askGemini('질문', [], 'AIza', 'gemini-2.5-flash', fn, NOW)
-    expect(a.model).toBe('gemini-flash-latest')
-    expect(calls).toHaveLength(2)
+    expect(a.model).toBe(GEMINI_CHAT_MODEL)
+    // One request: the retired name is not spent before the answer.
+    expect(calls).toHaveLength(1)
+    expect(calls[0].url).toContain('gemini-3.5-flash-lite')
   })
 
   it('explains the Vietnam region block', async () => {
@@ -385,6 +399,96 @@ describe('askGemini', () => {
       json({ error: { message: 'User location is not supported for the API use.' } }, 400),
     )
     await expect(askGemini('질문', [], 'AIza', 'gemini-2.5-flash', fn, NOW)).rejects.toThrow(/베트남/)
+  })
+})
+
+describe('fast everyday Gemini chat (1.5.1)', () => {
+  it('asks the fastest live Flash once, with minimal thinking', async () => {
+    const { fn, calls } = makeFetch(() =>
+      json({ candidates: [{ content: { parts: [{ text: GOOD }] } }] }),
+    )
+    const a = await askGemini('질문', [], 'AIza', GEMINI_CHAT_MODEL, fn, NOW)
+    // The name the shut-down 2.5 Flash now routes to, so no 404 comes first.
+    expect(GEMINI_CHAT_MODEL).toBe('gemini-3.5-flash-lite')
+    expect(a.model).toBe('gemini-3.5-flash-lite')
+    expect(calls).toHaveLength(1)
+    const cfg = bodyOf(calls[0].init).generationConfig as { thinkingConfig?: unknown }
+    expect(cfg.thinkingConfig).toEqual({ thinkingLevel: 'minimal' })
+  })
+
+  it('keeps the ladder fast first and the strong Flash last', () => {
+    expect(GEMINI_CHAT_CURRENT).toEqual([
+      'gemini-3.5-flash-lite',
+      'gemini-flash-latest',
+      'gemini-3.8-flash',
+    ])
+    expect(geminiChatModels(GEMINI_CHAT_MODEL)).toEqual([
+      'gemini-3.5-flash-lite',
+      'gemini-flash-latest',
+      'gemini-3.8-flash',
+      GEMINI_CHAT_LITE,
+    ])
+    // A wearer's own strong pick is asked first, the rest of the ladder after it.
+    expect(geminiChatModels('gemini-3.8-flash')[0]).toBe('gemini-3.8-flash')
+    expect(geminiChatModels('')).toEqual(geminiChatModels(GEMINI_CHAT_MODEL))
+  })
+
+  it('never sends minimal thinking to a model that refuses it', () => {
+    expect(geminiChatThinkingConfig('gemini-3.5-flash-lite')).toEqual({ thinkingLevel: 'minimal' })
+    // 3.8 Flash answers 400 to `minimal`, so its lowest usable level is `low`.
+    expect(geminiChatThinkingConfig('gemini-3.8-flash')).toEqual({ thinkingLevel: 'low' })
+    expect(geminiChatThinkingConfig('gemini-flash-latest')).toEqual({ thinkingLevel: 'low' })
+    expect(geminiChatThinkingConfig('gemini-2.5-flash-lite')).toEqual({ thinkingBudget: 0 })
+    expect(geminiChatThinkingAttempts('gemini-3.5-flash-lite')).toEqual([{ thinkingLevel: 'minimal' }, null])
+    expect(geminiChatThinkingAttempts('unknown-model')).toEqual([null])
+  })
+
+  it('asks again without the thinking config when the model refuses it', async () => {
+    const { fn, calls } = makeFetch((_url, init) => {
+      const cfg = bodyOf(init).generationConfig as { thinkingConfig?: unknown }
+      return cfg?.thinkingConfig
+        ? json({ error: { message: 'Thinking level is unsupported: MINIMAL' } }, 400)
+        : json({ candidates: [{ content: { parts: [{ text: GOOD }] } }] })
+    })
+    const a = await askGemini('질문', [], 'AIza', 'gemini-3.8-flash', fn, NOW)
+    expect(a.model).toBe('gemini-3.8-flash')
+    expect(calls).toHaveLength(2)
+    expect((bodyOf(calls[1].init).generationConfig as { thinkingConfig?: unknown }).thinkingConfig).toBeUndefined()
+  })
+
+  it('keeps search grounding on the searched route (1.5.1)', async () => {
+    const { fn, calls } = makeFetch(() =>
+      json({ candidates: [{ content: { parts: [{ text: GOOD }] } }] }),
+    )
+    const a = await askGemini('오늘 뉴스', [], 'AIza', GEMINI_CHAT_MODEL, fn, NOW, { search: true })
+    expect(a.searched).toBe(true)
+    expect(bodyOf(calls[0].init).tools).toEqual([GEMINI_SEARCH_TOOL])
+    expect((bodyOf(calls[0].init).generationConfig as { thinkingConfig?: unknown }).thinkingConfig).toEqual({
+      thinkingLevel: 'minimal',
+    })
+  })
+
+  it('remembers the name that answered and asks it first next time', async () => {
+    const urls: string[] = []
+    const { fn } = makeFetch((url) => {
+      urls.push(String(url))
+      return url.includes('gemini-3.5-flash-lite')
+        ? json({ error: { message: 'not found' } }, 404)
+        : json({ candidates: [{ content: { parts: [{ text: GOOD }] } }] })
+    })
+    const first = await askGemini('질문', [], 'AIza', GEMINI_CHAT_MODEL, fn, NOW)
+    expect(first.model).toBe('gemini-flash-latest')
+    expect(urls).toHaveLength(2)
+    urls.length = 0
+    const second = await askGemini('두 번째', [], 'AIza', GEMINI_CHAT_MODEL, fn, NOW)
+    expect(second.model).toBe('gemini-flash-latest')
+    expect(urls).toHaveLength(1)
+  })
+
+  it('stops at a wrong key instead of walking the ladder', async () => {
+    const { fn, calls } = makeFetch(() => json({ error: { message: 'API key not valid' } }, 401))
+    await expect(askGemini('질문', [], 'bad', GEMINI_CHAT_MODEL, fn, NOW)).rejects.toMatchObject({ fatal: true })
+    expect(calls).toHaveLength(1)
   })
 })
 
@@ -776,12 +880,14 @@ describe('out of Gemini quota (1.0.4)', () => {
         ? json({ candidates: [{ content: { parts: [{ text: GOOD }] } }] })
         : json({ error: { message: 'You exceeded your current quota' } }, 429),
     )
-    const a = await askGemini('오늘 뉴스 알려 줘', [], 'AIza', 'gemini-2.5-flash', fn, NOW, {
+    const a = await askGemini('오늘 뉴스 알려 줘', [], 'AIza', GEMINI_CHAT_MODEL, fn, NOW, {
       search: true,
     })
     expect(a.model).toBe(GEMINI_CHAT_LITE)
     expect(a.searched).toBe(true)
-    expect(calls.map((c) => c.url.includes('flash-lite'))).toEqual([false, true])
+    // Every live name was out of quota before the 2.5 Lite answered (1.5.1).
+    expect(calls).toHaveLength(4)
+    expect(calls.map((c) => c.url.includes('flash-lite'))).toEqual([true, false, false, true])
   })
 
   it('reports the quota when the light model is out too', async () => {

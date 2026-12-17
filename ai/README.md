@@ -1,4 +1,4 @@
-# Even AI Voice · 올인원 비서 (1.5.0)
+# Even AI Voice · 올인원 비서 (1.5.1)
 
 이븐 리얼리티즈 G2 안경과 Even R1 링을 위한 **올인원 비서**예요. 안경 다리(또는 링)를 톡 누르고 말하면
 안경 렌즈에는 짧은 답이, 이어폰에는 말하듯 읽어 주는 답이 나옵니다. 폰 화면에는 **여섯 개의 탭**이 있고,
@@ -208,6 +208,8 @@
 - **1.5.0 — Gemini 이름 사다리**: `[지난 사진에 답한 모델] → 설정의 모델 → gemini-flash-latest →
   gemini-3.8-flash → gemini-3.5-flash-lite → gemini-2.5-flash-lite`를 차례로 시도합니다(중복은 한 번만).
   하나가 404·“모델 없음”이어도 다음 이름으로 넘어가므로, 이름 하나가 종료됐다고 사진이 실패하지 않습니다.
+  **1.5.1**: 답변용 기본 모델이 Lite로 바뀌었지만, 사진은 더 잘 읽는 Flash를 먼저 씁니다 — Lite 이름은
+  사다리 맨 끝으로 밀렸습니다(`gemini-flash-latest → gemini-3.8-flash → gemini-3.5-flash-lite → gemini-2.5-flash-lite`).
 - **1.5.0 — 계정에 물어보기**: 그 이름이 전부 거절되면 `GET /v1beta/models?pageSize=1000`으로 그 키가 실제로
   쓸 수 있는 모델 목록을 받아, `generateContent`가 되는 **가장 최신 Flash**를 골라 한 번 더 시도합니다
   (`pickGeminiVisionModel`·`discoverGeminiVision`). 이 앱이 모르는 새 모델도 그대로 찾습니다.
@@ -586,7 +588,8 @@ https://txdenton.vercel.app/api/relay?action=location&token=<이 기기의 토�
 - 안경 렌즈에는 **한 줄 요약 + 3~5개의 짧은 핵심 줄**만. 폰과 이어폰에는 **2~4문장의 말하듯 한 설명**.
 - 인터넷·실시간 데이터는 모델에 없다 보니, 날씨는 **무료 Open-Meteo**에서 바로 찾아 답합니다(1.0.4, 키·한도 없음).
   뉴스·환율·영업시간은 Gemini 키가 있으면 구글 검색으로 찾고, Gemini가 `429`(무료 한도)나 베트남 지역
-  차단에 걸리면 **`gemini-2.5-flash-lite`** → **Groq 검색 모델(`groq/compound`)** 순서로 이어받습니다.
+  차단에 걸리면 **사다리의 다음 Gemini 이름**(`gemini-flash-latest` → `gemini-3.8-flash` → `gemini-2.5-flash-lite`) →
+  **Groq 검색 모델(`groq/compound`)** 순서로 이어받습니다.
 
 ## 목소리 인식 (Speech-to-Text)
 
@@ -626,8 +629,10 @@ https://txdenton.vercel.app/api/relay?action=location&token=<이 기기의 토�
 - **Groq** — 기본 `openai/gpt-oss-120b`, 다음 `qwen/qwen3-32b`. 이 모델을 못 쓰는 계정이면
   `GET /openai/v1/models`로 그 키가 쓸 수 있는 답변 모델을 찾아 다시 시도합니다.
   (Llama 4는 Groq에서 은퇴했고, Llama 3 모델은 이 앱이 쓰지 않습니다.)
-- **Gemini** — `gemini-2.5-flash`, 안 되면 `gemini-flash-latest`. 무료 한도(`429`)에 걸리면 별도
-  한도를 쓰는 `gemini-2.5-flash-lite`로 한 번 더 시도합니다. 베트남에서는 “User location is not
+- **Gemini** — `gemini-3.5-flash-lite`(1.5.1 — `gemini-2.5-flash`가 2026-12-01 종료되어 그 요청이 이 이름으로
+  라우팅된다). 안 되면 `gemini-flash-latest` → `gemini-3.8-flash` → `gemini-2.5-flash-lite`. 무료 한도(`429`)에
+  걸리면 다음 이름으로 넘어가고(한도는 모델마다 따로), 답한 이름은 세션 동안 기억해 다음 질문부터 먼저 부릅니다.
+  평소 대화는 추론을 최소(`thinkingLevel: minimal`)로 보내 1~2초 안에 답합니다. 베트남에서는 “User location is not
   supported”로 막힐 수 있어 예비용입니다.
 - **Gemini Live** — `gemini-live-1` (1.1.4, 1.4.9에서 `gemini-4-live`에서 전환). 실시간 음성 모드에서만 쓰고, 위의 두 엔진과 달리
   녹음을 글자로 바꾸지 않고 소리를 그대로 보냅니다. 한도·오류 시 위의 Groq/Gemini 경로로 이어집니다.
@@ -660,10 +665,11 @@ https://txdenton.vercel.app/api/relay?action=location&token=<이 기기의 토�
 ### 실시간 검색 (Gemini Google 검색 · Groq 검색 · 1.0.4)
 
 - Gemini 키가 있으면 **실시간 검색**이 기본으로 켜집니다. 뉴스·환율·주가·영업시간·터켓처럼
-  “지금 바뀌는 것”을 물으면 **Gemini `gemini-2.5-flash`에 `tools: [{ google_search: {} }]`** 를 붙여
+  “지금 바뀌는 것”을 물으면 **Gemini `gemini-3.5-flash-lite`에 `tools: [{ google_search: {} }]`** 를 붙여
   보내고, 모델이 구글에서 찾은 결과로 답합니다. 답 오른쪽에 “웹 검색”이 표시돼요.
-- Gemini가 **무료 한도(`429`)** 에 걸리면 같은 질문을 **`gemini-2.5-flash-lite`**(한도가 따로, 더 넉넉함)로
-  한 번 더 보냅니다. 그것도 막히면 **Groq의 검색 모델 `groq/compound-mini` → `groq/compound`** 가
+- Gemini가 **무료 한도(`429`)** 에 걸리면 같은 질문을 사다리의 다음 이름(`gemini-flash-latest` →
+  `gemini-3.8-flash` → `gemini-2.5-flash-lite`, 한도가 따로, 더 넉넉함)으로 보냅니다. 그것도 막히면
+  **Groq의 검색 모델 `groq/compound-mini` → `groq/compound`** 가
   웹을 찾아 답하고, 계정이 그 모델을 안 주면 조용히 일반 Groq 답변으로 넘어갑니다(한 번 확인한 뒤로는
   다시 시도하지 않습니다).
 - 그외 잡담·설명은 그대로 **Groq**이 답합니다(빠르고 무료).
@@ -783,6 +789,34 @@ Even 앱 웹뷰에는 음성 엔진이 없으므로, 답변 본문을 MacroDroid
   남깁니다). 줄을 중간에서 자르지는 않습니다. 설정의 체크박스 아래에 `고른 것 = 11줄 · 카드는 8줄까지`처럼 적히고,
   넘치면 빨간 글씨로 몇 줄이 빠지는지 알려 줍니다.
 - **시각은 1분마다** 바뀝니다. 시세 갱신(2분 30초)과 별개로 분이 바뀌면 왼쪽 칸만 다시 씁니다.
+
+## 1.5.1에서 바뀐 것 (요약)
+
+1. **기본 답변 모델 교체** — `src/ask.ts`의 `GEMINI_CHAT_MODEL`을 `gemini-2.5-flash` → `gemini-3.5-flash-lite`로
+   바꿗습니다. 2.5 Flash는 **2026-12-01 종료**되어 요청이 이 이름으로 라우팅되므로, 예전에는 평범한 질문마다
+   404(거절) 한 번을 먼저 지불했습니다.
+2. **답변 모델 사다리** — `[이번 세션에 답한 모델] → 설정의 모델 → gemini-3.5-flash-lite →
+   gemini-flash-latest → gemini-3.8-flash → gemini-2.5-flash-lite`(중복 제거, `geminiChatModels`). 모델 이름이
+   없거나(`404`) 무료 한도가 차면 다음 이름으로 넘어가고, 키가 틀리거나 지역이 막혔으면 바로 멈춥니다.
+   Gemini가 종료한 이름(`GEMINI_CHAT_RETIRED`)이 설정에 저장되어 있으면 사다리 맨 끝으로 밀어, 업그레이드
+   직후에도 404를 지불하지 않습니다.
+3. **추론 최소** — 평소 대화는 `thinkingConfig`로 가장 짧게 생각합니다: `gemini-3.5-flash-lite`는
+   `thinkingLevel: 'minimal'`(자기 기본값), 2.5 Flash는 `thinkingBudget: 0`, Gemini 3.8 Flash처럼
+   `minimal`을 거부하는 모델은 `thinkingLevel: 'low'`. 모델이 그 설정을 400으로 거부하면 **thinkingConfig 없이**
+   한 번 더 보내므로, 설정 하나 때문에 질문을 잃지 않습니다(`geminiChatThinkingConfig`·`geminiChatThinkingAttempts`).
+4. **검색은 그대로** — `search: true`인 질문에는 예전처럼 `tools: [{ google_search: {} }]`가 붙습니다. 검색
+   도구를 거부하는 모델이면 도구를 빼고 한 번 더 보내는 1.0.4의 길도 그대로입니다.
+5. **학사 일정 질문** — `REAL_TIME_WORDS`에 `방학·개학·개강·종강·학기·학사·수강신청·공휴일·연휴·시험기간`을 더해,
+   "언제 방학해"·"방학"·"일정" 같은 질문도 `auto`에서 검색 라우트로 갑니다(`classifyIntent`).
+6. **저장된 설정 이동** — `src/settings.ts`가 저장된 `gemini-2.5-flash`를 새 기본값으로 바꿉니다
+   (1.0.x의 `llama-3.3` 처리와 같은 방식).
+7. **사진은 Flash를 먼저** — 답변 기본값이 Lite가 되면서 사진 해설까지 Lite로 시작하지 않도록,
+   `src/vision.ts`의 사다리에서 Lite 이름을 맨 끝으로 밀었습니다(`gemini-flash-latest → gemini-3.8-flash →
+   gemini-3.5-flash-lite → gemini-2.5-flash-lite`). 3.5 Flash-Lite의 사진 추론도 `minimal`로 바로 답합니다.
+8. **버전** — `package.json`·`app.json`·화면 배지 `1.5.1`, `.ehpk` 다시 팩(`even-ai-voice.ehpk?v=151`).
+9. **테스트** — 49개 파일 **854개** 통과(신규 9: Lite 기본값과 요청 한 번·minimal 추론, 사다리 순서와 종료 이름
+   밀어내기, 모델별 thinking 설정과 거부 시 재시도, 검색+minimal 동시, 답한 모델 기억, 틀린 키에서 사다리 중지,
+   방학·일정 질문의 검색 라우트, 저장된 2.5 Flash 이동).
 
 ## 1.5.0에서 바뀐 것 (요약)
 
