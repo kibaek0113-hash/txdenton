@@ -4,9 +4,11 @@ import {
   isCategoryQuery,
   mergePlaces,
   nominatimUrl,
-  photonUrl,
   parseNominatim,
   parsePhoton,
+  parseRelayPlaces,
+  placeUrl,
+  photonUrl,
   relevance,
   resetNominatimClock,
   searchPlaces,
@@ -14,6 +16,9 @@ import {
 } from '../src/geocode'
 
 const CENTER = { lat: 16.0544, lon: 108.2472 }
+/** 광주 치평동 — "티파라치" 카페가 있는 동네. */
+const CENTER_KR = { lat: 35.1498, lon: 126.8427 }
+const RELAY = 'https://relay.example/api/relay'
 
 const PHOTON = {
   type: 'FeatureCollection',
@@ -66,6 +71,33 @@ const NOMINATIM = [
     address: { amenity: '벤타인 시장' },
   },
 ]
+
+const KAKAO_REPLY = {
+  ok: true,
+  query: '티파라치',
+  count: 2,
+  places: [
+    {
+      name: '티파라치',
+      address: '전남광주통합특별시 서구 마륵로 116',
+      roadAddress: '전남광주통합특별시 서구 마륵로 116',
+      jibunAddress: '전남광주통합특별시 서구 치평동 1306-10 1층',
+      lat: 35.1461521,
+      lon: 126.8441097,
+      kind: '커피전문점',
+      distance: 425,
+      source: 'kakao',
+    },
+    {
+      name: '티파라치 운암점',
+      address: '전남광주통합특별시 북구 동운로213번길 32',
+      lat: 35.1757981,
+      lon: 126.8737943,
+      kind: '카페',
+      source: 'kakao',
+    },
+  ],
+}
 
 describe('expandQuery — 한국어를 현지 말로', () => {
   it('낱말을 바꿔 본다', () => {
@@ -155,6 +187,52 @@ describe('parseNominatim', () => {
   })
 })
 
+describe('placeUrl / parseRelayPlaces — 국내 상호(중계·카카오맵)', () => {
+  const KAKAO = KAKAO_REPLY
+
+  it('중계 주소에 action=place·q·좌표를 붙인다', () => {
+    const url = placeUrl(RELAY, '티파라치', CENTER_KR)
+    expect(url.startsWith(`${RELAY}?`)).toBe(true)
+    expect(url).toContain('action=place')
+    expect(url).toContain(`q=${encodeURIComponent('티파라치')}`.replace(/%20/g, '+').slice(0, 8))
+    expect(url).toContain('lat=35.14980')
+    expect(url).toContain('lon=126.84270')
+    expect(url).toContain('limit=10')
+  })
+
+  it('중계 주소가 없거나 질의가 비면 부르지 않는다', () => {
+    expect(placeUrl('', '티파라치')).toBe('')
+    expect(placeUrl(RELAY, '  ')).toBe('')
+    expect(placeUrl('not a url', '티파라치')).toBe('')
+  })
+
+  it('위치가 없으면 좌표 없이 부른다', () => {
+    const url = placeUrl(RELAY, '티파라치')
+    expect(url).not.toContain('lat=')
+    expect(url).not.toContain('lon=')
+  })
+
+  it('카카오맵 답에서 이름·도로명 주소·좌표·업종을 읽는다', () => {
+    const places = parseRelayPlaces(KAKAO)
+    expect(places).toHaveLength(2)
+    expect(places[0]).toMatchObject({
+      name: '티파라치',
+      address: '전남광주통합특별시 서구 마륵로 116',
+      lat: 35.1461521,
+      lon: 126.8441097,
+      kind: '커피전문점',
+      source: 'kakao',
+    })
+  })
+
+  it('좌표가 없는 줄과 빈 답은 버린다', () => {
+    expect(parseRelayPlaces({ places: [{ name: 'x' }, ...KAKAO.places] })).toHaveLength(2)
+    expect(parseRelayPlaces(null)).toEqual([])
+    expect(parseRelayPlaces({ places: 'nope' })).toEqual([])
+    expect(parseRelayPlaces({ ok: false })).toEqual([])
+  })
+})
+
 describe('relevance / isCategoryQuery — 줄 세우기', () => {
   const HAN: Place = { name: 'Chợ Hàn', address: '', lat: 16.0684, lon: 108.2243, kind: 'marketplace', source: 'photon' }
   const OTHER: Place = { name: 'Chợ Bắc Mỹ An', address: '', lat: 16.05, lon: 108.24, kind: 'marketplace', source: 'photon' }
@@ -170,6 +248,12 @@ describe('relevance / isCategoryQuery — 줄 세우기', () => {
     expect(relevance(OTHER, ['Chợ Hàn'])).toBeGreaterThan(0)
     expect(relevance(OTHER, ['Chợ Hàn'])).toBeLessThan(60)
     expect(relevance(HAN, ['카페'])).toBe(0)
+  })
+
+  it('한글 이름도 똑같이 맞춘다', () => {
+    expect(relevance({ name: '티파라치' }, ['티파라치'])).toBe(100)
+    expect(relevance({ name: '티파라치 운암점' }, ['티파라치'])).toBe(80)
+    expect(relevance({ name: '동네카페' }, ['티파라치'])).toBe(0)
   })
 
   it('분류 한 낟말은 거리 순서로 고른다', () => {
@@ -212,6 +296,17 @@ describe('mergePlaces', () => {
     const merged = mergePlaces([[far]], CENTER)
     expect(merged).toHaveLength(1)
     expect(merged[0].name).toBe('벤타인 시장')
+  })
+
+  it('이름이 거의 같은 곳은 120km 밖이어도 남긴다', () => {
+    const near: Place = { name: '동네카페', address: '', lat: 35.15, lon: 126.843, kind: 'cafe', source: 'kakao' }
+    const farName: Place = { name: '티파라치', address: '', lat: 37.5, lon: 127.0, kind: '카페', source: 'kakao' }
+    const kept = mergePlaces([[near], [farName]], CENTER_KR, 12, { queries: ['티파라치'] })
+    expect(kept.map((p) => p.name)).toContain('티파라치')
+    expect(kept[0].name).toBe('티파라치')
+    // 이름이 안 맞는 먼 곳은 그대로 버린다.
+    const dropped = mergePlaces([[near], [{ ...farName, name: '아무개' }]], CENTER_KR, 12, { queries: ['티파라치'] })
+    expect(dropped.map((p) => p.name)).toEqual(['동네카페'])
   })
 
   it('최대 개수를 지킨다', () => {
@@ -278,10 +373,75 @@ describe('searchPlaces', () => {
     expect(res.message).toContain('닿지 못했습니다')
   })
 
-  it('결과가 없으면 한국어면 현지 이름으로 넣어 보라고 한다', async () => {
+  it('결과가 없으면 한국어면 도로명 주소·건물명·영문 이름으로 넣어 보라고 한다', async () => {
     const f = fakeFetch({ 'photon.komoot.io': { features: [] }, 'nominatim.openstreetmap.org': [] })
     const res = await searchPlaces('없는가게', { fetchImpl: f, sleep: async () => {} })
-    expect(res.message).toContain('베트남 현지 이름')
+    expect(res.message).toContain('도로명 주소나 건물명, 영문 이름')
+    expect(res.message).not.toContain('베트남')
+  })
+
+  it('국내 상호는 중계(카카오) 결과를 먼저 보여 준다', async () => {
+    const calls: string[] = []
+    const f = fakeFetch(
+      {
+        'relay.example': KAKAO_REPLY,
+        'photon.komoot.io': { features: [] },
+        'nominatim.openstreetmap.org': [],
+      },
+      calls,
+    )
+    const res = await searchPlaces('티파라치', {
+      center: CENTER_KR,
+      relayUrl: RELAY,
+      fetchImpl: f,
+      sleep: async () => {},
+    })
+    expect(res.relay).toBe(true)
+    expect(res.places[0].name).toBe('티파라치')
+    expect(res.places[0].source).toBe('kakao')
+    expect(res.places[0].address).toContain('마륵로 116')
+    const relayCall = calls.find((c) => c.includes('relay.example'))
+    expect(relayCall).toBeTruthy()
+    expect(relayCall).toContain('action=place')
+    expect(relayCall).toContain('lat=35.14980')
+    // 해외 검색(카카오가 비어 있는 경우)은 그대로 Photon·Nominatim 이 답한다.
+    expect(res.message).toBeUndefined()
+  })
+
+  it('중계가 죽어도 Photon·Nominatim 결과로 답한다', async () => {
+    const f = fakeFetch({ 'photon.komoot.io': PHOTON, 'nominatim.openstreetmap.org': NOMINATIM })
+    const res = await searchPlaces('Chợ Hàn', {
+      center: CENTER,
+      relayUrl: RELAY,
+      fetchImpl: f,
+      sleep: async () => {},
+    })
+    expect(res.relay).toBe(false)
+    expect(res.places[0].name).toBe('Chợ Hàn')
+  })
+
+  it('옛 중계(place 액션 없음)면 relay:false 로 두고 계속 간다', async () => {
+    const f = fakeFetch({
+      'relay.example': { ok: false, error: 'unknown_action' },
+      'photon.komoot.io': PHOTON,
+      'nominatim.openstreetmap.org': NOMINATIM,
+    })
+    const res = await searchPlaces('Chợ Hàn', {
+      center: CENTER,
+      relayUrl: RELAY,
+      fetchImpl: f,
+      sleep: async () => {},
+    })
+    expect(res.relay).toBe(false)
+    expect(res.places[0].name).toBe('Chợ Hàn')
+  })
+
+  it('중계 주소를 비우면 국내 상호를 부르지 않는다', async () => {
+    const calls: string[] = []
+    const f = fakeFetch({ 'photon.komoot.io': { features: [] }, 'nominatim.openstreetmap.org': [] }, calls)
+    const res = await searchPlaces('티파라치', { relayUrl: '', fetchImpl: f, sleep: async () => {} })
+    expect(res.relay).toBe(false)
+    expect(calls.some((c) => c.includes('action=place'))).toBe(false)
   })
 
   it('빈 질의는 서버를 부르지 않는다', async () => {

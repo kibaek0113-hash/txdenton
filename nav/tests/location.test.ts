@@ -303,6 +303,9 @@ describe('LocationMonitor — MacroDroid 위치 폴백', () => {
       relayUrl: RELAY,
       token: TOKEN,
       geolocation: null,
+      // relayBody 의 updatedAt 바로 뒤 — 실제 시계로 두면 그 날짜가 하루를 넘겨
+      // "오래된 좌표"로 버려져 이 테스트가 하루 만에 깨진다.
+      now: () => Date.parse('2026-12-15T22:00:05Z'),
       fetchImpl: () =>
         new Promise<Response>((resolve) => {
           answer = resolve

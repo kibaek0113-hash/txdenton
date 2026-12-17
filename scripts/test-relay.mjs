@@ -1994,6 +1994,160 @@ async function testTransitLocal(base, transit) {
   });
 }
 
+/* --------------------------------------------------- fake Kakao place upstream */
+
+function startMockPlace() {
+  const hits = [];
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url || '/', 'http://place.local');
+    const q = url.searchParams.get('q') || '';
+    hits.push(q);
+    const send = (payload, status = 200) => {
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(payload));
+    };
+    if (q === '티파라치') {
+      send({
+        place_totalcount: 2,
+        place: [
+          {
+            confirmid: '21534333',
+            name: '티파라치',
+            lat: 35.14615209,
+            lon: 126.84410966,
+            address: '전남광주통합특별시 서구 치평동 1306-10 1층',
+            new_address: '전남광주통합특별시 서구 마륵로 116',
+            last_cate_name: '커피전문점',
+            cate_name_depth1: '음식점',
+            cate_name_depth2: '카페',
+            cate_name_depth3: '커피전문점',
+            tel: '',
+          },
+          {
+            confirmid: '27543553',
+            name: '티파라치 운암점',
+            lat: 35.17579808,
+            lon: 126.87379425,
+            address: '전남광주통합특별시 북구 운암동 860',
+            new_address: '전남광주통합특별시 북구 동운로213번길 32',
+            last_cate_name: '카페',
+            tel: '062-529-5720',
+          },
+          // 좌표가 없는 줄은 버려야 한다.
+          { name: '좌표없음', last_cate_name: '카페' },
+        ],
+        address: [
+          {
+            docid: 'N413730349',
+            addr: '전남광주통합특별시 서구 마륵로 116',
+            lat: 35.146150285812,
+            lon: 126.844108233988,
+          },
+        ],
+      });
+      return;
+    }
+    if (q === '마륵로 116') {
+      send({
+        place: [],
+        address: [{ addr: '전남광주통합특별시 서구 마륵로 116', lat: 35.14615, lon: 126.84411 }],
+      });
+      return;
+    }
+    if (q === '없는가게') {
+      send({ place: [], address: [] });
+      return;
+    }
+    if (q === '망가진') {
+      send({ error: 'boom' }, 500);
+      return;
+    }
+    send({ place: [], address: [] });
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () =>
+      resolve({ server, hits, url: `http://127.0.0.1:${server.address().port}` }),
+    );
+  });
+}
+
+/* --------------------------------------------------- 🏪 국내 상호(카카오맵) */
+
+async function testPlaceLocal(base, place) {
+  console.log('\n[7] ?action=place (가짜 카카오맵 검색)');
+  const placeHits = () => place.hits.length;
+  const search = (q, extra = '') => `?action=place&q=${encodeURIComponent(q)}${extra}`;
+
+  await check('q=티파라치 → 이름·도로명 주소·좌표·업종', async () => {
+    const r = await call(base, search('티파라치', '&lat=35.1498&lon=126.8427'));
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.headers.get('x-relay-place'), 'miss');
+    const first = r.json.places[0];
+    assert.equal(first.name, '티파라치');
+    assert.equal(first.roadAddress, '전남광주통합특별시 서구 마륵로 116');
+    assert.equal(first.address, '전남광주통합특별시 서구 마륵로 116');
+    assert.match(first.jibunAddress, /치평동 1306-10/);
+    assert.equal(first.kind, '커피전문점');
+    assert.equal(first.lat, 35.1461521);
+    assert.equal(first.lon, 126.8441097);
+    assert.ok(first.distance > 300 && first.distance < 600, String(first.distance));
+    assert.equal(r.json.places.length, 2, '좌표 없는 줄은 빠지고, 같은 주소의 address 줄은 겹쳐서 하나');
+    assert.equal(r.json.places[1].tel, '062-529-5720');
+    return `${first.name} ${first.distance}m`;
+  });
+
+  await check('같은 검색은 10분 캐시로 답한다(카카오는 한 번만)', async () => {
+    const url = search('티파라치', '&lat=35.1498&lon=126.8427');
+    const before = placeHits();
+    const again = await call(base, url);
+    assert.equal(again.status, 200, again.text);
+    assert.equal(again.json.cached, true);
+    assert.equal(again.headers.get('x-relay-place'), 'hit');
+    assert.equal(placeHits(), before, '캐시가 살아 있으면 원천을 다시 부르지 않는다');
+    const fresh = await call(base, search('티파라치', '&lat=35.1498&lon=126.8427&nocache=1'));
+    assert.equal(fresh.json.cached, false);
+    assert.equal(placeHits(), before + 1);
+    return '캐시 적중 + nocache 1회 호출';
+  });
+
+  await check('가게가 없으면 실패가 아니라 빈 목록(200)', async () => {
+    const r = await call(base, search('없는가게', '&lat=35.1498&lon=126.8427'));
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.ok, true);
+    assert.equal(r.json.count, 0);
+    assert.deepEqual(r.json.places, []);
+  });
+
+  await check('주소만 걸린 질의는 kind=주소로 돌려준다', async () => {
+    const r = await call(base, search('마륵로 116', '&lat=35.1498&lon=126.8427'));
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.places[0].kind, '주소');
+    assert.match(r.json.places[0].address, /마륵로 116/);
+    return r.json.places[0].name;
+  });
+
+  await check('카카오가 죽으면 502 place_unavailable', async () => {
+    const r = await call(base, search('망가진'));
+    assert.equal(r.status, 502, r.text);
+    assert.equal(r.json.error, 'place_unavailable');
+  });
+
+  await check('q 가 없으면 400, POST 는 405 (token 은 필요 없다)', async () => {
+    const none = await call(base, '?action=place');
+    assert.equal(none.status, 400);
+    assert.equal(none.json.error, 'missing_query');
+    const post = await call(base, search('티파라치'), { method: 'POST' });
+    assert.equal(post.status, 405);
+  });
+
+  await check('health 가 place 가 있다는 값을 알려 준다', async () => {
+    const r = await call(base, '?action=health');
+    assert.equal(r.status, 200);
+    assert.equal(r.json.limits.placeTtlSeconds, 600);
+    assert.equal(r.json.limits.placeMaxLimit, 20);
+  });
+}
+
 /* -------------------------------------------------------------------- run */
 
 const relay = await startRelay();
@@ -2002,6 +2156,7 @@ const mock = await startMockKv();
 const upstream = await startMockUpstream();
 const news = await startMockNews();
 const transit = await startMockTransit();
+const place = await startMockPlace();
 // 시세 테스트는 이 스크립트가 띄운 가짜 Yahoo/환율 서버만 본다.
 process.env.TXDENTON_YAHOO_BASE = upstream.url;
 process.env.TXDENTON_FX_BASE = upstream.url;
@@ -2014,6 +2169,8 @@ process.env.TXDENTON_TRANSIT_SEOUL_BASE = `${transit.url}/seoul`;
 process.env.TXDENTON_TRANSIT_TAGO_BASE = `${transit.url}/tago`;
 process.env.TXDENTON_TRANSIT_SUBWAY_BASE = `${transit.url}/subway`;
 process.env.TXDENTON_TRANSIT_DATA_BASE = `${transit.url}/data`;
+// 국내 상호도 진짜 카카오맵을 부르지 않는다.
+process.env.TXDENTON_KAKAO_PLACE_BASE = place.url;
 
 console.log('txdenton relay 자체 점검');
 console.log(`relay: ${base}/api/relay`);
@@ -2025,6 +2182,7 @@ try {
   await testWidgetLocal(base, upstream);
   await testNewsLocal(base, news);
   await testTransitLocal(base, transit);
+  await testPlaceLocal(base, place);
   await testNotifyLocal(base);
   await testLocationLocal(base);
   await testKvMode(base, mock);
@@ -2034,6 +2192,7 @@ try {
   upstream.server.close();
   news.server.close();
   transit.server.close();
+  place.server.close();
   fs.rmSync(process.env.TXDENTON_RELAY_TMP, { recursive: true, force: true });
 }
 

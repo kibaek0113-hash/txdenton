@@ -1,4 +1,9 @@
-// 목적지 찾기: Photon(komoot) + Nominatim(OpenStreetMap), 둘 다 무료·키 없음.
+// 목적지 찾기: 국내 상호(중계의 카카오맵) + Photon(komoot) + Nominatim(OpenStreetMap), 모두 무료·키 없음.
+//
+// 국내 가게 이름은 중계(`?action=place`)가 카카오맵 검색으로 먼저 찾는다. Photon 은
+// 가게·주소를 잘 찾지만 한국어 이름 색인이 없고("한시장"·"김롱 호텔"은 못 찾는다),
+// Nominatim 의 한국 색인에도 동네 카페·식당 이름("티파라치")은 거의 없다. 카카오는
+// 한국 안의 장소만 알므로 해외 목적지에서는 빈 목록이 오고, 그때는 아래 두 곳이 답한다.
 //
 // 둘을 같이 쓰는 이유:
 //   · Photon 은 가게·주소를 잘 찾고 빠르며 CORS 를 열어 준다. 다만 한국어 이름
@@ -15,8 +20,9 @@
 // 나오면 안 된다).
 
 import { haversine, isCoordinate, type LatLon } from './geo'
+import { DEFAULT_RELAY_URL } from './location'
 
-export type PlaceSource = 'photon' | 'nominatim'
+export type PlaceSource = 'photon' | 'nominatim' | 'kakao'
 
 export interface Place {
   name: string
@@ -33,6 +39,8 @@ export interface Place {
 export const PHOTON_BASE = 'https://photon.komoot.io/api/'
 export const NOMINATIM_SEARCH = 'https://nominatim.openstreetmap.org/search'
 export const SEARCH_TIMEOUT_MS = 9000
+/** 중계의 국내 상호 검색(`?action=place`)이 한 번에 돌려주는 곳 수. */
+export const PLACE_LIMIT = 10
 /** 같은 지역(도시) 밖의 결과는 버린다. 다낭에서 호치민 동명 가게는 쓸모없다. */
 export const LOCAL_RADIUS_KM = 120
 export const MAX_RESULTS = 12
@@ -172,6 +180,34 @@ export function photonUrl(query: string, center?: LatLon | null, limit = 8): str
   return `${PHOTON_BASE}?${params.toString()}`
 }
 
+/**
+ * 중계의 국내 상호 검색 URL(`?action=place&q=…&lat=…&lon=…`). 지금 위치를 주면
+ * 그 근처 가게가 앞에 오도록 거리를 함께 받는다. 중계 주소가 없으면 빈 문자열.
+ */
+export function placeUrl(
+  relayUrl: string,
+  query: string,
+  center?: LatLon | null,
+  limit = PLACE_LIMIT,
+): string {
+  const base = String(relayUrl ?? '').trim()
+  const q = String(query ?? '').trim()
+  if (!base || !q) return ''
+  try {
+    const url = new URL(base)
+    url.searchParams.set('action', 'place')
+    url.searchParams.set('q', q)
+    url.searchParams.set('limit', String(limit))
+    if (center && isCoordinate(center.lat, center.lon)) {
+      url.searchParams.set('lat', center.lat.toFixed(5))
+      url.searchParams.set('lon', center.lon.toFixed(5))
+    }
+    return url.toString()
+  } catch {
+    return ''
+  }
+}
+
 /** Nominatim 검색 URL. viewbox 로 지금 지역을 우선하되 제한하지는 않는다. */
 export function nominatimUrl(query: string, center?: LatLon | null, limit = 8): string {
   const params = new URLSearchParams({
@@ -227,6 +263,31 @@ export function parsePhoton(json: unknown): Place[] {
       lon,
       kind: tidyText(p.osm_value, 24) || tidyText(p.type, 24),
       source: 'photon',
+    })
+  }
+  return out
+}
+
+/** 중계 `?action=place` 의 답 → Place[]. (카카오맵: 도로명 주소·업종·전화까지 온다) */
+export function parseRelayPlaces(json: unknown): Place[] {
+  const rows = (json as { places?: unknown })?.places
+  if (!Array.isArray(rows)) return []
+  const out: Place[] = []
+  for (const row of rows) {
+    const o = row as Record<string, unknown>
+    const lat = Number(o.lat)
+    const lon = Number(o.lon)
+    if (!isCoordinate(lat, lon)) continue
+    const name = tidyText(o.name, 80)
+    if (!name) continue
+    const road = tidyText(o.roadAddress, 80)
+    out.push({
+      name,
+      address: tidyText(o.address, 80) || road,
+      lat,
+      lon,
+      kind: tidyText(o.kind, 24) || '가게',
+      source: 'kakao',
     })
   }
   return out
@@ -324,10 +385,15 @@ function splitTokens(value: string): string[] {
 }
 
 function deaccent(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd')
+  return (
+    value
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      // NFD 는 한글도 자모로 쪼개 놓는다(티 → 티). 그대로 두면 아래 정규식이
+      // 자모를 모두 지워 한글 이름이 빈 문자열이 되고, 이름 맞춤 점수가 늘 0 이 된다.
+      .normalize('NFC')
+  )
 }
 
 /** 두 곳의 결과를 합친다: 같은 곳은 하나로, 질의에 맞는 이름과 가까운 순으로. */
@@ -360,14 +426,21 @@ export function mergePlaces(
     }
   }
   const hasCenter = !!(center && isCoordinate(center.lat, center.lon))
+  const queries = opts.queries ?? []
+  const byName = !opts.byDistance && queries.length > 0
   if (hasCenter) {
     for (const place of merged) place.distance = haversine(center as LatLon, place)
     const near = merged.filter((p) => (p.distance ?? 0) <= LOCAL_RADIUS_KM * 1000)
-    if (near.length) merged.length = 0
-    if (near.length) merged.push(...near)
+    // 이름이 거의 같은 곳은 120km 밖이어도 남긴다 — 집에서 다른 동네 가게 이름을
+    // 넣었을 때, 근처의 엉뚱한 카페 하나 때문에 그 가게가 사라지면 안 된다.
+    const farByName = byName
+      ? merged.filter((p) => (p.distance ?? 0) > LOCAL_RADIUS_KM * 1000 && relevance(p, queries) >= 80)
+      : []
+    if (near.length) {
+      merged.length = 0
+      merged.push(...near, ...farByName)
+    }
   }
-  const queries = opts.queries ?? []
-  const byName = !opts.byDistance && queries.length > 0
   const scored = merged.map((place) => ({ place, rel: byName ? relevance(place, queries) : 0 }))
   scored.sort((a, b) => {
     if (byName && a.rel !== b.rel) return b.rel - a.rel
@@ -426,6 +499,8 @@ export interface SearchOptions {
   timeoutMs?: number
   /** Nominatim 을 부를지(기본: 부른다). */
   nominatim?: boolean
+  /** 국내 상호 검색을 부를 중계 주소(기본: 공개 중계). 빈 문자열이면 부르지 않는다. */
+  relayUrl?: string
   /** Nominatim 정책상의 1초 간격을 기다리는 함수(테스트에서 바꿔 끼운다). */
   sleep?: (ms: number) => Promise<void>
 }
@@ -436,6 +511,8 @@ export interface SearchResult {
   queries: string[]
   /** Nominatim 이 응답했는가 — false 면 Photon 만으로 찾은 것. */
   nominatim: boolean
+  /** 국내 상호 검색(중계·카카오맵)이 응답했는가. */
+  relay: boolean
   /** 모두 실패했을 때 보여 줄 한 마디. */
   message?: string
 }
@@ -446,12 +523,17 @@ export interface SearchResult {
  */
 export async function searchPlaces(query: string, opts: SearchOptions = {}): Promise<SearchResult> {
   const queries = expandQuery(query)
-  if (!queries.length) return { places: [], queries: [], nominatim: false, message: '목적지를 입력해 주세요.' }
+  if (!queries.length) return { places: [], queries: [], nominatim: false, relay: false, message: '목적지를 입력해 주세요.' }
   const f = opts.fetchImpl ?? defaultFetch
   const now = opts.now ?? Date.now
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
   const center = opts.center ?? null
   const timeout = opts.timeoutMs ?? SEARCH_TIMEOUT_MS
+  const relayUrl = opts.relayUrl === undefined ? DEFAULT_RELAY_URL : String(opts.relayUrl ?? '').trim()
+
+  // 국내 상호(카카오)를 가장 먼저 띄우고, 그동안 Photon 을 부른다 — 기다리는 시간은 늘지 않는다.
+  const relayQ = placeUrl(relayUrl, queries[0], center)
+  const relayPromise: Promise<unknown> = relayQ ? getJson(relayQ, f, timeout) : Promise.resolve(null)
 
   const photonLists: Place[][] = []
   let photonOk = false
@@ -462,6 +544,12 @@ export async function searchPlaces(query: string, opts: SearchOptions = {}): Pro
       photonLists.push(parsePhoton(json))
     }
   }
+
+  const relayJson = await relayPromise
+  // 옛 중계(place 액션이 없음)는 { ok:false, error:'unknown_action' } 을 준다 — 그때도 조용히 계속.
+  const relayBody = relayJson as { ok?: unknown; places?: unknown } | null
+  const relayOk = !!relayBody && relayBody.ok === true && Array.isArray(relayBody.places)
+  const relayList = relayOk ? parseRelayPlaces(relayJson) : []
 
   let nominatimOk = false
   const nominatimLists: Place[][] = []
@@ -488,17 +576,17 @@ export async function searchPlaces(query: string, opts: SearchOptions = {}): Pro
     }
   }
 
-  const places = mergePlaces([...photonLists, ...nominatimLists], center, MAX_RESULTS, {
+  const places = mergePlaces([relayList, ...photonLists, ...nominatimLists], center, MAX_RESULTS, {
     queries,
     byDistance: isCategoryQuery(query),
   })
   const message =
-    !photonOk && !nominatimOk
+    !photonOk && !nominatimOk && !relayOk
       ? '검색 서버에 닿지 못했습니다. 인터넷을 확인하고 한 번 더 눌러 주세요.'
       : places.length
         ? undefined
         : /[가-힣]/.test(query)
-          ? '찾지 못했습니다. 베트남 현지 이름(영문·베트남어)으로도 넣어 보세요.'
-          : '찾지 못했습니다. 다른 이름이나 가까운 큰 곳(“Da Nang” + 이름)으로 넣어 보세요.'
-  return { places, queries, nominatim: nominatimOk, ...(message ? { message } : {}) }
+          ? '찾지 못했습니다. 도로명 주소나 건물명, 영문 이름으로도 넣어 보세요.'
+          : '찾지 못했습니다. 다른 이름이나 가까운 큰 곳의 이름을 함께 넣어 보세요.'
+  return { places, queries, nominatim: nominatimOk, relay: relayOk, ...(message ? { message } : {}) }
 }

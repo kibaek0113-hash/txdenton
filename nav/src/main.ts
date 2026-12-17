@@ -1,4 +1,4 @@
-// Even Navi 1.1.0 의 두뇌: 위치 · 목적지 · 경로 · 안경 HUD · 그림 칸 · 이어폰 안내.
+// Even Navi 1.1.1 의 두뇌: 위치 · 목적지 · 경로 · 안경 HUD · 그림 칸 · 이어폰 안내.
 //
 //   위치(GPS + MacroDroid 중계)
 //        │ 12초마다 / 걸을 때마다
@@ -362,13 +362,13 @@ async function doSearch(rawQuery: string): Promise<void> {
   persist(settings)
   ui.showSearchNote('찾는 중…', 'ok')
   ui.setStatus('busy', `“${query}” 찾는 중…`)
-  const result = await searchPlaces(query, { center: fix ?? lastKnown })
+  const result = await searchPlaces(query, { center: fix ?? lastKnown, relayUrl: settings.relayUrl })
   searching = false
   if (result.message) ui.showSearchNote(result.message, result.places.length ? 'ok' : 'error')
   else {
     const where = !fix && lastKnown ? ' · 마지막 위치 기준' : !fix ? ' · 위치 없이 찾음' : ''
     ui.showSearchNote(
-      `${result.places.length}곳${result.queries.length > 1 ? ` · ${result.queries.slice(1).join(', ')} 로도 찾아봄` : ''}${result.nominatim ? '' : ' · Nominatim 응답 없음(Photon 결과만)'}${where}`,
+      `${result.places.length}곳${result.queries.length > 1 ? ` · ${result.queries.slice(1).join(', ')} 로도 찾아봄` : ''}${result.relay ? '' : ' · 국내 상호 검색 응답 없음'}${result.nominatim ? '' : ' · Nominatim 응답 없음(Photon 결과만)'}${where}`,
       'ok',
     )
   }

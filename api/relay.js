@@ -30,7 +30,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const SERVICE = 'txdenton-relay';
-const VERSION = '1.4.1';
+const VERSION = '1.5.0';
 
 const MAX_PHOTO_BYTES = 4 * 1024 * 1024; // 4MB (Vercel 요청 본문 한도 4.5MB)
 const PHOTO_TTL_SECONDS = 180;
@@ -891,6 +891,9 @@ async function handleHealth(req, res, store) {
         // 1.4.0: 버스·지하철 실시간 도착(Even Transit)이 있는 빌드인지 확인하는 값.
         transitTtlSeconds: TRANSIT_TTL_SECONDS,
         transitMaxArrivals: TRANSIT_MAX_ARRIVALS,
+        // 1.5.0: 국내 동네 가게 이름 찾기(Even Navi 1.1.1)가 있는 빌드인지 확인하는 값.
+        placeTtlSeconds: PLACE_TTL_SECONDS,
+        placeMaxLimit: PLACE_MAX_LIMIT,
       },
       now: new Date().toISOString(),
     },
@@ -3210,6 +3213,217 @@ function transitTransitUpstreamFail(req, res, key, op, err) {
   transitFail(req, res, 502, 'transit_unavailable', '실시간 도착 정보를 받지 못했어요. 잠시 뒤 다시 시도해 주세요.');
 }
 
+/* ══════════════════════════════════════════════ 🏪 국내 상호 찾기 (1.5.0)
+ *
+ *   ?action=place&q=티파라치[&lat=35.1498&lon=126.8427][&limit=10][&nocache=1]
+ *   → { ok, query, center, count, places:[{ name, address, roadAddress, jibunAddress,
+ *        lat, lon, kind, category, tel, distance }], source:'Kakao Map', updatedAt }
+ *
+ *   왜 필요한가: Even Navi 는 목적지를 Photon·Nominatim(둘 다 무료·키 없음)으로 찾는데,
+ *   둘 다 한국 동네 가게 이름의 색인이 거의 없다. "티파라치"(광주 치평동 카페)를 넣으면
+ *   아무것도 못 찾는다. 카카오맵이 자기 지도 화면에서 쓰는 검색(map.daum)은 키 없이 열려
+ *   있어서, 여기서 대신 불러 JSON 으로 바꿔 준다(무료·키 없음·token 없음).
+ *
+ *   카카오는 한국 안의 장소만 안다. 해외 목적지는 빈 목록을 돌려주고, 앱은 그대로
+ *   Photon·Nominatim 결과를 쓴다(해외가 한국 API 때문에 느려지지 않게) — 그래서 이 액션이
+ *   실패해도 앱은 조용히 계속 간다.
+ */
+
+const PLACE_TTL_SECONDS = 600;
+const PLACE_FETCH_TIMEOUT_MS = 7000;
+const PLACE_DEFAULT_LIMIT = 10;
+const PLACE_MAX_LIMIT = 20;
+const PLACE_MAX_QUERY_CHARS = 80;
+/** 캐시는 인스턴스 메모리에만 둔다(공개 검색 결과라 저장소까지 갈 필요가 없다). */
+const PLACE_CACHE_MAX = 200;
+const placeCache = new Map();
+
+/** 카카오맵 검색 주소(테스트에서는 TXDENTON_KAKAO_PLACE_BASE 로 가짜 서버를 가리킨다). */
+function kakaoPlaceBase() {
+  return String(
+    process.env.TXDENTON_KAKAO_PLACE_BASE || 'https://search.map.kakao.com/mapsearch/map.daum',
+  ).replace(/\/+$/, '');
+}
+
+function kakaoPlaceUrl(query) {
+  const params = new URLSearchParams({ q: query, msFlag: 'A', sort: '0', page: '1' });
+  return `${kakaoPlaceBase()}?${params.toString()}`;
+}
+
+function placeMeters(center, lat, lon) {
+  if (!center) return undefined;
+  return Math.round(transitMeters(center.lat, center.lon, lat, lon));
+}
+
+/**
+ * 카카오 지도 검색의 답 → 장소 목록.
+ *   place[]  : 가게·시설(도로명 new_address, 지번 address, 좌표 lat/lon, 업종 last_cate_name)
+ *   address[]: 주소만 걸린 결과("마륵로 116" 같은 질의) — 도로명 addr
+ */
+function parseKakaoPlaces(json, limit = PLACE_DEFAULT_LIMIT, center = null) {
+  const out = [];
+  const rows = Array.isArray(json && json.place) ? json.place : [];
+  for (const row of rows) {
+    if (out.length >= limit) break;
+    if (!row || typeof row !== 'object') continue;
+    const lat = Number(row.lat);
+    const lon = Number(row.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    if (Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
+    const name = tidyText(row.name === null || row.name === undefined ? '' : row.name).slice(0, 80);
+    if (!name) continue;
+    const road = tidyText(row.new_address === null || row.new_address === undefined ? '' : row.new_address).slice(0, 80);
+    const jibun = tidyText(row.address === null || row.address === undefined ? '' : row.address).slice(0, 80);
+    const category = [row.cate_name_depth1, row.cate_name_depth2, row.cate_name_depth3]
+      .map((v) => tidyText(v === null || v === undefined ? '' : v))
+      .filter(Boolean)
+      .join(' · ');
+    const kind = tidyText(row.last_cate_name || row.cate_name_depth3 || '');
+    const tel = tidyText(row.tel === null || row.tel === undefined ? '' : row.tel).slice(0, 30);
+    out.push({
+      name,
+      // 안내에는 도로명 주소를 먼저 쓴다(지번은 따로 담아 둔다).
+      address: road || jibun,
+      ...(road ? { roadAddress: road } : {}),
+      ...(jibun && jibun !== road ? { jibunAddress: jibun } : {}),
+      lat: round(lat, 7),
+      lon: round(lon, 7),
+      kind: kind || '가게',
+      ...(category ? { category } : {}),
+      ...(tel ? { tel } : {}),
+      ...(row.confirmid ? { id: String(row.confirmid) } : {}),
+      source: 'kakao',
+      ...(center ? { distance: placeMeters(center, lat, lon) } : {}),
+    });
+  }
+  const addrs = Array.isArray(json && json.address) ? json.address : [];
+  for (const row of addrs) {
+    if (out.length >= limit) break;
+    if (!row || typeof row !== 'object') continue;
+    const lat = Number(row.lat);
+    const lon = Number(row.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    if (Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
+    const label = tidyText(row.addr === null || row.addr === undefined ? '' : row.addr).slice(0, 80);
+    if (!label) continue;
+    if (out.some((p) => p.name === label || p.address === label)) continue;
+    out.push({
+      name: label,
+      address: label,
+      roadAddress: label,
+      lat: round(lat, 7),
+      lon: round(lon, 7),
+      kind: '주소',
+      source: 'kakao',
+      ...(center ? { distance: placeMeters(center, lat, lon) } : {}),
+    });
+  }
+  return out;
+}
+
+async function handlePlace(req, res, url) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    fail(req, res, 405, 'method_not_allowed', 'place 는 GET 으로 호출해 주세요.');
+    return;
+  }
+  const rawQuery = url.searchParams.get('q');
+  const q = tidyText(rawQuery === null || rawQuery === undefined ? '' : rawQuery).slice(0, PLACE_MAX_QUERY_CHARS);
+  if (!q) {
+    fail(req, res, 400, 'missing_query', 'q 에 찾을 가게 이름을 넣어 주세요. 예) ?action=place&q=티파라치');
+    return;
+  }
+  const lat = Number(url.searchParams.get('lat'));
+  const lon = Number(url.searchParams.get('lon'));
+  const center =
+    Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
+      ? { lat, lon }
+      : null;
+  const limit = clampInt(url.searchParams.get('limit'), 1, PLACE_MAX_LIMIT, PLACE_DEFAULT_LIMIT);
+  const key = `${q.toLowerCase()}|${center ? `${center.lat.toFixed(3)},${center.lon.toFixed(3)}` : '-'}|${limit}`;
+  const now = Date.now();
+  const age = (row) => Math.max(0, now - Number(row && row.at));
+
+  if (!flag(url, 'nocache')) {
+    const hit = placeCache.get(key);
+    if (hit && hit.payload && age(hit) <= PLACE_TTL_SECONDS * 1000) {
+      sendJson(
+        req,
+        res,
+        200,
+        { ...hit.payload, cached: true, ageMs: age(hit) },
+        { 'X-Relay-Place': 'hit' },
+      );
+      return;
+    }
+  }
+
+  let places = null;
+  try {
+    const upstream = await fetch(kakaoPlaceUrl(q), {
+      headers: {
+        // 카카오맵 화면과 같은 UA — 빈 답이나 406 을 피한다.
+        'User-Agent':
+          'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+        Accept: 'application/json, text/plain;q=0.9, */*;q=0.8',
+        'Accept-Language': 'ko-KR,ko;q=0.9,en;q=0.6',
+        Referer: 'https://map.kakao.com/',
+      },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(PLACE_FETCH_TIMEOUT_MS),
+    });
+    if (!upstream.ok) throw new Error(`kakao place ${upstream.status}`);
+    places = parseKakaoPlaces(await upstream.json(), limit, center);
+  } catch (err) {
+    places = null;
+    // eslint-disable-next-line no-console
+    console.warn('[txdenton-relay] place', q, err && err.message ? err.message : err);
+  }
+
+  // 카카오에 닿지 못했을 때만 실패다. "그런 가게가 없다"는 정상 답(빈 목록)이다.
+  if (!places) {
+    const stale = placeCache.get(key);
+    if (stale && stale.payload) {
+      sendJson(
+        req,
+        res,
+        200,
+        {
+          ...stale.payload,
+          cached: true,
+          stale: true,
+          ageMs: age(stale),
+          warning: '국내 상호 검색에 잠깐 닿지 못해 지난 값을 보여 줍니다.',
+        },
+        { 'X-Relay-Place': 'stale' },
+      );
+      return;
+    }
+    fail(req, res, 502, 'place_unavailable', '국내 상호 검색에 닿지 못했어요. 잠시 뒤 다시 시도해 주세요.', {
+      'X-Relay-Place': 'error',
+    });
+    return;
+  }
+
+  const payload = {
+    ok: true,
+    query: q,
+    center,
+    count: places.length,
+    places,
+    source: 'Kakao Map',
+    updatedAt: new Date().toISOString(),
+    cached: false,
+  };
+  placeCache.set(key, { at: now, payload });
+  if (placeCache.size > PLACE_CACHE_MAX) {
+    for (const oldest of placeCache.keys()) {
+      placeCache.delete(oldest);
+      if (placeCache.size <= PLACE_CACHE_MAX) break;
+    }
+  }
+  sendJson(req, res, 200, payload, { 'X-Relay-Place': 'miss' });
+}
+
 module.exports = async function handler(req, res) {
   setBaseHeaders(res);
 
@@ -3250,6 +3464,8 @@ module.exports = async function handler(req, res) {
             'GET  ?action=widget                                    → { cardLine1..4, expLine1..8 }  (안경 홈 대시보드 위젯 · 시세·날씨·환율)',
           transit:
             'GET  ?action=transit&op=search|near|arrive            → 버스·지하철 실시간 도착(무료·키 없음, 15초 캐시)',
+          place:
+            'GET  ?action=place&q=티파라치[&lat=35.1498&lon=126.8427][&limit=10]  → 국내 상호·주소 찾기(무료·키 없음, 10분 캐시)',
         },
       });
       return;
@@ -3262,8 +3478,14 @@ module.exports = async function handler(req, res) {
       return;
     }
 
-    // 시세·뉴스·위젯·버스도착은 공개 자료라 token 없이도 읽을 수 있다. 나머지는 모두 token 이 방 이름이다.
-    if (action !== 'quote' && action !== 'news' && action !== 'widget' && action !== 'transit') {
+    // 시세·뉴스·위젯·버스도착·국내상호는 공개 자료라 token 없이도 읽을 수 있다. 나머지는 모두 token 이 방 이름이다.
+    if (
+      action !== 'quote' &&
+      action !== 'news' &&
+      action !== 'widget' &&
+      action !== 'transit' &&
+      action !== 'place'
+    ) {
       if (!token) {
         fail(req, res, 400, 'missing_token', 'token 이 필요합니다. ?token=... 또는 X-Relay-Token 헤더로 6자 이상 보내 주세요.');
         return;
@@ -3346,6 +3568,11 @@ module.exports = async function handler(req, res) {
       // 🚌 버스·지하철 실시간 도착도 공개 자료다(서울 버스·수도권 지하철·지방 TAGO).
       case 'transit': {
         await handleTransit(req, res, store, url);
+        return;
+      }
+      // 🏪 국내 동네 가게 이름도 공개 자료다(카카오맵이 지도 화면에서 쓰는 검색).
+      case 'place': {
+        await handlePlace(req, res, url);
         return;
       }
       default:

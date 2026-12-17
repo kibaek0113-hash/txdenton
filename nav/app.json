@@ -2,7 +2,7 @@
   "package_id": "com.gyeongmindamu.evennavi",
   "edition": "202601",
   "name": "Even Navi",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [
@@ -12,7 +12,7 @@
     },
     {
       "name": "network",
-      "desc": "Searches destinations with Photon and Nominatim, asks OSRM for a walking or driving route, reads the location the wearer's MacroDroid pushed to their own relay, and posts turn instructions to the wearer's own MacroDroid webhook when one is set.",
+      "desc": "Searches destinations with Photon, Nominatim and the wearer's relay (Kakao Map shop search), asks OSRM for a walking or driving route, reads the location pushed to their relay, and posts turn instructions to their MacroDroid webhook when set.",
       "whitelist": [
         "https://photon.komoot.io",
         "https://nominatim.openstreetmap.org",

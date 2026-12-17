@@ -14,7 +14,7 @@
 | ↳ 🎵 **소리** 탭 | 주변 음악·외국어를 6초 듣고 Gemini 오디오(없으면 Groq Whisper)로 곡명·언어·뜻 | — | — |
 | ↳ 📊 **홈 위젯** (1.4.0) | 안경 홈 대시보드 자리에 카드(삼전·HLB·엔비디아·날씨+환율)와 펼친 뷰(코스피·습도·오늘 기온·달러) — 앱을 열지 않아도 5분마다 새로 | Even 앱 → Even Hub → 앱 → **대시보드에 추가** | — |
 | **Even News** (한국어 뉴스) | 안경에 오늘의 헤드라인 5줄 — 쓸기로 고르고 톡으로 열면 제목+핵심 3줄, 두 번 톡이면 읽어 줌 | <https://kibaek0113-hash.github.io/txdenton/news/> | <https://kibaek0113-hash.github.io/txdenton/news/even-news.ehpk> |
-| **Even Navi** (길안내, **1.1.0**) | 목적지를 고르면 안경 세 칸 HUD(목적지·남은 거리 / 다음 회전 아이콘·거리·도로명 / 그다음 회전·조작)와 **그림 칸(200×144)** — 내가 보는 방향이 위로 오는(heading-up) 미니 지도(굵은 길 선·다음 회전 큰 화살표·▲내 자리·N나침반) — 도보·차량, 구간 자동 전환, 회전 120m 전 이어폰 안내, 즐겨찾기·최근. **1.1.0에서 폰 나침반(deviceorientationabsolute)으로 방향을 잡아 길을 돌려 그리고(나침반이 없으면 GPS 이동 방향 → 경로 방위), 갈림길을 미니 지도에 그리고, 그림 갱신은 1초에 한 번·방위 10° 이상 돌 때만 보낸다. 1.0.1의 카카오·네이버지도 주소 복사, 모드 전환 시 옛 카드 비우기, 톡 위치 갱신 비동기 처리는 그대로** | <https://kibaek0113-hash.github.io/txdenton/nav/> | <https://kibaek0113-hash.github.io/txdenton/nav/even-navi.ehpk> |
+| **Even Navi** (길안내, **1.1.1**) | 목적지를 고르면 안경 세 칸 HUD(목적지·남은 거리 / 다음 회전 아이콘·거리·도로명 / 그다음 회전·조작)와 **그림 칸(200×144)** — 내가 보는 방향이 위로 오는(heading-up) 미니 지도(굵은 길 선·다음 회전 큰 화살표·▲내 자리·N나침반) — 도보·차량, 구간 자동 전환, 회전 120m 전 이어폰 안내, 즐겨찾기·최근. **1.1.0에서 폰 나침반(deviceorientationabsolute)으로 방향을 잡아 길을 돌려 그리고(나침반이 없으면 GPS 이동 방향 → 경로 방위), 갈림길을 미니 지도에 그리고, 그림 갱신은 1초에 한 번·방위 10° 이상 돌 때만 보낸다. 1.0.1의 카카오·네이버지도 주소 복사, 모드 전환 시 옛 카드 비우기, 톡 위치 갱신 비동기 처리는 그대로. **1.1.1은 국내 동네 가게 이름을 찾는다 — 중계의 `?action=place`(카카오맵 검색, 무료·키 없음)를 Photon·Nominatim 과 함께 불러 "티파라치" 같은 상호가 지금 위치 근처에서 바로 잡히고, 실패 안내도 베트남 전용 문구 대신 국내·해외 모두에 맞는 말로 바뀐다** | <https://kibaek0113-hash.github.io/txdenton/nav/> | <https://kibaek0113-hash.github.io/txdenton/nav/even-navi.ehpk> |
 | **Even Transit** (한국 버스·지하철 도착, **1.0.1**) | 즐겨찾기 정류장·역의 실시간 도착을 안경 세 칸 HUD에(이름·갱신 시각 / 도착 4줄 / 조작) — 쓸기로 정류장 넘기기, 톡으로 새로고침, 두 번 톡으로 자동 갱신(20·25·30초). 서울 버스·수도권 지하철·지방 버스 모두 **키 없이**. **1.0.1에서 지방 정류소의 도시 코드를 ID 앞 세 글자에서 알아내(광주 KJB=24) 도착이 빈손으로 돌아오지 않고, 같은 자리 GTFS 사본은 TAGO 쪽만 남기며, 안경 화면 미리보기가 Even 앱 안에서도 채워진다** | <https://kibaek0113-hash.github.io/txdenton/transit/> | <https://kibaek0113-hash.github.io/txdenton/transit/even-transit.ehpk> |
 
 입구 페이지: <https://kibaek0113-hash.github.io/txdenton/>
@@ -32,7 +32,7 @@ ai/                     Even AI Voice 소스
 news/                   Even News 소스 (1.0.0)
   app.json              패키지 ID com.gyeongmindamu.evennews
   src/  tests/  index.html  vite.config.ts
-nav/                    Even Navi 소스 (1.1.0)
+nav/                    Even Navi 소스 (1.1.1)
   app.json              패키지 ID com.gyeongmindamu.evennavi
   src/  tests/  index.html  vite.config.ts
 transit/                Even Transit 소스 (1.0.1)
@@ -111,6 +111,7 @@ npm install --prefix guide && npm install --prefix ai   # 처음 한 번
 | `POST ?action=notify&token=…` | 안경에 띄울 알림 (JSON·form·평문, 120초 보관) | `{ ok, id, queued }` |
 | `GET ?action=notify_poll&token=…` | 가장 오래된 알림 하나 (받으면 지워짐) | `{ ok, notification }` |
 | `GET ?action=news&cat=top\|economy\|tech\|society` | 구글 뉴스 한국판 RSS → JSON (5분 캐시, token 불필요, `limit` 1~20) | `{ ok, cat, label, items[{ title, source, publishedAt, link, summary, related }] }` |
+| `GET ?action=place&q=티파라치&lat=&lon=` | 국내 상호·주소 찾기 — 카카오맵 지도 화면이 쓰는 검색을 중계가 대신 부른다 (무료·키 없음, 10분 캐시, token 불필요, `limit` 1~20) | `{ ok, query, count, places[{ name, address, roadAddress, jibunAddress, lat, lon, kind, category, tel, distance }] }` |
 | `GET ?action=widget` | 안경 홈 대시보드 위젯이 5분마다 읽는 줄 (token 불필요, 시세 60초·날씨 10분 캐시) | `{ ok, cardLine1..4, expLine1..8, partial }` |
 
 대기 상태가 아닐 때 올리면 `409 not_armed` — MacroDroid 흐름을 건너뛰고 시험할 때만 `&force=1`.
