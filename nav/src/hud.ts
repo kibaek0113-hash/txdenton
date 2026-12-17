@@ -1,21 +1,21 @@
 // 안경 HUD 의 세 칸(576×288)에 들어갈 글자 — 순수 함수만.
 //
 //   ┌ 위   목적지 · 도보 / 2.4km 남음 · 31분 · 18:42 도착
-//   ├ 가운데   >>>  (아이콘, 한 줄 차지)
-//   │        120m 후 우회전
+//   ├ 가운데   120m 후 우회전
 //   │        Nguyen Van Linh
 //   │        (빈 줄)
-//   │        안내 중 · 구간 3/12
+//   │        구간 3/12
 //   └ 아래  다음: 350m 후 좌회전 · Hung Vuong
 //            쓸기: 구간 · 톡: 안내 시작 · 더블톡: 중지
 //
-// 렌즈 폰트에는 화살표 글자(↑ ↰ ↱)가 없어서 아이콘은 ASCII 로 그린다
-// (route.ts 의 ICON_ART). 큰 글씨를 따로 그릴 수는 없으므로 아이콘을 한 줄
-// 통째로 차지하게 해 눈에 먼저 들어오게 했다.
+// 방향 화살표는 글자가 아니라 옆 그림 칸(minimap-draw)의 큰 픽셀 화살표가
+// 맡는다(1.1.2). 가운데 글자 칸은 거리·회전·도로명만 담아 넓고 읽기 쉽게 둔다.
+// 렌즈 폰트에는 화살표 글자(↑ ↰ ↱)가 없어서 ASCII 아이콘(>>>)을 한 줄 차지하게
+// 넣던 것을 1.1.2 에서 뺐다.
 
 import { formatDistance, formatDuration, formatEta } from './geo'
 import { clampLines, truncateToWidth } from './lens'
-import { ICON_ART, type RouteStep, type TravelMode } from './route'
+import type { RouteStep, TravelMode } from './route'
 
 export interface HudGeometry {
   maxWidth: number
@@ -104,14 +104,13 @@ function helpLine(input: HudInput): string {
   return '톡: 안내 시작 · 쓸기: 구간 보기'
 }
 
-/** 가운데 칸: 아이콘 한 줄 + 안내 + 도로명 + 상태. */
+/** 가운데 칸: 거리·회전 + 도로명 + 구간(화살표는 옆 그림 칸이 맡는다). */
 export function centerLines(input: HudInput, geo: HudGeometry): string[] {
   const lines: string[] = []
   const previewing = input.preview !== null
   const step = previewing ? (input.previewStep ?? input.step) : input.step
 
   if (input.arrived) {
-    lines.push(clip('***', geo))
     lines.push(clip('목적지 도착', geo))
     const name = input.destination ? clip(input.destination, geo) : ''
     lines.push(name || ' ')
@@ -126,13 +125,9 @@ export function centerLines(input: HudInput, geo: HudGeometry): string[] {
         : input.destination
           ? (input.locationNote ?? '위치를 받는 중…')
           : '목적지 없음'
-    lines.push(clip('---', geo))
     lines.push(clip(head, geo))
     return lines.slice(0, CENTER_LINES)
   }
-
-  // 아이콘은 한 줄을 다 쓴다 — 안경에서 가장 먼저 눈에 들어오는 자리.
-  lines.push(clip(ICON_ART[step.kind] ?? ICON_ART.other, geo))
 
   const distance = previewing ? step.distance : (input.remaining?.toTurn ?? step.distance)
   const head =

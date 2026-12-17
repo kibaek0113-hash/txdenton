@@ -1,14 +1,14 @@
-// Even Navi 1.1.1 의 두뇌: 위치 · 목적지 · 경로 · 안경 HUD · 그림 칸 · 이어폰 안내.
+// Even Navi 1.1.2 의 두뇌: 위치 · 목적지 · 경로 · 안경 HUD · 큰 방향 화살표 · 이어폰 안내.
 //
 //   위치(GPS + MacroDroid 중계)
 //        │ 12초마다 / 걸을 때마다
 //        ▼
 //   구간 자동 전환(haversine)  ──▶  안경 세 글자 칸 HUD
-//        │                          (목적지·남은 거리 / 아이콘·회전 / 그다음 회전·조작)
+//        │                          (목적지·남은 거리 / 거리·회전·도로명 / 그다음 회전·조작)
 //        │
-//   폰 나침반(deviceorientationabsolute) ──▶ 안경 그림 칸(200×144)
-//        │                          내가 보는 방향이 위(heading-up)인 미니 지도
-//        │                          + 다음 회전 큰 화살표 + N
+//   구간(step) 종류 ───────────▶ 안경 그림 칸(200×144)
+//        │                          큰 방향 화살표 하나(직진·좌회전·우회전·유턴·도착)
+//        │                          화살표가 바뀔 때만 보낸다(BLE 부담↓)
 //        ▼
 //   회전 120m 전 ──▶ 이어폰 한 마디(MacroDroid 웹훅 또는 폰 음성)
 //
@@ -16,10 +16,9 @@
 // 쓸기: 다음·이전 구간 미리보기.
 
 import './styles.css'
-import { connectGlasses, MAP_H, MAP_W } from './glasses'
+import { connectGlasses } from './glasses'
 import { hudTexts, startLine, STOP_LINE, type HudInput } from './hud'
-import { angleDelta, HeadingTracker, pickHeading } from './heading'
-import { bearingAhead, buildSketch, type SketchModel } from './minimap'
+import { buildSketch, sketchKey, type SketchModel } from './minimap'
 import { LocationMonitor, isFresh, type GeoFix } from './location'
 import {
   advance,
@@ -50,7 +49,7 @@ import { PlaceStore, parseLastFix, saveLastFix, LAST_FIX_KEY, type SavedPlace } 
 import * as ui from './ui'
 import { normalizeWebhookUrl, sendSpeech, sendStopWebhook } from './webhook'
 import { speak, speechAvailable, stopSpeaking } from './tts'
-import { ageText, haversine } from './geo'
+import { ageText } from './geo'
 
 const glasses = await connectGlasses()
 
@@ -127,77 +126,74 @@ let firstFix = true
 
 const PAINT_MIN_GAP_MS = 800
 
-// ── 그림 칸(미니 지도·나침반) ─────────────────────────────────────────────────
-// 나침반은 폰이 들려 준 방위를 쓴다. 없으면 GPS 이동 방향, 그것도 없으면 경로가
-// 뻗은 방위 — 그래서 걸을 때는 언제나 "내가 보는 쪽이 위"가 된다.
-const headingTracker = new HeadingTracker()
-headingTracker.start()
+// ── 그림 칸(큰 방향 화살표) ───────────────────────────────────────────────────
+// 화살표는 나침반·GPS 이동이 아니라 지금 안내할 구간(미리보기 중이면 그 구간)의
+// 회전 종류로만 정해진다. 그래서 그림은 화살표 상태가 바뀔 때만 보낸다 — 1.1.1
+// 까지 1초마다 방위가 돌면 그림을 다시 보내던 것이 BLE 링크를 막아 HUD 가
+// 스스로 끊기곤 했다.
 
-/** 그림은 1초에 한 번까지만 보낸다(BLE 로 그림 한 장이 100ms 넘게 걸린다). */
-export const MAP_MIN_GAP_MS = 1100
-/** 방위가 이만큼 돌면 다시 그린다. */
-export const MAP_TURN_DEG = 10
-/** 이만큼 걸으면 다시 그린다. */
-export const MAP_MOVE_M = 8
-
-let mapAt = 0
-let mapHeading: number | null = null
 let mapKey = ''
-let mapFix: { lat: number; lon: number } | null = null
 let mapSending = false
+/** 그림을 보내는 동안 또 바뀌었으면, 끝난 뒤 한 번 더 보낸다. */
+let mapQueued = false
+let mapQueuedForce = false
 
-/** 지금 안경 그림 칸에 그릴 재료. */
+/** 지금 안경 그림 칸에 그릴 화살표. 미리보기 중이면 미리 본 구간의 회전. */
 function sketchFor(): SketchModel {
-  const mode: TravelMode = route?.mode ?? settings.mode
   const input = hudInput()
-  const step = input.step
-  const turn =
-    step && step.kind !== 'depart' && step.kind !== 'arrive' ? { at: step.location, kind: step.kind } : null
-  const routeBearing = route && fix ? bearingAhead(route.points, fix, 25) : null
-  const gpsHeading = fix && typeof fix.heading === 'number' ? fix.heading : null
-  return buildSketch({
-    points: route?.points ?? [],
-    here: fix,
-    heading: pickHeading(headingTracker.heading(), gpsHeading, routeBearing),
-    turn,
-    ...(route ? { destination: route.destination } : {}),
+  const step = input.preview !== null ? (input.previewStep ?? input.step) : input.step
+  return buildSketch({ step: step?.kind ?? null, arrived: input.arrived })
+}
+
+/** 지금 화살표 상태의 열쇠 — 화살표·구간·미리보기·도착·경로가 바뀔 때만 달라진다. */
+function currentSketchKey(sketch: SketchModel): string {
+  return sketchKey({
+    arrow: sketch.arrow,
+    mode: route?.mode ?? settings.mode,
+    hasRoute: !!route,
+    stepIndex: progress.index,
+    preview,
     arrived,
-    mode,
-    aspect: MAP_W / MAP_H,
+    stepCount: route?.steps.length ?? 0,
   })
 }
 
-/** 이번에 그림을 새로 보낼 이유가 있는가(없으면 BLE 를 아낀다). */
-function shouldSendMap(sketch: SketchModel, key: string, force: boolean): boolean {
-  if (force) return true
-  if (key !== mapKey) return true
-  // 나침반이 돌면 위치가 그대로여도 다시 그린다.
-  if (sketch.northKnown && (mapHeading === null || angleDelta(sketch.heading, mapHeading) >= MAP_TURN_DEG)) {
-    return true
-  }
-  // 위치가 오면 8m 이상 걸었을 때만.
-  if (fix) return !mapFix || haversine(mapFix, fix) >= MAP_MOVE_M
-  // 위치를 잃었으면 한 번은 그 사실을 그린다.
-  return mapFix !== null
-}
-
 async function paintMap(force = false): Promise<void> {
-  if (mapSending) return
-  const now = Date.now()
-  if (!force && now - mapAt < MAP_MIN_GAP_MS) return
   const sketch = sketchFor()
-  const key = route ? `${route.mode}:${progress.index}/${route.steps.length}` : 'none'
-  if (!shouldSendMap(sketch, key, force)) return
-  mapAt = now
+  const key = currentSketchKey(sketch)
+  if (!force && key === mapKey) return
+  if (mapSending) {
+    mapQueued = true
+    mapQueuedForce = mapQueuedForce || force
+    return
+  }
   mapKey = key
-  mapHeading = sketch.northKnown ? sketch.heading : null
-  mapFix = fix ? { lat: fix.lat, lon: fix.lon } : null
   mapSending = true
   try {
     await glasses.updateMap(sketch)
   } finally {
     mapSending = false
   }
+  if (mapQueued) {
+    const again = mapQueuedForce
+    mapQueued = false
+    mapQueuedForce = false
+    void paintMap(again)
+  }
+}
+
+/** 앱이 다시 앞으로 나오면 안경 화면(글자 + 화살표)을 한 번에 다시 맞춘다. */
+async function resyncGlasses(rebuild = false): Promise<void> {
+  const texts = hudTexts(hudInput(), geo)
+  const sketch = sketchFor()
+  if (rebuild || !hudShown) {
+    // 페이지 컨테이너를 다시 잡아 안경 쪽 HUD 가 비었거나 어긋났어도 맞춘다.
+    mapKey = ''
+    hudShown = await glasses.showHud(texts, sketch)
+  } else {
+    await glasses.updateHud(texts)
+  }
+  if (hudShown) await paintMap(true)
 }
 
 // ── 안경에 그리기 ─────────────────────────────────────────────────────────
@@ -581,8 +577,9 @@ glasses.onInput((input) => {
     return
   }
   if (input === 'foregroundEnter') {
+    // 안경 앱으로 돌아오면 HUD 와 화살표를 다시 맞추고 위치도 새로 읽는다.
     monitor?.refresh()
-    void paint(true)
+    void resyncGlasses(true)
     return
   }
 })
@@ -592,7 +589,7 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
     if (document.visibilityState === 'hidden') stopSpeaking()
     else {
       monitor?.refresh()
-      void paint(true)
+      void resyncGlasses(false)
     }
   })
 }
@@ -722,11 +719,8 @@ async function start(): Promise<void> {
   if (!created && glasses.isReal) ui.setStatus('error', '안경 화면을 만들지 못했습니다. 안경 연결을 확인하세요.')
   startMonitor()
   void paint(true)
-  // 그림 칸: 방위가 돌았거나 걸었을 때만 1초에 한 번까지 새로 보낸다.
-  setInterval(() => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-    void paintMap()
-  }, 1000)
+  // 그림 칸(화살표)은 1초 타이머로 보내지 않는다 — 화살표·구간·미리보기·도착이
+  // 바뀔 때 paintMap 이 그때 한 번만 보낸다(BLE 링크 보호).
   // 폰 GPS 도 중계도 12초 안에 답하지 않으면 그 사실을 말한다(영원히 "확인 중"이면 고장으로 보인다).
   setTimeout(() => {
     if (!fix) {

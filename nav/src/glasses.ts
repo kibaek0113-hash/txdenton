@@ -1,13 +1,13 @@
-// Even Hub SDK 위의 얇은 층: 안경 HUD 세 칸 + 그림 한 칸(미니 지도) + 입력.
+// Even Hub SDK 위의 얇은 층: 안경 HUD 세 글자 칸 + 그림 한 칸(큰 방향 화살표) + 입력.
 //
 // 화면은 TextContainer 세 개와 ImageContainer 하나다(목록 컴포넌트가 아니다 —
 // HUD 는 고정된 칸이고, 쓸기는 안경 펌웨어가 아니라 이 앱이 "구간 넘기기"로
 // 해석한다).
 //
 //   ┌ TOP     0 …  64   목적지 / 남은 거리·시간                (576 폭)
-//   ├ MAP     4 … 204 ┐  미니 지도·나침반 (200×144)
+//   ├ MAP     4 … 204 ┐  큰 방향 화살표 (200×144)
 //   │        y 72 … 216┘
-//   │ CENTER 208 … 576   아이콘 · 다음 회전 · 도로명 · 구간   (368 폭)
+//   │ CENTER 208 … 576   거리·회전 · 도로명 · 구간   (368 폭)
 //   └ BOTTOM 222 … 288  그다음 회전 · 조작 안내               (576 폭)
 //
 // 그림 칸은 SDK 0.0.16 의 ImageContainerProperty 제약(가로 20~288, 세로 20~144)을
@@ -47,7 +47,7 @@ export const CENTER_NAME = 'center'
 export const BOTTOM_ID = 3
 export const BOTTOM_NAME = 'bottom'
 
-/** 그림 칸(미니 지도·나침반) — SDK 제약: 가로 20~288, 세로 20~144. */
+/** 그림 칸(큰 방향 화살표) — SDK 제약: 가로 20~288, 세로 20~144. */
 export const MAP_ID = 4
 export const MAP_NAME = 'map'
 export const MAP_X = 4
@@ -112,7 +112,7 @@ export interface Glasses {
   showHud(texts: HudTexts, sketch?: SketchModel | null): Promise<boolean>
   /** 칸 안의 글자만 바꾼다(걷는 동안 매 초 — 깜빡임 없이). */
   updateHud(texts: HudTexts): Promise<void>
-  /** 그림 칸에 미니 지도를 새로 보낸다. 안경에 못 보냈으면 false. */
+  /** 그림 칸에 큰 방향 화살표를 새로 보낸다. 안경에 못 보냈으면 false. */
   updateMap(sketch: SketchModel | null): Promise<boolean>
   onInput(cb: (input: GlassesInput) => void): void
   exit(): Promise<void>
@@ -310,7 +310,7 @@ export class RealGlasses implements Glasses {
         const ok = await this.serial('rebuild', () =>
           this.bridge.rebuildPageContainer(new RebuildPageContainer(model as never)),
         )
-        if (ok !== false && this.lastSketch) void this.updateMap(this.lastSketch)
+        // 그림은 부른 쪽(main)이 paintMap 으로 한 번만 보낸다 — 두 번 보내지 않는다.
         return ok !== false
       } catch (err) {
         console.warn('[glasses] rebuild failed', err)
@@ -353,7 +353,7 @@ export class RealGlasses implements Glasses {
   }
 
   /**
-   * 그림 칸에 미니 지도를 보낸다. 한 번에 하나만(serial), 그리고 5초를 넘기면
+   * 그림 칸에 큰 방향 화살표를 보낸다. 한 번에 하나만(serial), 그리고 5초를 넘기면
    * 건너뛴다 — 그림이 느리다고 글자 갱신이 막히면 안 된다.
    */
   async updateMap(sketch: SketchModel | null): Promise<boolean> {

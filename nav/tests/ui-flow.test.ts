@@ -117,7 +117,7 @@ describe('Even Navi 폰 화면', () => {
     expect(text('#lens-preview .lens-top')).toContain('Even Navi')
     expect(text('#lens-preview .lens-center')).toContain('목적지 없음')
     expect(text('#lens-preview .lens-bottom')).toContain('톡: 위치 갱신')
-    // 그림 칸(미니 지도·나침반) 자리도 함께 있다 — 안경의 200×144 자리.
+    // 그림 칸(큰 방향 화살표 자리)도 함께 있다 — 안경의 200×144 자리.
     expect(document.querySelector('#lens-preview .lens-map')).toBeTruthy()
   })
 
@@ -149,9 +149,10 @@ describe('Even Navi 폰 화면', () => {
 
   it('안경에 첫 구간이 뜬다', () => {
     const center = text('#lens-preview .lens-center')
-    expect(center).toContain('<<<')
     expect(center).toContain('좌회전')
     expect(center).toContain('Nguyen Van Linh')
+    // 글자 칸의 ASCII 화살표는 1.1.2 에서 뺐다 — 방향은 그림 칸의 큰 화살표가 맡는다.
+    expect(center).not.toContain('<<<')
     expect(text('#lens-preview .lens-bottom')).toContain('톡: 안내 시작')
   })
 

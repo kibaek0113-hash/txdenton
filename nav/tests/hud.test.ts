@@ -92,12 +92,11 @@ describe('hudTexts — 경로가 있을 때', () => {
     expect(top[1]).toContain('분')
   })
 
-  it('가운데 칸: 아이콘 한 줄 + 거리 + 회전 + 도로명', () => {
+  it('가운데 칸: 거리 + 회전 + 도로명 (화살표는 그림 칸이 맡는다)', () => {
     const center = lines(texts.center)
     expect(center).toHaveLength(5)
-    expect(center[0]).toBe('>>>')
-    expect(center[1]).toMatch(/후 우회전$/)
-    expect(center[2]).toBe('Nguyen Hue')
+    expect(center[0]).toMatch(/후 우회전$/)
+    expect(center[1]).toBe('Nguyen Hue')
     expect(center[4]).toBe('구간 1/3')
   })
 
@@ -108,8 +107,10 @@ describe('hudTexts — 경로가 있을 때', () => {
     expect(bottom[1]).toBe('톡: 안내 시작 · 쓸기: 구간 보기')
   })
 
-  it('화살표 글자는 쓰지 않는다(렌즈 폰트에 없다)', () => {
+  it('화살표 아이콘을 글자로 넣지 않는다(옆 그림 칸의 큰 화살표가 맡는다)', () => {
     expect(texts.center).not.toMatch(/[↑↰↱↶★⬅➡]/)
+    expect(texts.center).not.toContain('>>>')
+    expect(texts.center).not.toContain('<<<')
   })
 })
 
@@ -129,10 +130,9 @@ describe('hudTexts — 구간 미리보기(쓸기)', () => {
   const previewStep: RouteStep = route.steps[2]
   const texts = hudTexts(baseInput({ preview: 1, previewStep }), GEO)
 
-  it('가운데 칸이 미리 본 구간', () => {
+  it('가운데 칸이 미리 본 구간(아이콘 줄 없이)', () => {
     const center = lines(texts.center)
-    expect(center[0]).toBe('(O)')
-    expect(center[1]).toContain('로터리 2번째 출구')
+    expect(center[0]).toContain('로터리 2번째 출구')
     expect(center[4]).toBe('구간 2/3 미리보기')
   })
 
@@ -148,9 +148,8 @@ describe('hudTexts — 도착', () => {
 
   it('가운데 칸은 도착', () => {
     const center = lines(texts.center)
-    expect(center[0]).toBe('***')
-    expect(center[1]).toBe('목적지 도착')
-    expect(center[2]).toBe('미케비치')
+    expect(center[0]).toBe('목적지 도착')
+    expect(center[1]).toBe('미케비치')
   })
 
   it('위·아래 칸도 도착에 맞춘다', () => {

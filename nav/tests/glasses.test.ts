@@ -104,15 +104,7 @@ describe('hudPage', () => {
 
 describe('RealGlasses — 그림 칸', () => {
   const sketch: SketchModel = {
-    kind: 'compass',
-    me: { x: 0.5, y: 0.86 },
-    path: [],
-    turn: null,
-    destination: null,
-    northAngle: 0,
-    radius: 150,
-    heading: 0,
-    northKnown: true,
+    arrow: 'right',
   }
 
   function fakeBridge(createResult = 0) {
