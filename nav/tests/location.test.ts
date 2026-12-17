@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  GPS_FRESH_SKIP_MS,
   LocationMonitor,
   RELAY_POLL_MS,
   fixFromPosition,
@@ -131,11 +132,14 @@ describe('fixFromPosition / fresher / isFresh', () => {
 function makeTelemetry() {
   const polls: (() => void)[] = []
   const calls: string[] = []
+  const delays: number[] = []
   return {
     polls,
     calls,
-    setIntervalFn: (fn: () => void) => {
+    delays,
+    setIntervalFn: (fn: () => void, ms: number) => {
       polls.push(fn)
+      delays.push(ms)
       return polls.length
     },
     clearIntervalFn: () => undefined,
@@ -171,7 +175,7 @@ describe('LocationMonitor — MacroDroid 위치 폴백', () => {
     expect(monitor.best()?.lat).toBe(16.0684)
   })
 
-  it('12초마다 중계를 다시 읽는다', async () => {
+  it('4초마다 중계를 다시 읽는다(1.1.4)', async () => {
     const t = makeTelemetry()
     let n = 0
     const monitor = new LocationMonitor({
@@ -187,11 +191,12 @@ describe('LocationMonitor — MacroDroid 위치 폴백', () => {
     monitor.start()
     await flush()
     expect(t.polls).toHaveLength(1)
+    expect(t.delays).toEqual([4_000])
+    expect(RELAY_POLL_MS).toBe(4_000)
+    expect(GPS_FRESH_SKIP_MS).toBe(4_000)
     n = 1
     t.polls[0]()
     await flush()
-    expect(RELAY_POLL_MS).toBe(12_000)
-    expect(t.calls ?? true).toBeTruthy()
   })
 
   it('토큰이 없으면 중계를 부르지 않고 off 로 알린다', async () => {
@@ -326,6 +331,61 @@ describe('LocationMonitor — MacroDroid 위치 폴백', () => {
     const fix = await pending
     expect(fix?.source).toBe('relay')
     expect(fix?.lat).toBe(16.0684)
+  })
+
+  it('pollRelayNow 는 GPS 가 방금 왔어도 중계를 바로 한 번 읽는다(화면 복귀)', async () => {
+    const t = makeTelemetry()
+    let fetches = 0
+    const geo: GeolocationLike = {
+      getCurrentPosition: (ok) => ok({ coords: { latitude: 16.05, longitude: 108.24 } }),
+      watchPosition: (ok) => {
+        ok({ coords: { latitude: 16.05, longitude: 108.24 } })
+        return 1
+      },
+    }
+    const monitor = new LocationMonitor({
+      relayUrl: RELAY,
+      token: TOKEN,
+      geolocation: geo,
+      fetchImpl: async () => {
+        fetches += 1
+        return fakeResponse(relayBody())
+      },
+      now: () => Date.parse('2026-12-15T22:00:10Z'),
+      setIntervalFn: t.setIntervalFn,
+      clearIntervalFn: t.clearIntervalFn,
+      onFix: () => undefined,
+    })
+    monitor.start()
+    await flush()
+    const before = fetches
+    await monitor.pollRelayNow()
+    expect(fetches).toBe(before + 1)
+  })
+
+  it('requestGpsNow 는 GPS 한 번을 직접 묻는다', async () => {
+    const t = makeTelemetry()
+    let gpsCalls = 0
+    const geo: GeolocationLike = {
+      getCurrentPosition: (ok) => {
+        gpsCalls += 1
+        ok({ coords: { latitude: 16.05, longitude: 108.24 } })
+      },
+    }
+    const monitor = new LocationMonitor({
+      relayUrl: '',
+      token: '',
+      geolocation: geo,
+      now: () => 1_000_000,
+      setIntervalFn: t.setIntervalFn,
+      clearIntervalFn: t.clearIntervalFn,
+      onFix: () => undefined,
+    })
+    monitor.start()
+    await flush()
+    const before = gpsCalls
+    monitor.requestGpsNow()
+    expect(gpsCalls).toBe(before + 1)
   })
 
   it('같은 자리 같은 시각은 두 번 알리지 않는다', async () => {

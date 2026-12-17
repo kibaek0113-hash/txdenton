@@ -280,17 +280,111 @@ describe('advance — GPS 로 구간 넘기기', () => {
 })
 
 describe('remaining', () => {
-  it('다음 회전까지 + 남은 구간을 더한다', () => {
+  it('다음 회전까지 + 다음 회전에서 시작하는 구간부터 모두 더한다', () => {
     const route = buildRoute()
     const fromStart = { lat: 10.7725, lon: 106.698 }
     const p = initialProgress()
     const rem = remaining(route, p, fromStart, 'foot')
-    // 다음 회전까지(약 226m) + 둘째 300m + 도착 0m
+    // steps[0].distance=120(출발→첫 회전), steps[1]=200(첫 회전→둘째),
+    // steps[2]=300(둘째→도착), steps[3]=0(도착).
+    // 지금 서 있는 index 0 에서는 다음 회전(steps[1])까지의 좌표 거리 + steps[1] + steps[2].
+    // 예전엔 steps[1] 을 빼먹어 500m 남짓으로 셌다.
     expect(rem.toTurn).toBeGreaterThan(200)
     expect(rem.toTurn).toBeLessThan(260)
-    expect(rem.distance).toBeGreaterThan(500)
-    expect(rem.distance).toBeLessThan(560)
-    expect(rem.duration).toBeGreaterThan(350)
+    expect(rem.distance).toBeCloseTo(rem.toTurn + 200 + 300, 5)
+    expect(rem.duration).toBeCloseTo(rem.distance / (4800 / 3600), 0)
+  })
+
+  it('구간이 넘어갈 때 남은 거리가 그 구간 길이만큼 튀지 않는다(340m→730m 회귀)', () => {
+    // 실제 티맵 응답처럼 8구간, 길이가 제각각(짧은 18m 뒤 283m)인 직선 경로.
+    // steps[i].distance = steps[i] → steps[i+1] 구간이다.
+    const legDistances = [19, 18, 283, 79, 30, 366, 22, 0]
+    const metersPerDegLat = (6371008.8 * Math.PI) / 180
+    let walked = 0
+    const steps = legDistances.map((distance, i) => {
+      const location = { lat: 35.1462 + walked / metersPerDegLat, lon: 126.8441 }
+      walked += distance
+      return {
+        kind: i === 0 ? ('depart' as const) : i === legDistances.length - 1 ? ('arrive' as const) : ('straight' as const),
+        instruction: i === 0 ? '출발' : i === legDistances.length - 1 ? '목적지 도착' : '직진',
+        road: '',
+        distance,
+        duration: 0,
+        location,
+        type: '',
+        modifier: '',
+      }
+    })
+    const route: Route = {
+      mode: 'foot',
+      destination: { name: '도착', ...steps[steps.length - 1].location },
+      distance: legDistances.reduce((a, b) => a + b, 0),
+      duration: 0,
+      steps,
+      points: steps.map((s) => s.location),
+    }
+
+    // 출발점에서는 다음 회전(19m) + 남은 모든 구간(18+283+79+30+366+22) = 전체 817m.
+    const startRem = remaining(route, initialProgress(), steps[0].location, 'foot')
+    expect(startRem.toTurn).toBeCloseTo(19, 1)
+    expect(startRem.distance).toBeCloseTo(817, 1)
+
+    // 구간 2/8 에 닿기 5m 전에서 구간 3/8 로 넘어가는 순간.
+    const turn2 = steps[2].location
+    const beforeFix = { lat: turn2.lat - 5 / metersPerDegLat, lon: turn2.lon }
+    const beforeProgress = { index: 1, lastDistance: 5, arrived: false, changed: false }
+    const afterProgress = advance(route, beforeProgress, beforeFix, 'foot')
+    expect(afterProgress.index).toBe(2)
+    const before = remaining(route, beforeProgress, beforeFix, 'foot')
+    const after = remaining(route, afterProgress, beforeFix, 'foot')
+    // 넘어간 뒤에도 그 구간 길이(283m)가 사라지거나 한꺼번에 더해지지 않는다.
+    expect(Math.abs(after.distance - before.distance)).toBeLessThan(2)
+    expect(before.distance).toBeGreaterThan(750)
+    expect(after.distance).toBeGreaterThan(750)
+  })
+
+  it('좌표가 흔들려 앞 구간으로 돌아가도 이미 넘어간 구간을 역행하지 않는다', () => {
+    const legDistances = [100, 100, 100, 0]
+    const metersPerDegLat = (6371008.8 * Math.PI) / 180
+    let walked = 0
+    const steps = legDistances.map((distance, i) => {
+      const location = { lat: 35.1462 + walked / metersPerDegLat, lon: 126.8441 }
+      walked += distance
+      return {
+        kind: i === 0 ? ('depart' as const) : i === legDistances.length - 1 ? ('arrive' as const) : ('straight' as const),
+        instruction: '',
+        road: '',
+        distance,
+        duration: 0,
+        location,
+        type: '',
+        modifier: '',
+      }
+    })
+    const route: Route = {
+      mode: 'foot',
+      destination: { name: '도착', ...steps[steps.length - 1].location },
+      distance: legDistances.reduce((a, b) => a + b, 0),
+      duration: 0,
+      steps,
+      points: steps.map((s) => s.location),
+    }
+    let p = initialProgress()
+    p = advance(route, p, steps[1].location, 'foot')
+    expect(p.index).toBe(1)
+    p = advance(route, p, steps[2].location, 'foot')
+    expect(p.index).toBe(2)
+    // GPS·중계가 갑자기 이전 구간(출발점·구간 1)으로 튀어도 index 는 내려가지 않는다.
+    const backToStart = advance(route, p, steps[0].location, 'foot')
+    expect(backToStart.index).toBe(2)
+    expect(backToStart.changed).toBe(false)
+    expect(backToStart.arrived).toBe(false)
+    const backToOne = advance(route, backToStart, steps[1].location, 'foot')
+    expect(backToOne.index).toBe(2)
+    expect(backToOne.changed).toBe(false)
+    // 다시 현재 회전 지점으로 돌아와도 그대로다.
+    const backOnTrack = advance(route, backToOne, steps[2].location, 'foot')
+    expect(backOnTrack.index).toBe(2)
   })
 
   it('도착하면 목적지까지의 직선거리만', () => {

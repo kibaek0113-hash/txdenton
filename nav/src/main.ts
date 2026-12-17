@@ -1,7 +1,7 @@
-// Even Navi 1.1.3 의 두뇌: 위치 · 목적지 · 경로 · 안경 HUD · 큰 방향 화살표 · 이어폰 안내.
+// Even Navi 1.1.4 의 두뇌: 위치 · 목적지 · 경로 · 안경 HUD · 큰 방향 화살표 · 이어폰 안내.
 //
 //   위치(GPS + MacroDroid 중계)
-//        │ 12초마다 / 걸을 때마다
+//        │ 4초마다 / 걸을 때마다 / 화면 복귀 즉시
 //        ▼
 //   구간 자동 전환(haversine)  ──▶  안경 세 글자 칸 HUD
 //        │                          (목적지·남은 거리 / 거리·회전·도로명 / 그다음 회전·조작)
@@ -608,6 +608,14 @@ function stopGuidance(): void {
   void paint(true)
 }
 
+// 화면·앱으로 돌아올 때: 밀려 있던 setInterval 을 기다리지 않고 중계 위치를 바로
+// 한 번 읽고 GPS 도 직접 묻는다. 안경 HUD 는 새 좌표가 오면 onFixTick 이 다시 그린다.
+function resumeLocationAndGlasses(rebuild: boolean): void {
+  monitor?.requestGpsNow()
+  void monitor?.pollRelayNow()
+  void resyncGlasses(rebuild)
+}
+
 // ── 안경 입력 ─────────────────────────────────────────────────────────────
 glasses.onInput((input) => {
   if (input === 'tap') {
@@ -650,20 +658,20 @@ glasses.onInput((input) => {
     return
   }
   if (input === 'foregroundEnter') {
-    // 안경 앱으로 돌아오면 HUD 와 화살표를 다시 맞추고 위치도 새로 읽는다.
-    monitor?.refresh()
-    void resyncGlasses(true)
+    // 안경 앱으로 돌아오면 밀린 폴링을 기다리지 않고 위치부터 즉시 갱신한다.
+    resumeLocationAndGlasses(true)
     return
   }
 })
 
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') stopSpeaking()
-    else {
-      monitor?.refresh()
-      void resyncGlasses(false)
+    if (document.hidden || document.visibilityState === 'hidden') {
+      stopSpeaking()
+      return
     }
+    // 화면이 다시 켜지면 setInterval 이 밀려 있으므로 중계를 바로 한 번 읽는다.
+    resumeLocationAndGlasses(false)
   })
 }
 
@@ -802,7 +810,7 @@ async function start(): Promise<void> {
   void paint(true)
   // 그림 칸(화살표)은 1초 타이머로 보내지 않는다 — 화살표·구간·미리보기·도착이
   // 바뀔 때 paintMap 이 그때 한 번만 보낸다(BLE 링크 보호).
-  // 폰 GPS 도 중계도 12초 안에 답하지 않으면 그 사실을 말한다(영원히 "확인 중"이면 고장으로 보인다).
+  // 첫 위치가 12초 안에 오지 않으면 그 사실을 말한다(영원히 "확인 중"이면 고장으로 보인다).
   setTimeout(() => {
     if (!fix) {
       ui.showHere(null, '위치를 받지 못했습니다. 폰 GPS 를 켜거나 설정에 MacroDroid 위치를 넣어 주세요.')

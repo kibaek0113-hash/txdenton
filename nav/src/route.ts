@@ -50,7 +50,11 @@ export interface RouteStep {
   instruction: string
   /** 도로명(없으면 ''). */
   road: string
-  /** 이 구간을 따라가는 거리(m). */
+  /**
+   * 이 구간의 시작점(location)에서 다음 step.location 까지의 거리(m).
+   * OSRM·티맵(중계) 모두 `steps[i].distance = steps[i] → steps[i+1]` 이며,
+   * 마지막 도착 step 의 distance 는 0 이다.
+   */
   distance: number
   /** 이 구간을 따라가는 시간(s). */
   duration: number
@@ -549,11 +553,16 @@ export function remaining(route: Route, progress: RouteProgress, fix: LatLon, mo
   const target = route.steps[index + 1]
   const toTurn = target ? haversine(fix, target.location) : 0
   let distance = toTurn
-  for (let i = index + 1; i <= lastIndex; i++) {
-    // 마지막(도착) step 의 distance 는 0 이지만, 남은 구간의 길이는 더한다.
-    if (i > index + 1) distance += route.steps[i].distance
+  if (progress.arrived) {
+    distance = haversine(fix, route.steps[lastIndex].location)
+  } else {
+    // 지금 걷는 구간(index)의 목표는 steps[index+1] 이고, 그 지점에 닿은 뒤 남은
+    // 길이는 steps[index+1].distance 부터다. steps[i].distance 는 steps[i] →
+    // steps[i+1] 구간이므로 index+1 을 빼면 안 된다 — 예전엔 그 구간 길이를
+    // 빼먹어, 구간이 넘어가는 순간 그 길이가 한꺼번에 더해지며 남은 거리가
+    // 오히려 늘어났다(340m → 730m). 마지막 도착 step 은 다음 구간이 없으므로 뺀다.
+    for (let i = index + 1; i < lastIndex; i++) distance += Math.max(0, route.steps[i].distance)
   }
-  if (progress.arrived) distance = haversine(fix, route.steps[lastIndex].location)
   return { distance, duration: travelDuration(distance, mode), toTurn }
 }
 

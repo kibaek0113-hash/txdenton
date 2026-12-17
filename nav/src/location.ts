@@ -3,7 +3,7 @@
 //   1) 폰의 GPS: navigator.geolocation. 크롬·삼성 인터넷에서는 그대로 되고,
 //      Even 앱의 WebView 에서는 막히거나 느릴 때가 있다(거부는 조용히 실패한다).
 //   2) MacroDroid 가 자기 폰 위치를 밀어 넣은 중계(?action=location): Even 앱
-//      안에서 확실히 되는 길이다. 12초마다 읽어 GPS 가 멈춘 자리를 메운다.
+//      안에서 확실히 되는 길이다. 4초마다 읽어 GPS 가 멈춘 자리를 메운다.
 //
 // 둘 중 더 새로운 좌표를 쓴다. 어느 쪽도 없으면 위치는 없는 것이고, 안경에는
 // 그 사실을 적는다 — 위치를 지어내지 않는다.
@@ -21,10 +21,10 @@ export interface GeoFix extends LatLon {
 }
 
 export const DEFAULT_RELAY_URL = 'https://txdenton.vercel.app/api/relay'
-/** 중계 위치를 읽는 간격 — GPS 가 신선하면 건너뛴다. */
-export const RELAY_POLL_MS = 12_000
-/** GPS 가 이보다 새로우면 중계를 부르지 않는다(배터리·요청 아끼기). */
-export const GPS_FRESH_SKIP_MS = 6_000
+/** 중계 위치를 읽는 간격 — 안내 중 위치가 12초씩 멈춰 보이지 않도록 4초마다. */
+export const RELAY_POLL_MS = 4_000
+/** GPS 가 이보다 새로우면 중계를 부르지 않는다(배터리·요청 아끼기). 4초 폴링에 맞춘다. */
+export const GPS_FRESH_SKIP_MS = 4_000
 /** 첫 GPS 를 이만큼 기다리고, 안 오면 중계 값으로 시작한다. */
 export const GPS_TIMEOUT_MS = 8000
 /** 이보다 오래된 좌표는 "지금"이 아니다. */
@@ -192,7 +192,7 @@ export interface MonitorDeps {
 
 /**
  * GPS 와 중계를 함께 보는 감시자. 한 번 시작하면 stop() 까지 돈다.
- * Even 앱 WebView 에서 GPS 가 막혀도 12초마다 중계를 읽으므로 안내가 멈추지 않는다.
+ * Even 앱 WebView 에서 GPS 가 막혀도 4초마다 중계를 읽으므로 안내가 멈추지 않는다.
  */
 export class LocationMonitor {
   private gps: GeoFix | null = null
@@ -278,6 +278,19 @@ export class LocationMonitor {
   async refresh(): Promise<GeoFix | null> {
     await Promise.all([this.getCurrentOnce(), this.pollRelay(true)])
     return this.best()
+  }
+
+  /**
+   * 화면·앱 복귀용 — 백그라운드에서 밀린 setInterval 을 기다리지 않고 중계 위치를
+   * 바로 한 번 읽는다(GPS 가 방금 왔어도 건너뛰지 않는다).
+   */
+  async pollRelayNow(): Promise<void> {
+    await this.pollRelay(true)
+  }
+
+  /** 화면·앱 복귀용 — GPS 콜백도 한 번 직접 묻는다(오래 걸려도 중계를 막지 않는다). */
+  requestGpsNow(): void {
+    this.getCurrent()
   }
 
   /** getCurrentPosition 은 콜백이 안 올 수도 있어 한 번만 기다리는 Promise 로 감싼다. */
