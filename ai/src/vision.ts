@@ -75,11 +75,46 @@ export function dataUrlParts(dataUrl: string): { mimeType: string; data: string 
   return { mimeType: m[1], data: m[2] }
 }
 
-export function buildGeminiVisionRequest(dataUrl: string, prompt: string): Record<string, unknown> {
+/**
+ * How much the vision model may think before it answers (1.4.7).
+ *
+ * `gemini-2.5-flash` thinks by default, and in front of a photo that is 20–30 s
+ * before its first word. Its `thinkingBudget: 0` turns thinking off completely.
+ * Gemini 3 and 4 Flash models (which `gemini-flash-latest` resolves to) no longer
+ * take `thinkingBudget`; their lowest level is `thinkingLevel: 'low'`.
+ */
+export function visionThinkingConfig(model: string): Record<string, string | number> {
+  const id = String(model || '').toLowerCase()
+  if (id.includes('gemini-2.5') && !id.includes('pro')) return { thinkingBudget: 0 }
+  if (/gemini-[34](\b|[.\-])|gemini-flash-(latest|lite-latest)/.test(id)) return { thinkingLevel: 'low' }
+  return {}
+}
+
+/**
+ * The thinking configs to try for one model, in order: its own, the other
+ * family's (an alias may move between Gemini versions), then none at all. A
+ * model that refuses the config with a 400 is retried with the next one.
+ */
+export function visionThinkingAttempts(model: string): (Record<string, string | number> | null)[] {
+  const primary = visionThinkingConfig(model)
+  if (!Object.keys(primary).length) return [null]
+  const alt: Record<string, string | number> =
+    'thinkingBudget' in primary ? { thinkingLevel: 'low' } : { thinkingBudget: 0 }
+  return [primary, alt, null]
+}
+
+export function buildGeminiVisionRequest(
+  dataUrl: string,
+  prompt: string,
+  model = GEMINI_CHAT_MODEL,
+  thinking: Record<string, string | number> | null = visionThinkingConfig(model),
+): Record<string, unknown> {
   const { mimeType, data } = dataUrlParts(dataUrl)
+  const generationConfig: Record<string, unknown> = { temperature: 0.25, maxOutputTokens: VISION_MAX_TOKENS }
+  if (thinking && Object.keys(thinking).length) generationConfig.thinkingConfig = thinking
   return {
     contents: [{ role: 'user', parts: [{ inlineData: { mimeType, data } }, { text: prompt }] }],
-    generationConfig: { temperature: 0.25, maxOutputTokens: VISION_MAX_TOKENS },
+    generationConfig,
   }
 }
 
@@ -155,6 +190,9 @@ function groqText(json: unknown): string {
   return typeof content === 'string' ? content : ''
 }
 
+/** A 400 that names thinking: the model does not take this thinking config. */
+const THINKING_REFUSED = /thinking/i
+
 async function geminiOnce(
   dataUrl: string,
   prompt: string,
@@ -162,17 +200,26 @@ async function geminiOnce(
   model: string,
   fetchFn: typeof fetch,
 ): Promise<Answer & { model: string }> {
-  let res: Response
+  let res: Response | null = null
+  let json: unknown = {}
   try {
-    res = await fetchFn(`${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify(buildGeminiVisionRequest(dataUrl, prompt)),
-    })
+    // 1.4.7: the first attempt asks the model not to think before answering;
+    // a model that refuses that config is asked again without it instead of
+    // failing the photo.
+    for (const thinking of visionThinkingAttempts(model)) {
+      res = await fetchFn(`${GEMINI_BASE}/${encodeURIComponent(model)}:generateContent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify(buildGeminiVisionRequest(dataUrl, prompt, model, thinking)),
+      })
+      json = await res.json().catch(() => ({}))
+      if (res.ok) break
+      if (res.status !== 400 || !THINKING_REFUSED.test(readError(json, res.statusText))) break
+    }
   } catch {
     throw new VisionError('인터넷 연결을 확인해 주세요.', false)
   }
-  const json = await res.json().catch(() => ({}))
+  if (!res) throw new VisionError('인터넷 연결을 확인해 주세요.', false)
   if (!res.ok) throw describeError('gemini', res.status, readError(json, res.statusText))
   const answer = parseAnswer(geminiText(json))
   if (!answer.headline && !answer.detail) throw new VisionError('사진에서 해설할 것을 찾지 못했어요.', false)

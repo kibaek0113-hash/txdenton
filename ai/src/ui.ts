@@ -34,6 +34,7 @@ import {
   type DoubleTapAction,
   type TapAction,
 } from './gestures'
+import { LIVE_VOICES } from './live'
 import { MODE_INFO, isMode, modeInfo, type Mode } from './modes'
 import { NEWS_CATS, formatWhen, itemLines, isNewsCat, type NewsCat, type NewsItem } from './news'
 import { photoTokenOf, pollUrl as photoPollUrl } from './photo'
@@ -419,7 +420,7 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
       deepgramModel: $<HTMLInputElement>('#set-deepgram-model').value.trim() || DEFAULT_SETTINGS.deepgramModel,
       geminiKey: $<HTMLInputElement>('#set-key').value.trim(),
       geminiModel: $<HTMLInputElement>('#set-model').value.trim() || DEFAULT_SETTINGS.geminiModel,
-      liveVoice: $<HTMLInputElement>('#set-live-voice').value.trim() || DEFAULT_SETTINGS.liveVoice,
+      liveVoice: $<HTMLSelectElement>('#set-live-voice').value || DEFAULT_SETTINGS.liveVoice,
       micSource: $<HTMLSelectElement>('#set-mic').value as Settings['micSource'],
       web: $<HTMLInputElement>('#set-web').checked,
       autoStop: $<HTMLInputElement>('#set-autostop').checked,
@@ -564,6 +565,25 @@ function fillWorldZones(): void {
   )
 }
 
+/** 1.4.7: the Gemini Live voices, with a saved name from an older install kept as its own choice. */
+function fillLiveVoices(saved = ''): void {
+  const sel = document.getElementById('set-live-voice') as HTMLSelectElement | null
+  if (!sel) return
+  const choices: { id: string; label: string }[] = [...LIVE_VOICES]
+  const value = saved.trim()
+  if (value && !choices.some((v) => v.id === value)) {
+    choices.push({ id: value, label: `${value} · 직접 정한 목소리` })
+  }
+  sel.replaceChildren(
+    ...choices.map((v) => {
+      const option = document.createElement('option')
+      option.value = v.id
+      option.textContent = v.label
+      return option
+    }),
+  )
+}
+
 /** How many lines the left card holds — the same geometry the glasses get. */
 function leftCapacity(): number {
   const box = lensContainers('cols2').find((c) => c.id === LEFT_ID)
@@ -610,8 +630,9 @@ function fillForm(s: Settings): void {
   $<HTMLInputElement>('#set-deepgram-key').value = s.deepgramKey
   $<HTMLInputElement>('#set-deepgram-model').value = s.deepgramModel
   $<HTMLInputElement>('#set-key').value = s.geminiKey
-  $<HTMLInputElement>('#set-model').value = s.geminiModel
-  $<HTMLInputElement>('#set-live-voice').value = s.liveVoice
+  $<HTMLSelectElement>('#set-model').value = s.geminiModel
+  fillLiveVoices(s.liveVoice)
+  $<HTMLSelectElement>('#set-live-voice').value = s.liveVoice
   $<HTMLSelectElement>('#set-mic').value = s.micSource
   $<HTMLInputElement>('#set-web').checked = s.web
   $<HTMLInputElement>('#set-autostop').checked = s.autoStop

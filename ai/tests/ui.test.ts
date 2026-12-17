@@ -310,7 +310,7 @@ describe('phone screen', () => {
 
     engine.value = 'live'
     ;(document.querySelector('#set-key') as HTMLInputElement).value = 'AIza'
-    ;(document.querySelector('#set-live-voice') as HTMLInputElement).value = 'Aoede'
+    ;(document.querySelector('#set-live-voice') as HTMLSelectElement).value = 'Aoede'
     document
       .querySelector('#settings-form')
       ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
@@ -322,7 +322,37 @@ describe('phone screen', () => {
   it('shows the saved engine and voice when the settings box is filled', () => {
     mount({ llm: 'live', geminiKey: 'AIza', liveVoice: 'Puck' })
     expect((document.querySelector('#set-llm') as HTMLSelectElement).value).toBe('live')
-    expect((document.querySelector('#set-live-voice') as HTMLInputElement).value).toBe('Puck')
+    expect((document.querySelector('#set-live-voice') as HTMLSelectElement).value).toBe('Puck')
+  })
+
+  it('lets the wearer pick a Live voice from the dropdown, with women and men (1.4.7)', () => {
+    const { handlers } = mount()
+    const voice = document.querySelector('#set-live-voice') as HTMLSelectElement
+    expect(voice.tagName).toBe('SELECT')
+    const options = [...voice.querySelectorAll('option')]
+    expect(options.map((o) => o.value)).toEqual(['Kore', 'Aoede', 'Charon', 'Puck', 'Fenrir', 'Orus'])
+    // Each option says in Korean whose voice it is.
+    expect(options.find((o) => o.value === 'Kore')?.textContent).toContain('여성')
+    expect(options.find((o) => o.value === 'Charon')?.textContent).toContain('남성')
+    // The help text says this is the real-time (Live) voice, and that the
+    // photo/normal answer voice is the phone's own TTS instead.
+    const help = voice.closest('label')?.querySelector('small')?.textContent ?? ''
+    expect(help).toContain('Gemini 4 Live')
+    expect(help).toContain('실시간 대화')
+    expect(help).toContain('TTS')
+
+    voice.value = 'Charon'
+    document
+      .querySelector('#settings-form')
+      ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    expect((handlers.onSave.mock.calls[0][0] as Settings).liveVoice).toBe('Charon')
+  })
+
+  it('keeps a voice name saved by an older install as an option of its own (1.4.7)', () => {
+    mount({ llm: 'live', geminiKey: 'AIza', liveVoice: 'Zephyr' })
+    const voice = document.querySelector('#set-live-voice') as HTMLSelectElement
+    expect(voice.value).toBe('Zephyr')
+    expect(voice.querySelector('option[value="Zephyr"]')?.textContent).toContain('Zephyr')
   })
 
   it('checks each key against the service it belongs to', () => {

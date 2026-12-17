@@ -50,6 +50,35 @@ export const LIVE_OUTPUT_MIME = `audio/pcm;rate=${LIVE_OUTPUT_RATE}`
 /** What the setup message asks for when the wearer saved no voice. */
 export const DEFAULT_LIVE_VOICE = 'Kore'
 
+/** One prebuilt Gemini Live voice the settings screen offers. */
+export interface LiveVoiceChoice {
+  id: string
+  label: string
+}
+
+/**
+ * 1.4.7: the Gemini Live voices the wearer can pick, each with a Korean word for
+ * its tone. The id is the API's case-sensitive `prebuiltVoiceConfig.voiceName`.
+ */
+export const LIVE_VOICES: readonly LiveVoiceChoice[] = [
+  { id: 'Kore', label: 'Kore · 여성 · 차분함' },
+  { id: 'Aoede', label: 'Aoede · 여성 · 밝음' },
+  { id: 'Charon', label: 'Charon · 남성 · 차분함' },
+  { id: 'Puck', label: 'Puck · 남성 · 또렷함' },
+  { id: 'Fenrir', label: 'Fenrir · 남성 · 묵직함' },
+  { id: 'Orus', label: 'Orus · 남성 · 단단함' },
+]
+
+/** True when the name is one of the offered voices. A typed name from an older install still works. */
+export function isLiveVoice(id: unknown): boolean {
+  return typeof id === 'string' && LIVE_VOICES.some((v) => v.id === id)
+}
+
+/** The Korean label for a voice id, or the id itself when it is not one of the offered ones. */
+export function liveVoiceLabel(id: string): string {
+  return LIVE_VOICES.find((v) => v.id === id)?.label ?? id
+}
+
 /** A handshake that has not finished by now is not going to. */
 export const LIVE_SETUP_TIMEOUT_MS = 10000
 /** After the tap that ends the question, the answer must start within this. */

@@ -7,6 +7,7 @@ import {
   DEFAULT_LIVE_VOICE,
   LIVE_INPUT_MIME,
   LIVE_MODEL,
+  LIVE_VOICES,
   LIVE_WS,
   LiveError,
   LiveSession,
@@ -15,11 +16,13 @@ import {
   createLivePlayer,
   describeLiveError,
   historyBlock,
+  isLiveVoice,
   joinTranscript,
   liveAvailable,
   liveFailureNote,
   liveMode,
   liveUrl,
+  liveVoiceLabel,
   parseLiveMessage,
   pcm16ToFloat,
   pcmMs,
@@ -453,6 +456,24 @@ describe('the mode helpers', () => {
     expect(parseSettings(JSON.stringify({ liveVoice: '  ' })).liveVoice).toBe(DEFAULT_LIVE_VOICE)
     expect(parseSettings(JSON.stringify({ llm: 'nonsense' })).llm).toBe('auto')
     expect(parseSettings(JSON.stringify({ llm: 'live' })).llm).toBe('live')
+  })
+
+  it('offers the Live voices with Korean descriptions, women and men (1.4.7)', () => {
+    const ids = LIVE_VOICES.map((v) => v.id)
+    expect(ids).toEqual(['Kore', 'Aoede', 'Charon', 'Puck', 'Fenrir', 'Orus'])
+    expect(LIVE_VOICES[0].label).toContain('여성')
+    expect(LIVE_VOICES.find((v) => v.id === 'Charon')?.label).toContain('남성')
+    expect(LIVE_VOICES.every((v) => v.label.includes(v.id) && /[가-힣]/.test(v.label))).toBe(true)
+    expect(isLiveVoice('Puck')).toBe(true)
+    expect(isLiveVoice('NotAVoice')).toBe(false)
+    expect(liveVoiceLabel('Kore')).toContain('여성')
+    // A name typed by an older install is still shown as itself.
+    expect(liveVoiceLabel('Custom')).toBe('Custom')
+    // The chosen voice reaches the setup message.
+    const setup = buildLiveSetup({ voice: 'Charon' }) as {
+      setup: { speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: string } } } }
+    }
+    expect(setup.setup.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe('Charon')
   })
 })
 

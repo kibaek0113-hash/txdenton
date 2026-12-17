@@ -20,7 +20,7 @@
         <span id="glasses-link" class="link-badge" data-state="connecting" title="안경(Even Hub) 연결 상태">
           <i aria-hidden="true"></i><b id="glasses-link-text">연결 중…</b>
         </span>
-        <span id="app-ver" class="pill">1.4.6</span>
+        <span id="app-ver" class="pill">1.4.7</span>
       </div>
     </header>
 
@@ -560,11 +560,14 @@
         </label>
 
         <label>
-          실시간 음성 목소리 (Gemini 4 Live)
-          <input id="set-live-voice" type="text" autocomplete="off" spellcheck="false" placeholder="Kore" />
+          실시간 대화 목소리 (Gemini 4 Live)
+          <select id="set-live-voice"></select>
           <small>
-            Gemini 4 Live의 기본 목소리 이름이에요. 바꾸지 않아도 되고, 답은 항상 한국어로 해요. 이어폰에서
-            바로 들리며, 안경 다리를 두 번 톡 누르면 멈춰요.
+            <b>Gemini 4 Live</b>로 실시간 대화할 때 이어폰에서 들리는 목소리예요(1.4.7). 여성(Kore·Aoede)과
+            남성(Charon·Puck·Fenrir·Orus) 중에 고르고 <b>저장</b>을 누르면 다음 대화부터 바뀌어요. 답은 항상
+            한국어로 하고, 안경 다리를 두 번 톡 누르면 멈춰요.
+            사진 해설·일반 답변을 읽어 주는 목소리는 폰의 기본 TTS(MacroDroid)라서 이 설정이 아니라 폰의
+            <b>설정 → 일반 → 텍스트 읽어주기(TTS)</b>에서 바꿔요.
           </small>
         </label>
 

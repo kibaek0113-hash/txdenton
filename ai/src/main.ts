@@ -1642,7 +1642,7 @@ async function checkPendingRelayPhoto(opts: { force?: boolean } = {}): Promise<b
     }
     // The room is spent: close it before the answer starts, so MacroDroid does
     // not take a photo nobody is waiting for while this one is explained.
-    if (photoTimer) await stopPhotoWait()
+    if (photoTimer) await stopPhotoWait(undefined, { restore: false })
     else void disarmPhotoWait(settings.relayUrl, token)
     if (mode !== 'photo') await setMode('photo')
     let dataUrl = photo.dataUrl ?? ''
@@ -1655,6 +1655,7 @@ async function checkPendingRelayPhoto(opts: { force?: boolean } = {}): Promise<b
     }
     if (!dataUrl) {
       ui.setPhotoNote('사진이 왔지만 열지 못했어요. 다시 찍어 주세요.', 'error')
+      if (idleNow()) await restoreIdleLens()
       return false
     }
     await explainPhotoWith(dataUrl)
@@ -1805,7 +1806,7 @@ async function checkPhotoFromPhone(): Promise<void> {
 }
 
 /** Closes the room (and says why, when there is something to say). */
-async function stopPhotoWait(note?: string): Promise<void> {
+async function stopPhotoWait(note?: string, opts: { restore?: boolean } = {}): Promise<void> {
   const wasOpen = photoTimer !== null
   if (photoTimer) clearInterval(photoTimer)
   photoTimer = null
@@ -1821,7 +1822,9 @@ async function stopPhotoWait(note?: string): Promise<void> {
     ui.setPhotoNote(note, 'ok')
     ui.setAskNote(note)
   }
-  if (idleNow() && phase === 'idle') await restoreIdleLens()
+  // 1.4.7: a photo that is about to be explained paints its own screen next,
+  // so the idle screen is not drawn over Bluetooth first just to be replaced.
+  if (opts.restore !== false && idleNow() && phase === 'idle') await restoreIdleLens()
 }
 
 /**
@@ -1869,7 +1872,7 @@ async function pollPhotoOnce(opts: { force?: boolean } = {}): Promise<boolean> {
         // The upload may still be finishing: the window stays open.
         return false
       }
-      await stopPhotoWait()
+      await stopPhotoWait(undefined, { restore: false })
       let dataUrl = photo.dataUrl ?? ''
       if (!dataUrl && photo.blob) {
         try {
@@ -1880,6 +1883,7 @@ async function pollPhotoOnce(opts: { force?: boolean } = {}): Promise<boolean> {
       }
       if (!dataUrl) {
         ui.setPhotoNote('사진이 왔지만 열지 못했어요. 다시 찍어 주세요.', 'error')
+        if (idleNow()) await restoreIdleLens()
         return false
       }
       await explainPhotoWith(dataUrl)
@@ -1907,13 +1911,22 @@ async function explainPhotoWith(dataUrl: string): Promise<void> {
   setPhase('thinking')
   ui.setStatus('busy', '사진을 보고 있어요…')
   ui.setPhotoNote('사진을 해설하는 중…')
+  ui.showPhotoPreview(dataUrl)
+  // 1.4.7: the request goes out before the lens paint over Bluetooth finishes.
+  // The photo is already in it; waiting for the paint first only added that
+  // round trip to the time the answer took.
+  const request = explainPhoto(dataUrl, question, settings, fetch, herePlaceLabel()).then(
+    (a) => ({ ok: true as const, a }),
+    (e: unknown) => ({ ok: false as const, e }),
+  )
   await paintPage('page', {
     [STATUS_ID]: lensStatus(['사진 해설 중']),
     [BODY_ID]: '사진을 보고 있어요…',
   })
   try {
-    ui.showPhotoPreview(dataUrl)
-    const a = await explainPhoto(dataUrl, question, settings, fetch, herePlaceLabel())
+    const outcome = await request
+    if (!outcome.ok) throw outcome.e
+    const a = outcome.a
     const result: AskResult = {
       headline: a.headline,
       lines: a.lines,
