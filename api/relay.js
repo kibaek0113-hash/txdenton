@@ -30,7 +30,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const SERVICE = 'txdenton-relay';
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 
 const MAX_PHOTO_BYTES = 4 * 1024 * 1024; // 4MB (Vercel 요청 본문 한도 4.5MB)
 const PHOTO_TTL_SECONDS = 180;
@@ -3441,6 +3441,8 @@ async function handlePlace(req, res, url) {
  *
  *   왜 중계를 거치나: TMAP appKey 는 비밀이라 안경 앱(웹뷰)에 넣을 수 없다. 키는
  *   Vercel 환경변수 TMAP_APP_KEY 에만 두고, 여기서 SK open API 를 대신 부른다.
+ *   TMAP 보행자 API 는 startName·endName 이 필수라(없으면 400 '필수 파라메터가 없습니다.')
+ *   중계가 이름 없는 호출에 '출발지'·'도착지'를 채워 보낸다(1.6.1).
  *   TMAP Free 는 보행자 경로 1,000건/일이고 한도를 넘으면 429 로 막힌다(0원).
  *   그때도 앱이 멈추지 않도록 실패는 모두 ok:false 로 답하고, 앱은 무료 도보
  *   (routing.openstreetmap.de/routed-foot)로 넘어간다.
@@ -3593,10 +3595,12 @@ async function handleWalk(req, res, url) {
     );
     return;
   }
-  const startName = tidyText(url.searchParams.get('startName') || '').slice(0, 60);
-  const endName = tidyText(url.searchParams.get('endName') || '').slice(0, 60);
-  const start = { lat: round(startLat, 7), lon: round(startLng, 7), ...(startName ? { name: startName } : {}) };
-  const end = { lat: round(endLat, 7), lon: round(endLng, 7), ...(endName ? { name: endName } : {}) };
+  // TMAP 보행자 경로는 startName·endName 이 필수다. 비우면 400 '필수 파라메터가 없습니다.'
+  // 가 오므로 이름이 없을 때는 '출발지'·'도착지'를 채워 보낸다(좌표만 아는 앱 호출도 통과).
+  const startName = tidyText(url.searchParams.get('startName') || '').slice(0, 60) || '출발지';
+  const endName = tidyText(url.searchParams.get('endName') || '').slice(0, 60) || '도착지';
+  const start = { lat: round(startLat, 7), lon: round(startLng, 7), name: startName };
+  const end = { lat: round(endLat, 7), lon: round(endLng, 7), name: endName };
 
   const key = `${start.lat},${start.lon}|${end.lat},${end.lon}`;
   const now = Date.now();
@@ -3629,8 +3633,8 @@ async function handleWalk(req, res, url) {
     startY: String(start.lat),
     endX: String(end.lon),
     endY: String(end.lat),
-    ...(startName ? { startName } : {}),
-    ...(endName ? { endName } : {}),
+    startName,
+    endName,
     reqCoordType: 'WGS84GEO',
     resCoordType: 'WGS84GEO',
   };

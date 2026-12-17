@@ -112,7 +112,7 @@ npm install --prefix guide && npm install --prefix ai   # 처음 한 번
 | `GET ?action=notify_poll&token=…` | 가장 오래된 알림 하나 (받으면 지워짐) | `{ ok, notification }` |
 | `GET ?action=news&cat=top\|economy\|tech\|society` | 구글 뉴스 한국판 RSS → JSON (5분 캐시, token 불필요, `limit` 1~20) | `{ ok, cat, label, items[{ title, source, publishedAt, link, summary, related }] }` |
 | `GET ?action=place&q=티파라치&lat=&lon=` | 국내 상호·주소 찾기 — 카카오맵 지도 화면이 쓰는 검색을 중계가 대신 부른다 (무료·키 없음, 10분 캐시, token 불필요, `limit` 1~20) | `{ ok, query, count, places[{ name, address, roadAddress, jibunAddress, lat, lon, kind, category, tel, distance }] }` |
-| `GET ?action=walk&startLat=&startLng=&endLat=&endLng=` | 티맵 보행자 경로 — 키(`TMAP_APP_KEY`)는 이 서버 환경변수에만 있고 안경 앱에는 없다 (1분 캐시, token 불필요, 하루 1,000건 무료) | `{ ok, provider:'tmap', totalDistance, totalTime, steps[{ turnType, description, name, distance, time, lat, lon }], geometry[[lng,lat]] }` — 한도·키 문제면 `{ ok:false, error:'tmap_quota'\|'tmap_not_configured', message }` |
+| `GET ?action=walk&startLat=&startLng=&endLat=&endLng=` | 티맵 보행자 경로 — 키(`TMAP_APP_KEY`)는 이 서버 환경변수에만 있고 안경 앱에는 없다 (1분 캐시, token 불필요, 하루 1,000건 무료). 티맵이 `startName`·`endName` 을 필수로 받으므로 이름을 비우면 중계가 `출발지`·`도착지`를 채워 보낸다(1.6.1) | `{ ok, provider:'tmap', totalDistance, totalTime, steps[{ turnType, description, name, distance, time, lat, lon }], geometry[[lng,lat]] }` — 한도·키 문제면 `{ ok:false, error:'tmap_quota'\|'tmap_not_configured', message }` |
 | `GET ?action=widget` | 안경 홈 대시보드 위젯이 5분마다 읽는 줄 (token 불필요, 시세 60초·날씨 10분 캐시) | `{ ok, cardLine1..4, expLine1..8, partial }` |
 
 대기 상태가 아닐 때 올리면 `409 not_armed` — MacroDroid 흐름을 건너뛰고 시험할 때만 `&force=1`.

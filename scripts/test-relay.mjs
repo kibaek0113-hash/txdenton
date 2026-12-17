@@ -19,6 +19,8 @@
  *      구글이 죽으면 지난 헤드라인) — TXDENTON_NEWS_BASE 로 가짜 구글 뉴스를 가리킨다.
  *   1.6.0 추가: ?action=walk (티맵 보행자 경로 — 키는 서버 환경변수에만, 1분 캐시,
  *      한도·키 오류는 ok:false 로 답해 앱이 무료 도보로 넘어가게) — TXDENTON_TMAP_BASE.
+ *   1.6.1: 티맵이 요구하는 startName·endName 을 중계가 채운다 — 이름 없는 호출은
+ *      '출발지'·'도착지'를 보내고, 가짜 티맵도 실제처럼 없으면 400 을 준다.
  */
 
 import http from 'node:http';
@@ -2161,7 +2163,8 @@ async function testPlaceLocal(base, place) {
 /**
  * 진짜 SK open API 를 부르지 않는다. TMAP 보행자 응답(GeoJSON FeatureCollection)의
  * 모양을 그대로 흉내 낸다 — Point(회전) 다음에 LineString(그 회전에서 다음 회전까지의 길).
- * appKey 헤더가 맞지 않으면 401, endLat=0 이면 429(하루 한도) 를 준다.
+ * appKey 헤더가 맞지 않으면 401, endLat=0 이면 429(하루 한도),
+ * startName·endName 이 없으면 400(필수 파라메터) 을 준다.
  */
 function startMockTmap() {
   const calls = [];
@@ -2193,6 +2196,12 @@ function startMockTmap() {
     }
     if (body && Number(body.endY) === 0) {
       send({ error: { code: 'QUOTA_EXCEEDED', message: 'daily quota exceeded' } }, 429);
+      return;
+    }
+    // 진짜 TMAP 은 startName·endName 이 없으면 400 '필수 파라메터가 없습니다.' 를 준다.
+    // 중계가 이름 없는 호출에 기본값을 채우는지 이 검사로 잡는다(1.6.1).
+    if (!body || !body.startName || !body.endName) {
+      send({ error: { code: 'PARAMETER_REQUIRED', message: '필수 파라메터가 없습니다.' } }, 400);
       return;
     }
     // 실제 TMAP 응답의 모양: feature 마다 index 가 1씩 늘고(Point 0 · LineString 1 · Point 2 …),
@@ -2352,6 +2361,39 @@ async function testWalkLocal(base, tmap) {
     assert.equal(r.json.start.name, '티파라치');
     assert.equal(r.json.end.name, '서부경찰서');
     return `${r.json.totalDistance}m · ${r.json.totalTime}초 · ${r.json.steps.length}회전`;
+  });
+
+  await check('이름이 없으면 startName·endName 을 채워 보낸다(티맵 400 필수 파라메터 방지)', async () => {
+    const bare =
+      '?action=walk&startLat=35.1461521&startLng=126.8441097&endLat=35.1526&endLng=126.8491&nocache=1';
+    const r = await call(base, bare);
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.ok, true, r.text);
+    assert.equal(r.json.provider, 'tmap');
+    assert.equal(r.json.start.name, '출발지');
+    assert.equal(r.json.end.name, '도착지');
+    const bareBody = tmap.calls[tmap.calls.length - 1].body;
+    assert.equal(bareBody.startName, '출발지');
+    assert.equal(bareBody.endName, '도착지');
+
+    // 한쪽만 준 경우에는 준 이름을 그대로, 빈 쪽만 기본값을 채운다.
+    const half = await call(
+      base,
+      `?action=walk&startLat=35.1461521&startLng=126.8441097&endLat=35.1526&endLng=126.8491&endName=${encodeURIComponent('서부경찰서')}&nocache=1`,
+    );
+    assert.equal(half.json.ok, true, half.text);
+    const halfBody = tmap.calls[tmap.calls.length - 1].body;
+    assert.equal(halfBody.startName, '출발지');
+    assert.equal(halfBody.endName, '서부경찰서');
+
+    // 공백만 준 이름은 빈 이름으로 보고 기본값을 채운다.
+    const blank = await call(
+      base,
+      `?action=walk&startLat=35.1461521&startLng=126.8441097&endLat=35.1526&endLng=126.8491&startName=${encodeURIComponent('   ')}&nocache=1`,
+    );
+    assert.equal(blank.json.ok, true, blank.text);
+    assert.equal(tmap.calls[tmap.calls.length - 1].body.startName, '출발지');
+    return '기본값 출발지·도착지 · 한쪽만 줘도 채움 · 공백도 기본값';
   });
 
   await check('appKey 는 헤더로만 나가고 응답에는 없다', async () => {
