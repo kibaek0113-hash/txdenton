@@ -22,6 +22,14 @@ import { shortPlaceName } from './weather'
 
 export const GROQ_VISION_MODEL = 'qwen/qwen3.8-27b'
 export const GEMINI_VISION_FALLBACK = 'gemini-flash-latest'
+/**
+ * The Flash models Gemini's own deprecations page names as the live targets
+ * (1.5.0): `gemini-2.5-flash` was shut down on 2026-12-01 and now answers 404
+ * (“no longer available to new users”) to a key that never called it, so the
+ * ladder below cannot stop at the 2.5 pair. Newest first — the Flash reads a
+ * menu better than the Flash-Lite, the Lite answers when Flash is out of quota.
+ */
+export const GEMINI_VISION_CURRENT = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'] as const
 export const VISION_MAX_TOKENS = 1200
 
 export type VisionProvider = 'gemini' | 'groq'
@@ -146,11 +154,25 @@ export function buildGroqVisionRequest(dataUrl: string, prompt: string, model = 
 }
 
 const MODEL_UNAVAILABLE =
-  /model_not_found|does not exist|do not have access|no access to (this |the )?model|model_permission_blocked|decommissioned|invalid model|model[^.\n]*not found|model is not supported|unsupported model/i
+  /model_not_found|does not exist|do not have access|no access to (this |the )?model|model_permission_blocked|decommissioned|invalid model|model[^.\n]*not found|model is not supported|unsupported model|no longer available|not found for api version|not supported for generatecontent/i
 
 /** Model ids that never read an image, however they are named. */
 const NOT_VISION = /whisper|tts|guard|embed|playai|moderation|rerank|compound/i
-const VISION_HINTS: RegExp[] = [/qwen3\.8/i, /qwen3?-?vl|qwen.*vision/i, /llama-4/i, /muse-spark/i, /pixtral/i, /llava/i, /vision/i]
+/**
+ * Groq's vision-capable families, best first (1.5.0). Llama 4 was retired in
+ * 2026 (Maverick 03-09, Scout 07-17), so Qwen 3.8 leads; the rest are kept so an
+ * account that still lists an older vision model is not left without one.
+ */
+const VISION_HINTS: RegExp[] = [
+  /qwen3\.8/i,
+  /qwen3?-?vl|qwen.*(vision|vl)/i,
+  /llama-4-maverick/i,
+  /llama-4-scout|llama-4/i,
+  /muse-spark/i,
+  /pixtral/i,
+  /llava/i,
+  /vision/i,
+]
 
 /** Chooses the best vision model out of an account's model list, if any. */
 export function pickVisionModel(ids: string[]): string | null {
@@ -160,6 +182,52 @@ export function pickVisionModel(ids: string[]): string | null {
     if (hit) return hit
   }
   return null
+}
+
+/** One entry of Gemini's `models.list` answer. */
+export interface GeminiModelInfo {
+  name?: string
+  supportedGenerationMethods?: string[]
+}
+
+/** Gemini ids that never read a photo, however they are named. */
+const NOT_GEMINI_VISION =
+  /embedding|imagen|image|tts|audio|live|veo|lyria|robotics|computer[- ]?use|omni|guard|learnlm/i
+
+/** `gemini-3.8-flash` → 3.8, an alias without a number → 0. */
+function geminiVersion(id: string): number {
+  const m = /^gemini-(\d+(?:\.\d+)?)/i.exec(id)
+  return m ? Number(m[1]) : 0
+}
+
+/**
+ * Chooses Gemini's best photo model out of the account's own list (1.5.0): a
+ * Flash that takes `generateContent`, the highest version first, a stable name
+ * over a preview of the same version. Returns null when the list holds none, so
+ * the caller keeps its own answer instead of calling a model that may not exist.
+ */
+export function pickGeminiVisionModel(models: readonly GeminiModelInfo[]): string | null {
+  const usable = models
+    .map((m) => ({
+      id: String(m?.name ?? '').replace(/^models\//, '').trim(),
+      methods: Array.isArray(m?.supportedGenerationMethods) ? m.supportedGenerationMethods : [],
+    }))
+    .filter((m) => !!m.id && !NOT_GEMINI_VISION.test(m.id))
+    // A list without the field (an older API) is still worth reading.
+    .filter((m) => !m.methods.length || m.methods.includes('generateContent'))
+  if (!usable.length) return null
+  const flash = usable.filter((m) => /flash/i.test(m.id))
+  const pool = flash.length ? flash : usable
+  return pool
+    .slice()
+    .sort((a, b) => {
+      const byVersion = geminiVersion(b.id) - geminiVersion(a.id)
+      if (byVersion) return byVersion
+      const pa = /preview|exp/i.test(a.id)
+      const pb = /preview|exp/i.test(b.id)
+      if (pa !== pb) return pa ? 1 : -1
+      return a.id.localeCompare(b.id)
+    })[0].id
 }
 
 function describeError(provider: VisionProvider, status: number, message: string): VisionError {
@@ -272,6 +340,57 @@ async function discoverGroqVision(key: string, fetchFn: typeof fetch): Promise<s
   }
 }
 
+/**
+ * Asks Gemini which models this key may use and picks a photo one, if any
+ * (1.5.0). The answer is what the account actually has, so a name this app does
+ * not know — a new Flash, a renamed Lite — is found without a release.
+ */
+export async function discoverGeminiVision(
+  key: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<string | null> {
+  try {
+    const res = await fetchFn(`${GEMINI_BASE}?pageSize=1000`, { headers: { 'x-goog-api-key': key } })
+    if (!res.ok) return null
+    const json = (await res.json().catch(() => ({}))) as { models?: GeminiModelInfo[] }
+    return pickGeminiVisionModel(json.models ?? [])
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The model a photo already answered with (1.5.0). A retired name costs only
+ * the first photo of a session: the model that did answer is tried first from
+ * then on, so the next photo is one request instead of four 404s.
+ */
+let learnedGeminiVision = ''
+let learnedGroqVision = ''
+
+/** For a test that runs more than one session in one process. */
+export function resetVisionModelCache(): void {
+  learnedGeminiVision = ''
+  learnedGroqVision = ''
+}
+
+/**
+ * The Gemini names to try for one photo, in order: the model that already
+ * answered, the wearer's setting, the `-latest` alias, the current Flash pair,
+ * then the 2.5 Lite that an existing project may still call. Duplicates are
+ * dropped, so a setting that names a fallback does not spend it twice.
+ */
+export function geminiVisionModels(settings: Pick<Settings, 'geminiModel'>): string[] {
+  const chosen = String(settings?.geminiModel ?? '').trim() || GEMINI_CHAT_MODEL
+  const ladder = [learnedGeminiVision, chosen, GEMINI_VISION_FALLBACK, ...GEMINI_VISION_CURRENT, GEMINI_CHAT_LITE]
+  return ladder.filter((m, i) => !!m && ladder.indexOf(m) === i)
+}
+
+/** The Groq names to try for one photo: the one that answered, then the default. */
+export function groqVisionModels(): string[] {
+  const ladder = [learnedGroqVision, GROQ_VISION_MODEL]
+  return ladder.filter((m, i) => !!m && ladder.indexOf(m) === i)
+}
+
 /** The engines `auto` tries, in order: Gemini first for its reading, then Groq. */
 export function visionOrder(settings: Settings): VisionProvider[] {
   if (settings.llm === 'gemini') return ['gemini']
@@ -282,10 +401,18 @@ export function visionOrder(settings: Settings): VisionProvider[] {
 export const NO_PHOTO_KEY =
   '사진 해설에는 Groq 또는 Gemini 키가 필요해요. 설정에서 무료 키를 넣어 주세요.'
 
+/** Every Gemini name was refused and the account lists no other photo model (1.5.0). */
+export const NO_GEMINI_PHOTO_MODEL =
+  'Gemini에서 지금 쓸 수 있는 사진 모델이 없어요. 설정에서 모델을 바꾸거나 Groq 키를 넣어 주세요.'
+
 /**
  * Explains one photo for the question that came with it. A provider chosen by
  * hand is used alone (so a wrong key is reported instead of spending the other
  * account); `auto` falls back on any failure.
+ *
+ * 1.5.0: one refused model name no longer ends the photo. Each engine walks its
+ * own ladder of names and, when every one of them is refused as missing, asks
+ * the account which photo model it actually offers.
  */
 export async function explainPhoto(
   dataUrl: string,
@@ -308,26 +435,47 @@ export async function explainPhoto(
     if (!key) continue
     try {
       if (provider === 'gemini') {
+        const models = geminiVisionModels(settings)
+        for (const model of models) {
+          try {
+            const a = await geminiOnce(dataUrl, prompt, key, model, fetchFn)
+            // A name further down the ladder is the one this account still has.
+            if (model !== models[0]) learnedGeminiVision = model
+            return { ...a, provider: 'gemini' }
+          } catch (e) {
+            if (!(e instanceof VisionError) || !e.modelMissing) throw e
+          }
+        }
+        // Every known name is gone: read the account's own list and use the
+        // newest Flash it offers. A 404 on that one too falls through to the
+        // next engine, which is all one more retired name can cost.
+        const discovered = await discoverGeminiVision(key, fetchFn)
+        if (!discovered || models.includes(discovered)) {
+          throw new VisionError(NO_GEMINI_PHOTO_MODEL, false, true)
+        }
+        const a = await geminiOnce(dataUrl, prompt, key, discovered, fetchFn)
+        learnedGeminiVision = discovered
+        return { ...a, provider: 'gemini' }
+      }
+      const groqModels = groqVisionModels()
+      let missing: VisionError | null = null
+      for (const model of groqModels) {
         try {
-          const a = await geminiOnce(dataUrl, prompt, key, settings.geminiModel || GEMINI_CHAT_MODEL, fetchFn)
-          return { ...a, provider: 'gemini' }
+          const a = await groqOnce(dataUrl, prompt, key, model, fetchFn)
+          if (model !== groqModels[0]) learnedGroqVision = model
+          return { ...a, provider: 'groq' }
         } catch (e) {
           if (!(e instanceof VisionError) || !e.modelMissing) throw e
-          // A retired name: the light model reads the same photo.
-          const a = await geminiOnce(dataUrl, prompt, key, GEMINI_CHAT_LITE, fetchFn)
-          return { ...a, provider: 'gemini' }
+          missing = e
         }
       }
-      try {
-        const a = await groqOnce(dataUrl, prompt, key, GROQ_VISION_MODEL, fetchFn)
-        return { ...a, provider: 'groq' }
-      } catch (e) {
-        if (!(e instanceof VisionError) || !e.modelMissing) throw e
-        const discovered = await discoverGroqVision(key, fetchFn)
-        if (!discovered) throw e
-        const a = await groqOnce(dataUrl, prompt, key, discovered, fetchFn)
-        return { ...a, provider: 'groq' }
+      const discovered = await discoverGroqVision(key, fetchFn)
+      if (!discovered || groqModels.includes(discovered)) {
+        throw missing ?? new VisionError('Groq에서 쓸 수 있는 사진 모델을 찾지 못했어요.', false, true)
       }
+      const a = await groqOnce(dataUrl, prompt, key, discovered, fetchFn)
+      learnedGroqVision = discovered
+      return { ...a, provider: 'groq' }
     } catch (e) {
       failures.push({ provider, error: e })
     }

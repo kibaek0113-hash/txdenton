@@ -2,16 +2,20 @@
 // three blocks every other answer uses. Gemini reads signs and menus first;
 // Groq keeps the answer when Gemini is rate-limited or blocked in Vietnam.
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '../src/settings'
 import {
+  NO_GEMINI_PHOTO_MODEL,
   NO_PHOTO_KEY,
   buildGeminiVisionRequest,
   buildGroqVisionRequest,
   dataUrlParts,
   explainPhoto,
+  geminiVisionModels,
   photoPrompt,
+  pickGeminiVisionModel,
   pickVisionModel,
+  resetVisionModelCache,
   visionOrder,
   visionThinkingAttempts,
   visionThinkingConfig,
@@ -206,5 +210,196 @@ describe('explaining a photo', () => {
     await expect(
       explainPhoto(DATA_URL, '이거 뭐야', bothKeys, async () => geminiOk('   ')),
     ).rejects.toThrow(/찾지 못했어요/)
+  })
+})
+
+describe('a retired photo model no longer ends the photo (1.5.0)', () => {
+  beforeEach(() => resetVisionModelCache())
+  afterEach(() => resetVisionModelCache())
+
+  const geminiOnly = { ...bothKeys, llm: 'gemini' as const }
+
+  /** 404 with the wording Google's API actually uses for a retired id. */
+  const retired = (model: string): Response =>
+    err(`This model models/${model} is no longer available to new users. Please update your code.`, 404)
+
+  function modelsCalled(urls: string[]): string[] {
+    return urls
+      .map((u) => /models\/([^/:?]+):generateContent/.exec(u)?.[1] ?? '')
+      .filter(Boolean)
+      .map(decodeURIComponent)
+  }
+
+  it('walks the whole ladder before giving the photo up', () => {
+    expect(geminiVisionModels(DEFAULT_SETTINGS)).toEqual([
+      'gemini-2.5-flash',
+      'gemini-flash-latest',
+      'gemini-3.8-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-2.5-flash-lite',
+    ])
+    // A setting that names a fallback does not spend it twice.
+    expect(geminiVisionModels({ geminiModel: 'gemini-flash-latest' })).toEqual([
+      'gemini-flash-latest',
+      'gemini-3.8-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-2.5-flash-lite',
+    ])
+    expect(geminiVisionModels({ geminiModel: '  ' })[0]).toBe('gemini-2.5-flash')
+  })
+
+  it('answers with the first Gemini name this account still has', async () => {
+    const urls: string[] = []
+    const r = await explainPhoto(DATA_URL, '이거 뭐야', geminiOnly, async (url) => {
+      urls.push(String(url))
+      const model = modelsCalled([String(url)])[0]
+      return model === 'gemini-3.5-flash-lite' ? geminiOk() : retired(model)
+    })
+    expect(r.provider).toBe('gemini')
+    expect(r.model).toBe('gemini-3.5-flash-lite')
+    expect(modelsCalled(urls)).toEqual([
+      'gemini-2.5-flash',
+      'gemini-flash-latest',
+      'gemini-3.8-flash',
+      'gemini-3.5-flash-lite',
+    ])
+  })
+
+  it('reads a 400 “is not found for API version” as a missing model too', async () => {
+    const r = await explainPhoto(DATA_URL, '이거 뭐야', geminiOnly, async (url) => {
+      const model = modelsCalled([String(url)])[0]
+      if (model === 'gemini-2.5-flash') {
+        return err(
+          'models/gemini-2.5-flash is not found for API version v1beta, or is not supported for generateContent.',
+          400,
+        )
+      }
+      return model === 'gemini-3.8-flash' ? geminiOk() : retired(model)
+    })
+    expect(r.model).toBe('gemini-3.8-flash')
+  })
+
+  it('asks the account which photo model it has when every known name is gone', async () => {
+    const urls: string[] = []
+    const r = await explainPhoto(DATA_URL, '이거 뭐야', geminiOnly, async (url, init) => {
+      urls.push(String(url))
+      const u = String(url)
+      if (!u.includes(':generateContent')) {
+        // The models.list call: this account has a Flash this app never knew.
+        expect((init?.headers as Record<string, string>)['x-goog-api-key']).toBe('AIza')
+        return new Response(
+          JSON.stringify({
+            models: [
+              { name: 'models/gemini-embedding-2', supportedGenerationMethods: ['embedContent'] },
+              { name: 'models/gemini-4.1-flash', supportedGenerationMethods: ['generateContent', 'countTokens'] },
+              { name: 'models/gemini-4-live', supportedGenerationMethods: ['bidiGenerateContent'] },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      const model = modelsCalled([u])[0]
+      return model === 'gemini-4.1-flash' ? geminiOk() : retired(model)
+    })
+    expect(r.provider).toBe('gemini')
+    expect(r.model).toBe('gemini-4.1-flash')
+    expect(urls[urls.length - 2]).toContain('pageSize=1000')
+  })
+
+  it('says what to change when the account lists no photo model either', async () => {
+    const urls: string[] = []
+    await expect(
+      explainPhoto(DATA_URL, '이거 뭐야', geminiOnly, async (url) => {
+        urls.push(String(url))
+        if (!String(url).includes(':generateContent')) {
+          return new Response(JSON.stringify({ models: [] }), { status: 200 })
+        }
+        return retired(modelsCalled([String(url)])[0])
+      }),
+    ).rejects.toThrow(NO_GEMINI_PHOTO_MODEL)
+    // Gemini was picked by hand, so Groq was not spent on the same photo.
+    expect(urls.every((u) => u.includes('generativelanguage'))).toBe(true)
+  })
+
+  it('tries the model that answered the last photo first', async () => {
+    const first: string[] = []
+    await explainPhoto(DATA_URL, '이거 뭐야', geminiOnly, async (url) => {
+      first.push(String(url))
+      const model = modelsCalled([String(url)])[0]
+      return model === 'gemini-3.8-flash' ? geminiOk() : retired(model)
+    })
+    const second: string[] = []
+    const r = await explainPhoto(DATA_URL, '이거 뭐야', geminiOnly, async (url) => {
+      second.push(String(url))
+      return geminiOk()
+    })
+    expect(r.model).toBe('gemini-3.8-flash')
+    // One request: the 404s of the first photo are not paid again.
+    expect(modelsCalled(second)).toEqual(['gemini-3.8-flash'])
+    expect(first.length).toBeGreaterThan(1)
+  })
+
+  it('picks the newest stable Flash the account takes a generateContent call on', () => {
+    expect(
+      pickGeminiVisionModel([
+        { name: 'models/gemini-2.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/gemini-3.8-flash-preview-09-2026', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/gemini-3.8-flash-image', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/gemini-embedding-2', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/gemini-3.8-live', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/gemini-4.2-pro', supportedGenerationMethods: ['countTokens'] },
+      ]),
+    ).toBe('gemini-3.8-flash')
+    expect(pickGeminiVisionModel([{ name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] }])).toBe(
+      'gemini-3.5-flash-lite',
+    )
+    // With no Flash at all, the other generateContent model still beats nothing.
+    expect(pickGeminiVisionModel([{ name: 'models/gemini-3.8-pro', supportedGenerationMethods: ['generateContent'] }])).toBe(
+      'gemini-3.8-pro',
+    )
+    expect(pickGeminiVisionModel([])).toBeNull()
+  })
+
+  it('finds a Groq vision model the app does not know by name', async () => {
+    const urls: string[] = []
+    const models: string[] = []
+    const r = await explainPhoto(DATA_URL, '이거 뭐야', { ...bothKeys, llm: 'groq' }, async (url, init) => {
+      const u = String(url)
+      urls.push(u)
+      if (u.endsWith('/models')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              { id: 'whisper-large-v3' },
+              { id: 'openai/gpt-oss-120b' },
+              { id: 'meta-models/muse-spark-open' },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string }
+      models.push(String(body.model))
+      return body.model === 'meta-models/muse-spark-open'
+        ? groqOk()
+        : err(`The model ${body.model} does not exist or you do not have access to it.`, 404)
+    })
+    expect(r.provider).toBe('groq')
+    expect(r.model).toBe('meta-models/muse-spark-open')
+    expect(models).toEqual(['qwen/qwen3.8-27b', 'meta-models/muse-spark-open'])
+    expect(urls.some((u) => u.endsWith('/models'))).toBe(true)
+  })
+
+  it('prefers Qwen 3.8 over a retired-family name in Groq’s list', () => {
+    expect(
+      pickVisionModel([
+        'whisper-large-v3',
+        'meta-llama/llama-4-scout-17b-16e-instruct',
+        'qwen/qwen3.8-27b',
+        'openai/gpt-oss-120b',
+      ]),
+    ).toBe('qwen/qwen3.8-27b')
+    expect(pickVisionModel(['whisper-large-v3', 'meta-models/muse-spark-open'])).toBe('meta-models/muse-spark-open')
   })
 })
