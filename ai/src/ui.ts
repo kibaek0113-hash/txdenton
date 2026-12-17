@@ -88,6 +88,8 @@ export interface UiHandlers {
   /** 📷 사진 대기 켜기 (and 끄기). */
   onPhotoWait: () => void
   onPhotoCancel: () => void
+  /** 📷 방금 찍은 사진 확인 (1.4.5): one immediate look at the relay room. */
+  onPhotoCheck: () => void
   /** 📷 A photo chosen from the album. */
   onPhotoFile: (file: File) => void
   /** 📰 A category chosen, a headline tapped, the list shown, or read aloud. */
@@ -257,6 +259,7 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
   // 📷 사진
   $('#photo-wait-btn').addEventListener('click', () => handlers.onPhotoWait())
   $('#photo-cancel-btn').addEventListener('click', () => handlers.onPhotoCancel())
+  $('#photo-check-btn').addEventListener('click', () => handlers.onPhotoCheck())
   // 1.2.4: the same two, from the buttons that stay on screen however far the
   // page is scrolled — the way out when the settings and the lens preview have
   // pushed the card's own buttons off the screen.
@@ -1215,6 +1218,15 @@ export function setPhotoWaiting(on: boolean, note?: string): void {
   const cancel = document.getElementById('photo-cancel-btn') as HTMLButtonElement | null
   if (wait) wait.disabled = on
   if (cancel) cancel.disabled = !on
+  // 1.4.5: the button that pulls a photo in now is there exactly while a wait is
+  // open — the Even app freezes the WebView while the Camera app is in front, so
+  // the wearer comes back to a lens that says “(대기 중)” and needs one tap that
+  // looks, without closing and opening the app.
+  const check = document.getElementById('photo-check-btn') as HTMLButtonElement | null
+  if (check) {
+    check.hidden = !on
+    check.disabled = !on
+  }
   // The same cancel, reachable however far the page is scrolled (1.2.4).
   showQuick('photo-stop-btn', on)
   setPhotoNote(note ?? (on ? '대기 중…' : '대기 꺼짐'))

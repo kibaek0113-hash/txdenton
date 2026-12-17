@@ -19,6 +19,22 @@ export const PHOTO_ARM_SECONDS = 120
 export const PHOTO_MAX_ARM_SECONDS = 900
 /** How often the app asks the room whether a photo has arrived. */
 export const PHOTO_POLL_MS = 1500
+/**
+ * A poll tick that arrives this much later than its 1.5 s is not a slow tick
+ * (1.4.5): it is the WebView waking up after the Camera app froze it, so the
+ * return happened without a `focus` or a `visibilitychange` to say so.
+ */
+export const PHOTO_FREEZE_GAP_MS = 4000
+
+/**
+ * Whether a tick that came this long after the last one is the WebView coming
+ * back from a freeze. Two missed ticks is already a return: nothing else makes
+ * a 1.5 s interval skip four seconds while the app is on screen.
+ */
+export function isPhotoReturnTick(gapMs: number): boolean {
+  if (!Number.isFinite(gapMs)) return false
+  return gapMs > Math.max(PHOTO_FREEZE_GAP_MS, PHOTO_POLL_MS * 2)
+}
 
 /**
  * The countdown on the lens: `2:00` → `1:50` → … (1.3.0). One helper so the

@@ -20,7 +20,7 @@
         <span id="glasses-link" class="link-badge" data-state="connecting" title="안경(Even Hub) 연결 상태">
           <i aria-hidden="true"></i><b id="glasses-link-text">연결 중…</b>
         </span>
-        <span id="app-ver" class="pill">1.4.4</span>
+        <span id="app-ver" class="pill">1.4.5</span>
       </div>
     </header>
 
@@ -261,6 +261,10 @@
           <button id="photo-wait-btn" class="ghost" type="button">📡 사진 대기 켜기 (2분)</button>
           <button id="photo-cancel-btn" class="ghost" type="button">⏹ 대기 끄기</button>
         </div>
+        <!-- 1.4.5: while the Camera app is in front, Android freezes this WebView, so the
+             wearer comes back to “(대기 중)” with the photo already in the room. This
+             button takes one look at the room right here, with no app restart. -->
+        <button id="photo-check-btn" class="primary" type="button" hidden>📷 방금 찍은 사진 확인</button>
         <label class="file">
           앨범에서 사진 고르기
           <input id="photo-file" type="file" accept="image/*" />

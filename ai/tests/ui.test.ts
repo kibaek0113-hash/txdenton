@@ -91,6 +91,7 @@ function mount(overrides: Partial<Settings> = {}) {
     onMode: vi.fn(),
     onPhotoWait: vi.fn(),
     onPhotoCancel: vi.fn(),
+    onPhotoCheck: vi.fn(),
     onPhotoFile: vi.fn(),
     onNews: vi.fn(),
     onNewsShow: vi.fn(),

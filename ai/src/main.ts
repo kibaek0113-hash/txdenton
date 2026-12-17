@@ -74,6 +74,7 @@ import {
 import {
   PHOTO_ARM_SECONDS,
   PHOTO_POLL_MS,
+  isPhotoReturnTick,
   waitCountdown,
   armPhotoWait,
   disarmPhotoWait,
@@ -460,6 +461,11 @@ let photoTimer: ReturnType<typeof setInterval> | null = null
 let photoDeadline = 0
 let photoPolling = false
 let photoPollStartedAt = 0
+/**
+ * When the wait's poll timer last ticked (1.4.5). A tick that comes back
+ * seconds late is the WebView waking up after a freeze, which is a return.
+ */
+let photoLastTickAt = 0
 /** The photo wait's countdown: one lens repaint every ten seconds. */
 let photoCountdownTimer: ReturnType<typeof setInterval> | null = null
 export const PHOTO_COUNTDOWN_MS = 10_000
@@ -1289,8 +1295,8 @@ async function handleTap(): Promise<void> {
     await toggleTransPause()
     return
   }
-  // While the room is open the phone may be in a pocket: a tap buys two
-  // minutes instead of starting something else.
+  // While the room is open the phone may be in a pocket: a tap asks whether the
+  // photo already came (1.4.5) and buys two minutes only when it did not.
   if (photoTimer) {
     await extendPhotoWait()
     return
@@ -1667,12 +1673,37 @@ async function startPhotoWait(question?: string): Promise<void> {
   await paintPhotoWait()
   startPhotoCountdown()
   if (photoTimer) clearInterval(photoTimer)
-  photoTimer = setInterval(() => void pollPhotoOnce(), PHOTO_POLL_MS)
+  // 1.4.5: a tick that arrives seconds late is the WebView waking up after the
+  // Camera app froze it — a return Android does not announce with `focus`. It is
+  // treated as one, so the look goes out at once instead of aging out a request
+  // the freeze left hanging.
+  photoTimer = setInterval(() => {
+    const now = Date.now()
+    const late = isPhotoReturnTick(photoLastTickAt ? now - photoLastTickAt : 0)
+    photoLastTickAt = now
+    void pollPhotoOnce(late ? { force: true } : {})
+  }, PHOTO_POLL_MS)
+  photoLastTickAt = Date.now()
   void pollPhotoOnce()
 }
 
-/** A tap while the room is open buys another two minutes. */
+/**
+ * A tap while the room is open: it asks once whether the photo is already there,
+ * and only buys another two minutes when it is not (1.4.5).
+ *
+ * The Camera app freezes this WebView while the wearer takes the picture, so a
+ * tap on the way back is often the first code that runs after the photo landed
+ * in the room. Until 1.4.4 that tap went straight to `armPhotoWait`: it put two
+ * more minutes on a wait whose photo was already waiting, and the lens stayed on
+ * “(대기 중)” until the wearer gave up and restarted the Even app.
+ */
 async function extendPhotoWait(): Promise<void> {
+  // The lens says the tap was heard: the look below can take a moment when a
+  // request the camera interrupted is still hanging.
+  await paintPhotoWait('사진 확인 중…')
+  if (await pollPhotoOnce({ force: true })) return
+  // A forced look that had to wait out a hanging request comes back as a retry a
+  // second from now, and that retry explains whatever photo it finds.
   const armed = await armPhotoWait(settings.relayUrl, photoTokenOf(settings), PHOTO_ARM_SECONDS)
   if (!armed.ok) {
     await stopPhotoWait('사진 대기를 이어 가지 못했어요. 인터넷을 확인해 주세요.')
@@ -1683,11 +1714,33 @@ async function extendPhotoWait(): Promise<void> {
   startPhotoCountdown()
 }
 
+/**
+ * The phone's 📷 방금 찍은 사진 확인 (1.4.5): the same look a tap makes, for the
+ * wearer who came back to the phone instead of to the glasses. The Even app keeps
+ * the WebView frozen while the Camera app is in front, so this is the one button
+ * that can pull the photo in without the app being closed and opened again.
+ */
+async function checkPhotoFromPhone(): Promise<void> {
+  if (!photoTimer) {
+    // No wait is open: the room may still hold a photo taken before this app was
+    // stopped — the same look startup makes.
+    if (await checkPendingRelayPhoto({ force: true })) return
+    ui.setPhotoNote('방에 아직 사진이 없어요. 안경 다리를 한 번 톡 하면 2분 더 기다려요.', 'ok')
+    return
+  }
+  ui.setPhotoNote('방금 찍은 사진을 확인하는 중…')
+  if (await pollPhotoOnce({ force: true })) return
+  // An answer or a look of its own was already running: its own note stands.
+  if (busy || phase !== 'idle') return
+  ui.setPhotoNote('아직 사진이 오지 않았어요. 잠시 뒤 다시 눌러 보거나 안경 다리를 톡 하세요.', 'ok')
+}
+
 /** Closes the room (and says why, when there is something to say). */
 async function stopPhotoWait(note?: string): Promise<void> {
   const wasOpen = photoTimer !== null
   if (photoTimer) clearInterval(photoTimer)
   photoTimer = null
+  photoLastTickAt = 0
   stopPhotoCountdown()
   photoDeadline = 0
   photoPolling = false
@@ -1711,9 +1764,14 @@ async function stopPhotoWait(note?: string): Promise<void> {
  * held the lock for six seconds — the wearer came back with the photo and the
  * lens kept saying “(대기 중)”. A return poll goes out after one second instead,
  * and only if that second has not passed yet does it wait for it.
+ *
+ * 1.4.5: it answers whether this look took a photo out and is having it
+ * explained. The wearer's tap asks that question ("방금 찍은 것 확인") and must
+ * know the difference between “it was already there” and “still nothing”,
+ * because only the first one skips the two-minute extension.
  */
-async function pollPhotoOnce(opts: { force?: boolean } = {}): Promise<void> {
-  if (!photoTimer || busy || phase !== 'idle') return
+async function pollPhotoOnce(opts: { force?: boolean } = {}): Promise<boolean> {
+  if (!photoTimer || busy || phase !== 'idle') return false
   const now = Date.now()
   const staleMs = opts.force ? PHOTO_RETURN_BYPASS_MS : PHOTO_POLL_STALE_MS
   if (photoPolling && now - photoPollStartedAt < staleMs) {
@@ -1723,7 +1781,7 @@ async function pollPhotoOnce(opts: { force?: boolean } = {}): Promise<void> {
         void pollPhotoOnce({ force: true })
       }, Math.max(0, staleMs - (now - photoPollStartedAt)))
     }
-    return
+    return false
   }
   const mine = ++photoPollSeq
   photoPolling = true
@@ -1734,13 +1792,13 @@ async function pollPhotoOnce(opts: { force?: boolean } = {}): Promise<void> {
     if (!status.ok) {
       // One lost poll is not the end: a phone can blink offline for a moment.
       if (Date.now() >= photoDeadline) await stopPhotoWait('사진 대기 시간이 끝났어요. 다시 물어봐 주세요.')
-      return
+      return false
     }
     if (status.hasPhoto) {
       const photo = await fetchRelayPhoto(settings.relayUrl, token)
       if (!photo.ok) {
         // The upload may still be finishing: the window stays open.
-        return
+        return false
       }
       await stopPhotoWait()
       let dataUrl = photo.dataUrl ?? ''
@@ -1753,19 +1811,20 @@ async function pollPhotoOnce(opts: { force?: boolean } = {}): Promise<void> {
       }
       if (!dataUrl) {
         ui.setPhotoNote('사진이 왔지만 열지 못했어요. 다시 찍어 주세요.', 'error')
-        return
+        return false
       }
       await explainPhotoWith(dataUrl)
-      return
+      return true
     }
     if (!status.armed && Date.now() >= photoDeadline) {
       // The question was answered with "no photo": the next one starts clean
       // instead of silently explaining a later picture for an old question.
       forgetPendingQuestion()
       await stopPhotoWait('시간 안에 사진이 오지 않았어요. 다시 물어보면 2분 더 기다려요.')
-      return
+      return false
     }
     await paintPhotoWait()
+    return false
   } finally {
     // A hung poll that ends after a newer one started must not free its lock.
     if (photoPollSeq === mine) photoPolling = false
@@ -3148,6 +3207,7 @@ ui.mountUi(settings, glasses.isReal, {
   onMode: (next) => void setMode(next, true),
   onPhotoWait: () => void startPhotoWait(),
   onPhotoCancel: () => void stopPhotoWait('사진 대기를 껐어요.'),
+  onPhotoCheck: () => void checkPhotoFromPhone(),
   onPhotoFile: (file) => void explainAlbumPhoto(file),
   onNews: (cat, opts) => void loadNews(cat, { nocache: opts?.nocache === true }),
   onNewsShow: () => void showNewsOnLens(),
