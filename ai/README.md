@@ -762,13 +762,14 @@ Even 앱 웹뷰에는 음성 엔진이 없으므로, 답변 본문을 MacroDroid
    옮겼습니다(`voiceConfig.prebuiltVoiceConfig.voiceName` + `languageCode`). 스펙에 없는 자리에 있던 필드
    때문에 첫 메시지가 읽히지 않고 소켓이 1007로 닫히던 것이 “계속 거절”의 원인이었습니다.
 2. **거절 이유 표시** — 1007·1008이면 서버의 `reason`을 90자까지 함께 적고, `error` 뒤 `close`를 1.5초
-   기다려 코드·이유를 잃지 않습니다(`describeLiveError`·`shortReason`·`LIVE_ERROR_GRACE_MS`).
+   기다려 코드·이유를 잃지 않습니다(`describeLiveError`·`shortReason`·`LIVE_ERROR_GRACE_MS`). 그 대기 중에
+   `setupComplete`가 오면 대기는 무효가 되어, 정상 세션을 오류로 닫지 않습니다.
 3. **첫 메시지 스펙 고정 테스트** — `setup`·`generationConfig`에 스펙에 있는 이름만 들어가는지 확인하는
    테스트를 더했습니다(같은 실수가 다시 들어오면 실패).
 4. **사진 요청 정리** — `gemini-2.5-flash`가 라우팅되는 `gemini-3.5-flash-lite`에는 `thinkingLevel: 'minimal'`을
    먼저 보내 400 왕복을 없앴습니다(`visionThinkingConfig`). 실제 2.5 Flash는 예전처럼 `thinkingBudget: 0`.
-5. **테스트** — 49개 파일 831개 통과(신규 5: 목소리 위치·첫 메시지 스펙·거절 이유·error→close 순서·
-   close 없을 때 대체 문구), `npm run build`(`tsc --noEmit && vite build`) 통과.
+5. **테스트** — 49개 파일 832개 통과(신규 6: 목소리 위치·첫 메시지 스펙·거절 이유·error→close 순서·
+   close 없을 때 대체 문구·grace 중 setup 완료), `npm run build`(`tsc --noEmit && vite build`) 통과.
 
 ## 1.4.7에서 바뀐 것 (요약)
 
