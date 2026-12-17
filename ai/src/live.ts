@@ -10,7 +10,18 @@
 //   WSS /ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent
 //   first message  { setup: { model, generationConfig, systemInstruction, tools,
 //                              inputAudioTranscription, outputAudioTranscription,
-//                              speechConfig, realtimeInputConfig } }
+//                              realtimeInputConfig } }
+//   voice          generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName
+//                  (+ speechConfig.languageCode)
+//
+// 1.4.8: `speechConfig` was sent at the top of `setup`, where
+// `BidiGenerateContentSetup` has no such field (it is a `GenerationConfig`
+// field). The API could not parse the message, so every session closed with
+// 1007 before `setupComplete` and the wearer only ever saw "Gemini 4 Live가 이
+// 요청을 거절했어요". Verified against ai.google.dev/api/live (the setup schema
+// and `GenerationConfig`) and the Live API capabilities guide (voice, language,
+// VAD, transcription), then moved beside `responseModalities`. The close reason
+// is now shown too, so a refused field names itself on the phone.
 //   client         { realtimeInput: { audio: { data: base64, mimeType } } }
 //                  { realtimeInput: { audioStreamEnd: true } }
 //   server         { setupComplete }
@@ -81,6 +92,11 @@ export function liveVoiceLabel(id: string): string {
 
 /** A handshake that has not finished by now is not going to. */
 export const LIVE_SETUP_TIMEOUT_MS = 10000
+/**
+ * After the socket's `error` event, how long the `close` that carries the code and
+ * reason is waited for before the generic message is used (1.4.8).
+ */
+export const LIVE_ERROR_GRACE_MS = 1500
 /** After the tap that ends the question, the answer must start within this. */
 export const LIVE_TURN_TIMEOUT_MS = 30000
 /** A session that failed is left alone for this long, then tried again. */
@@ -170,6 +186,7 @@ export function historyBlock(turns: readonly Turn[] = []): string {
 export function buildLiveSetup(opts: LiveSetupOptions = {}): Record<string, unknown> {
   const now = opts.now ?? new Date()
   const search = opts.search !== false
+  const language = opts.language || 'ko-KR'
   const prompt =
     buildSystemPrompt(now, {
       search,
@@ -183,22 +200,27 @@ export function buildLiveSetup(opts: LiveSetupOptions = {}): Record<string, unkn
       generationConfig: {
         responseModalities: ['AUDIO'],
         temperature: 0.6,
+        // 1.4.8: the voice lives inside generationConfig (`GenerationConfig.
+        // speechConfig`). At the top of `setup` it is an unknown field and the
+        // whole message is refused with 1007.
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: opts.voice || DEFAULT_LIVE_VOICE },
+          },
+          // Without this the prebuilt voices are conditioned on en-US, which
+          // pulls a Korean answer into an English accent.
+          languageCode: language,
+        },
       },
       systemInstruction: { parts: [{ text: prompt }] },
       // Google Search is the same tool the text route uses; without it the model
       // would refuse the weather, prices and today's news it cannot know.
       ...(search ? { tools: [{ googleSearch: {} }] } : {}),
       inputAudioTranscription: {
-        languageCodes: [opts.language || 'ko-KR'],
+        languageCodes: [language],
         customVocabulary: liveVocabulary(opts.location?.label),
       },
       outputAudioTranscription: {},
-      speechConfig: {
-        voiceConfig: {
-          prebuiltVoiceConfig: { voiceName: opts.voice || DEFAULT_LIVE_VOICE },
-        },
-        languageCode: opts.language || 'ko-KR',
-      },
       // End of speech is the server's call; the pause is the wearer's.
       realtimeInputConfig: {
         automaticActivityDetection: {
@@ -398,12 +420,40 @@ export class LiveError extends Error {
 }
 
 /**
+ * Google's close reason, made safe for one line and short enough for the lens.
+ * The reason is the diagnosis ("Unknown name \"speechConfig\" at 'setup'"), so
+ * it is kept as it came instead of being replaced by a guess.
+ */
+export function shortReason(reason = '', max = 90): string {
+  const clean = String(reason || '')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!clean) return ''
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean
+}
+
+/**
  * What a failed session means in the wearer's words. The interesting cases are
  * the free-tier limit (429), the Vietnam region block, and a model the key cannot
  * use — the three that decide whether the fallback to Groq matters.
+ *
+ * 1.4.8: a socket close code is the server's own verdict and is read before the
+ * text, so a 1007 whose reason happens to say "not supported" is not mistaken for
+ * a dead model; and 1007/1008 carry the reason the server gave, because that is
+ * what names the field the setup got wrong.
  */
 export function describeLiveError(code: number, message = ''): LiveError {
   const text = message || ''
+  if (code === 1007 || code === 1008) {
+    const why = shortReason(text)
+    return new LiveError(
+      `Gemini 4 Live가 이 요청을 거절했어요.${why ? ` 서버: ${why}` : ''} 잠시 뒤 다시 시도해 주세요.`,
+    )
+  }
+  if (code === 1011) {
+    return new LiveError('Gemini 4 Live 서버가 응답하지 않아요. 잠시 뒤 다시 시도해 주세요.')
+  }
   if (code === 429 || /RESOURCE_EXHAUSTED|quota|rate limit/i.test(text)) {
     return new LiveError('Gemini 4 Live 무료 사용량 한도에 걸렸어요. 잠시 뒤 다시 물어봐 주세요.', true)
   }
@@ -417,14 +467,8 @@ export function describeLiveError(code: number, message = ''): LiveError {
   ) {
     return new LiveError('Gemini 키가 올바르지 않아요. 설정에서 키를 확인해 주세요.', false, true)
   }
-  if (code === 404 || /model[^.\n]*not found|does not exist|not supported/i.test(text)) {
+  if (code === 404 || /model[^.\n]*not found|does not exist|model is not supported|unsupported model/i.test(text)) {
     return new LiveError('이 Gemini 키로는 Gemini 4 Live를 쓸 수 없어요.', false, true)
-  }
-  if (code === 1008 || code === 1007) {
-    return new LiveError('Gemini 4 Live가 이 요청을 거절했어요. 잠시 뒤 다시 시도해 주세요.')
-  }
-  if (code === 1011) {
-    return new LiveError('Gemini 4 Live 서버가 응답하지 않아요. 잠시 뒤 다시 시도해 주세요.')
   }
   return new LiveError(
     text ? `Gemini 4 Live 오류: ${text}` : 'Gemini 4 Live에 연결하지 못했어요. 인터넷을 확인해 주세요.',
@@ -569,11 +613,18 @@ export class LiveSession {
     }
     socket.onmessage = (ev) => this.handle(ev?.data)
     socket.onerror = () => {
-      // A handshake refusal (a bad key, a blocked region) arrives here with no
-      // detail; the close event that follows carries the code.
-      this.fail(new LiveError('Gemini 4 Live에 연결하지 못했어요. 인터넷과 키를 확인해 주세요.'))
+      // A handshake refusal (a bad key, a blocked region, a setup field the API
+      // cannot read) arrives here first and the `close` that follows carries the
+      // code and reason. Failing here at once would hide that 1007/1008 behind
+      // "check the internet", so the close gets a moment to arrive.
+      if (this.ready || this.closed || this.errorTimer) return
+      this.errorTimer = setTimeout(() => {
+        this.errorTimer = null
+        this.fail(new LiveError('Gemini 4 Live에 연결하지 못했어요. 인터넷과 키를 확인해 주세요.'))
+      }, LIVE_ERROR_GRACE_MS)
     }
     socket.onclose = (ev) => {
+      this.clearErrorTimer()
       if (this.closed || this.completed) {
         this.closed = true
         return
@@ -591,6 +642,16 @@ export class LiveSession {
 
   /** An error the server sent in a message, kept for the close that follows. */
   private lastInBandError = ''
+
+  /** The wait for `close` after `error`, so the close code is not lost. */
+  private errorTimer: ReturnType<typeof setTimeout> | null = null
+
+  private clearErrorTimer(): void {
+    if (this.errorTimer) {
+      clearTimeout(this.errorTimer)
+      this.errorTimer = null
+    }
+  }
 
   /**
    * Streams one chunk of the microphone. Chunks that arrive before the setup is
@@ -675,6 +736,7 @@ export class LiveSession {
   cancel(): void {
     this.closed = true
     this.completed = true
+    this.clearErrorTimer()
     this.rejectTurn?.(new LiveError('정지했어요.'))
     this.resolveTurn = null
     this.rejectTurn = null
@@ -689,6 +751,7 @@ export class LiveSession {
   /** Closes after a finished answer. */
   close(): void {
     this.closed = true
+    this.clearErrorTimer()
     try {
       this.socket?.close(1000, 'done')
     } catch {
@@ -735,6 +798,7 @@ export class LiveSession {
 
   private fail(error: LiveError): void {
     if (this.closed) return
+    this.clearErrorTimer()
     if (!this.error) this.error = error
     this.closed = true
     this.settleOpen(error)

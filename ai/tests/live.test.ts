@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_LIVE_VOICE,
+  LIVE_ERROR_GRACE_MS,
   LIVE_INPUT_MIME,
   LIVE_MODEL,
   LIVE_VOICES,
@@ -27,6 +28,7 @@ import {
   pcm16ToFloat,
   pcmMs,
   pcmToBase64,
+  shortReason,
   type LiveSocket,
 } from '../src/live'
 import { DEFAULT_SETTINGS, engineLabel, parseSettings } from '../src/settings'
@@ -106,13 +108,48 @@ describe('the live endpoint and setup message (gemini-4-live)', () => {
     expect(setup.setup.tools).toEqual([{ googleSearch: {} }])
   })
 
+  it('puts the voice inside generationConfig, where the setup schema has it (1.4.8)', () => {
+    const setup = buildLiveSetup({ voice: 'Puck' }) as {
+      setup: Record<string, unknown> & {
+        generationConfig: {
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: string } }; languageCode: string }
+        }
+      }
+    }
+    // The bug: `speechConfig` at the top of `setup` is not a field of
+    // `BidiGenerateContentSetup`, so the API refused the whole message (1007).
+    expect(setup.setup.speechConfig).toBeUndefined()
+    expect(setup.setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe('Puck')
+    expect(setup.setup.generationConfig.speechConfig.languageCode).toBe('ko-KR')
+  })
+
+  it('keeps only fields the live setup schema knows', () => {
+    const setup = buildLiveSetup() as { setup: Record<string, unknown> }
+    // Everything the first message carries, from ai.google.dev/api/live
+    // (BidiGenerateContentSetup) plus the two configs it nests.
+    for (const key of Object.keys(setup.setup)) {
+      expect([
+        'model',
+        'generationConfig',
+        'systemInstruction',
+        'tools',
+        'inputAudioTranscription',
+        'outputAudioTranscription',
+        'realtimeInputConfig',
+      ]).toContain(key)
+    }
+    const generationConfig = setup.setup.generationConfig as Record<string, unknown>
+    for (const key of Object.keys(generationConfig)) {
+      expect(['responseModalities', 'temperature', 'speechConfig']).toContain(key)
+    }
+  })
+
   it('turns on both transcriptions, in Korean and with the day’s words', () => {
     const setup = buildLiveSetup({ voice: 'Puck' }) as {
       setup: {
         model: string
         inputAudioTranscription: { languageCodes: string[]; customVocabulary: string[] }
         outputAudioTranscription: Record<string, unknown>
-        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: string } }; languageCode: string }
         realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: number } }
       }
     }
@@ -122,17 +159,15 @@ describe('the live endpoint and setup message (gemini-4-live)', () => {
     expect(setup.setup.inputAudioTranscription.customVocabulary).toContain('날씨')
     expect(setup.setup.inputAudioTranscription.customVocabulary).not.toContain('다낭')
     expect(setup.setup.outputAudioTranscription).toEqual({})
-    expect(setup.setup.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe('Puck')
-    expect(setup.setup.speechConfig.languageCode).toBe('ko-KR')
     expect(setup.setup.realtimeInputConfig.automaticActivityDetection.silenceDurationMs).toBeGreaterThan(0)
   })
 
   it('uses the saved voice, else the default one', () => {
     const voiceOf = (opts: { voice?: string }) => {
       const setup = buildLiveSetup(opts) as {
-        setup: { speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: string } } } }
+        setup: { generationConfig: { speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: string } } } } }
       }
-      return setup.setup.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName
+      return setup.setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName
     }
     expect(voiceOf({})).toBe(DEFAULT_LIVE_VOICE)
     expect(voiceOf({ voice: 'Aoede' })).toBe('Aoede')
@@ -277,6 +312,25 @@ describe('what a failure means', () => {
     expect(describeLiveError(0, '').message).toContain('연결하지 못했어요')
   })
 
+  it('shows the reason the server gave for a refused setup (1.4.8)', () => {
+    const refused = describeLiveError(
+      1007,
+      'Invalid JSON payload received. Unknown name "speechConfig" at \'setup\': Cannot find field.',
+    )
+    expect(refused.message).toContain('거절')
+    // The reason names the field that was wrong, so the next fix is visible.
+    expect(refused.message).toContain('speechConfig')
+    expect(refused.fatal).toBe(false)
+    // One lens line: a long reason is trimmed, and a newline never reaches it.
+    expect(shortReason(' a\n b ')).toBe('a b')
+    expect(shortReason('x'.repeat(300)).length).toBe(90)
+    expect(describeLiveError(1008, 'y'.repeat(300)).message.length).toBeLessThan(200)
+    // A refused setup whose reason happens to say "not supported" is still a
+    // refused setup, not a model the key cannot use.
+    expect(describeLiveError(1007, 'thinking_level is not supported').fatal).toBe(false)
+    expect(describeLiveError(1007, 'thinking_level is not supported').message).toContain('not supported')
+  })
+
   it('tells the wearer the ordinary route is taking over', () => {
     expect(liveFailureNote(new LiveError('Gemini 4 Live 무료 사용량 한도에 걸렸어요.', true))).toContain(
       'Groq·Gemini',
@@ -399,6 +453,36 @@ describe('one live session', () => {
     await expect(opened).rejects.toBeInstanceOf(LiveError)
   })
 
+  it('keeps the close code and reason when the error event comes first (1.4.8)', async () => {
+    vi.useFakeTimers()
+    try {
+      const { socket, session } = harness()
+      const opened = session.open()
+      socket.open()
+      // The browser fires `error`, then `close` with what the server said.
+      socket.onerror?.({})
+      socket.onclose?.({ code: 1007, reason: 'Unknown name "speechConfig" at \'setup\'' })
+      await expect(opened).rejects.toThrow(/speechConfig/)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('falls back to the generic message when no close follows the error', async () => {
+    vi.useFakeTimers()
+    try {
+      const { socket, session } = harness()
+      const opened = session.open()
+      socket.open()
+      socket.onerror?.({})
+      const assertion = expect(opened).rejects.toThrow(/인터넷과 키/)
+      await vi.advanceTimersByTimeAsync(LIVE_ERROR_GRACE_MS + 100)
+      await assertion
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('hands back the words heard so far when the answer fails', async () => {
     const { socket, session } = harness()
     const opened = session.open()
@@ -471,9 +555,9 @@ describe('the mode helpers', () => {
     expect(liveVoiceLabel('Custom')).toBe('Custom')
     // The chosen voice reaches the setup message.
     const setup = buildLiveSetup({ voice: 'Charon' }) as {
-      setup: { speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: string } } } }
+      setup: { generationConfig: { speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: string } } } } }
     }
-    expect(setup.setup.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe('Charon')
+    expect(setup.setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe('Charon')
   })
 })
 

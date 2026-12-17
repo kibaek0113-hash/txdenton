@@ -1,4 +1,4 @@
-# Even AI Voice · 올인원 비서 (1.4.7)
+# Even AI Voice · 올인원 비서 (1.4.8)
 
 이븐 리얼리티즈 G2 안경과 Even R1 링을 위한 **올인원 비서**예요. 안경 다리(또는 링)를 톡 누르고 말하면
 안경 렌즈에는 짧은 답이, 이어폰에는 말하듯 읽어 주는 답이 나옵니다. 폰 화면에는 **다섯 개의 탭**이 있고,
@@ -221,6 +221,31 @@
   찾아 올라갈 필요가 없습니다. 다른 탭(비서·뉴스·소리)을 누르면 대기는 그 자리에서 꺼집니다.
 - 이 앱은 안드로이드 **뒤로가기를 가로채지 않습니다**(`history`·`popstate`·`keydown` 처리 없음).
   뒤로가기 동작은 Even 앱(웹뷰 호스트)이 정하고, 앱 안에서는 위의 고정 버튼으로 나오면 됩니다.
+
+### 실시간 대화가 연결되게 고쳤습니다 (1.4.8)
+
+- **원인**: `buildLiveSetup()`이 목소리 설정(`speechConfig`)을 **setup 메시지 맨 위**에 넣고 있었습니다.
+  Gemini Live API의 첫 메시지(`BidiGenerateContentSetup`)에는 그 자리에 `speechConfig`가 없고
+  (`GenerationConfig`의 필드입니다), API는 모르는 필드가 있으면 메시지 전체를 읽지 못해 소켓을
+  **1007**로 닫습니다. 그래서 목소리를 무엇으로 골라도 `setupComplete`가 오지 않고, 화면에는
+  “Gemini 4 Live가 이 요청을 거절했어요”만 남았습니다(그 뒤 10분은 실시간 모드를 쉬었습니다).
+- **1.4.8**: `speechConfig`를 **`generationConfig.speechConfig`**로 옮겼습니다(공식 스펙
+  `ai.google.dev/api/live`의 `BidiGenerateContentSetup`·`GenerationConfig`). 목소리는
+  `voiceConfig.prebuiltVoiceConfig.voiceName`, 언어는 `speechConfig.languageCode: "ko-KR"`
+  (이 값을 빼면 미리 만든 목소리가 en-US 기준이 되어 한국어 답에 영어 억양이 섞입니다).
+- **함께 확인한 나머지 필드**(`tools.googleSearch`·`inputAudioTranscription.languageCodes`·
+  `customVocabulary`·`outputAudioTranscription`·`realtimeInputConfig.automaticActivityDetection`)는 모두
+  공식 스펙과 Live API 기능 문서에 있는 필드라 그대로 두었고, 첫 메시지에 스펙에 없는 이름이 없음을
+  테스트로 고정했습니다.
+- **이유가 보이게**: 1007·1008로 거절되면 서버가 보낸 **이유(reason)를 90자까지 함께** 적습니다
+  (`서버: Unknown name "speechConfig" at 'setup'`처럼 어느 필드가 문제인지 나옵니다). 또 브라우저가
+  `error`를 먼저 보내고 `close`(코드·이유)를 곧이어 보내는 경우, 예전에는 곧바로 “인터넷과 키를 확인해
+  주세요”로 끝나 1007을 볼 수 없었는데, 이제 close를 **1.5초까지 기다렸다가** 그 코드와 이유로 안내합니다.
+- **곁들여 정리(사진)**: `gemini-2.5-flash`는 2026-12-01 폐기되어 요청이 `gemini-3.5-flash-lite`로
+  자동 라우팅됩니다. 그 모델은 `thinkingBudget` 대신 `thinkingLevel`을 받으므로, 이 이름에는
+  `thinkingLevel: 'minimal'`(그 모델의 “거의 생각 안 함”)을 먼저 보내 **사진마다 생기던 400 왕복 한 번**을
+  없앴습니다. 실제 2.5 Flash로 응답하는 프로젝트는 400을 받고 `thinkingBudget: 0`으로 한 번 더 물어
+  예전처럼 동작합니다(`visionThinkingConfig`·`visionThinkingAttempts`).
 
 ### 사진 해설이 빨라졌습니다 (1.4.7)
 
@@ -506,6 +531,8 @@ https://txdenton.vercel.app/api/relay?action=location&token=<이 기기의 토�
   **Groq·Gemini 경로로 다시 물어** 답합니다(1분 느리지만 답은 옵니다). 들은 말이 없으면 폰에 이유를
   적고, 그 뒤 10분 동안은 실시간 모드를 잠시 쉬었다가 다시 시도합니다.
 - **Google Search 도구**가 붙어 있어 날씨·환율·영업시간처럼 지금 바뀌는 것도 찾아서 답합니다.
+- 1.4.8에서 첫 메시지의 목소리 설정 자리를 바로잡아 **연결이 실제로 되도록** 고쳤어요(위 “실시간 대화가
+  연결되게 고쳤습니다 (1.4.8)”). 거절되면 서버가 말한 이유도 폰 화면에 함께 적습니다.
 - 설정의 **실시간 대화 목소리 (Gemini 4 Live)** 드롭다운에서 목소리를 고를 수 있어요(1.4.7):
   `Kore`(여성·차분함, 기본) · `Aoede`(여성·밝음) · `Charon`(남성·차분함) · `Puck`(남성·또렷함) ·
   `Fenrir`(남성·묵직함) · `Orus`(남성·단단함). 답은 항상 한국어로 하고, 16kHz로 들으며 24kHz로 말합니다.
@@ -728,6 +755,20 @@ Even 앱 웹뷰에는 음성 엔진이 없으므로, 답변 본문을 MacroDroid
   남깁니다). 줄을 중간에서 자르지는 않습니다. 설정의 체크박스 아래에 `고른 것 = 11줄 · 카드는 8줄까지`처럼 적히고,
   넘치면 빨간 글씨로 몇 줄이 빠지는지 알려 줍니다.
 - **시각은 1분마다** 바뀝니다. 시세 갱신(2분 30초)과 별개로 분이 바뀌면 왼쪽 칸만 다시 씁니다.
+
+## 1.4.8에서 바뀐 것 (요약)
+
+1. **Gemini 4 Live 연결 수정** — `speechConfig`를 `setup` 최상위에서 **`setup.generationConfig.speechConfig`**로
+   옮겼습니다(`voiceConfig.prebuiltVoiceConfig.voiceName` + `languageCode`). 스펙에 없는 자리에 있던 필드
+   때문에 첫 메시지가 읽히지 않고 소켓이 1007로 닫히던 것이 “계속 거절”의 원인이었습니다.
+2. **거절 이유 표시** — 1007·1008이면 서버의 `reason`을 90자까지 함께 적고, `error` 뒤 `close`를 1.5초
+   기다려 코드·이유를 잃지 않습니다(`describeLiveError`·`shortReason`·`LIVE_ERROR_GRACE_MS`).
+3. **첫 메시지 스펙 고정 테스트** — `setup`·`generationConfig`에 스펙에 있는 이름만 들어가는지 확인하는
+   테스트를 더했습니다(같은 실수가 다시 들어오면 실패).
+4. **사진 요청 정리** — `gemini-2.5-flash`가 라우팅되는 `gemini-3.5-flash-lite`에는 `thinkingLevel: 'minimal'`을
+   먼저 보내 400 왕복을 없앴습니다(`visionThinkingConfig`). 실제 2.5 Flash는 예전처럼 `thinkingBudget: 0`.
+5. **테스트** — 49개 파일 831개 통과(신규 5: 목소리 위치·첫 메시지 스펙·거절 이유·error→close 순서·
+   close 없을 때 대체 문구), `npm run build`(`tsc --noEmit && vite build`) 통과.
 
 ## 1.4.7에서 바뀐 것 (요약)
 

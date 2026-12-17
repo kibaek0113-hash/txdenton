@@ -74,15 +74,19 @@ describe('the vision requests', () => {
   })
 
   it('turns thinking off for gemini-2.5-flash so the photo is answered at once (1.4.7)', () => {
+    // 1.4.8: that name now routes to gemini-3.5-flash-lite, whose near-off level
+    // is `minimal`; `thinkingBudget` there was a 400 on every photo.
+    expect(visionThinkingConfig('gemini-2.5-flash')).toEqual({ thinkingLevel: 'minimal' })
     const body = buildGeminiVisionRequest(DATA_URL, 'prompt', 'gemini-2.5-flash') as {
       generationConfig: { thinkingConfig?: Record<string, unknown> }
     }
-    expect(body.generationConfig.thinkingConfig).toEqual({ thinkingBudget: 0 })
+    expect(body.generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'minimal' })
     // The default request is the 2.5 Flash one and carries the same setting.
     const plain = buildGeminiVisionRequest(DATA_URL, 'prompt') as {
       generationConfig: { thinkingConfig?: Record<string, unknown> }
     }
-    expect(plain.generationConfig.thinkingConfig).toEqual({ thinkingBudget: 0 })
+    expect(plain.generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'minimal' })
+    // 2.5 Flash-Lite is not retired, so its own knob stays.
     expect(visionThinkingConfig('gemini-2.5-flash-lite')).toEqual({ thinkingBudget: 0 })
     // 2.5 Pro cannot turn thinking off: it is left to its own default.
     expect(visionThinkingConfig('gemini-2.5-pro')).toEqual({})
@@ -102,8 +106,8 @@ describe('the vision requests', () => {
       null,
     ])
     expect(visionThinkingAttempts('gemini-2.5-flash')).toEqual([
+      { thinkingLevel: 'minimal' },
       { thinkingBudget: 0 },
-      { thinkingLevel: 'low' },
       null,
     ])
     expect(visionThinkingAttempts('gemini-2.0-flash')).toEqual([null])

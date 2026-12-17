@@ -76,15 +76,25 @@ export function dataUrlParts(dataUrl: string): { mimeType: string; data: string 
 }
 
 /**
- * How much the vision model may think before it answers (1.4.7).
+ * How much the vision model may think before it answers (1.4.7, retuned 1.4.8).
  *
  * `gemini-2.5-flash` thinks by default, and in front of a photo that is 20–30 s
  * before its first word. Its `thinkingBudget: 0` turns thinking off completely.
  * Gemini 3 and 4 Flash models (which `gemini-flash-latest` resolves to) no longer
  * take `thinkingBudget`; their lowest level is `thinkingLevel: 'low'`.
+ *
+ * 1.4.8: `gemini-2.5-flash` itself was retired on 2026-12-01 and its endpoint
+ * now routes every request to `gemini-3.5-flash-lite` (Gemini deprecations),
+ * which takes `thinkingLevel`, not `thinkingBudget` — sending the 2.5 config
+ * first cost each photo one 400 round trip before the retry. `minimal` is that
+ * model's closest equivalent of "do not think"; a project still served by a real
+ * 2.5 Flash answers the 400 and gets `thinkingBudget: 0` on the second try (see
+ * `visionThinkingAttempts`). `gemini-2.5-flash-lite` is not retired and keeps the
+ * 2.5 config.
  */
 export function visionThinkingConfig(model: string): Record<string, string | number> {
   const id = String(model || '').toLowerCase()
+  if (id === 'gemini-2.5-flash') return { thinkingLevel: 'minimal' }
   if (id.includes('gemini-2.5') && !id.includes('pro')) return { thinkingBudget: 0 }
   if (/gemini-[34](\b|[.\-])|gemini-flash-(latest|lite-latest)/.test(id)) return { thinkingLevel: 'low' }
   return {}
