@@ -1662,7 +1662,7 @@ export function setTransState(state: 'idle' | 'listening' | 'paused', sub?: stri
   }
   if (state === 'listening') {
     label.textContent = '통역 그만'
-    small.textContent = sub ?? '듣고 있어요 · 톡: 멈춤 · 두 번 톡: 나가기'
+    small.textContent = sub ?? '듣고 있어요 · 톡: 말하기 · 두 번 톡: 나가기'
   } else if (state === 'paused') {
     label.textContent = '통역 그만'
     small.textContent = sub ?? '잠깐 멈췄어요 · 톡: 다시'
@@ -1712,6 +1712,13 @@ export function showTransLines(lines: readonly TransLine[]): void {
     ko.className = 'trans-ko'
     ko.textContent = line.translation ? (line.krw || line.translation) : '…'
     row.append(who, original, ko)
+    // 1.5.2: the Korean-script reading the wearer reads out loud.
+    if (line.pronunciation) {
+      const pron = document.createElement('p')
+      pron.className = 'trans-pron'
+      pron.textContent = `▶ ${line.pronunciation}`
+      row.append(pron)
+    }
     frag.append(row)
   }
   box.replaceChildren(frag)

@@ -31,7 +31,7 @@ export const MAX_LINE_LINES = 3
 // other character (emoji, Chinese, Thai, Latin-extended) is dropped here rather
 // than drawn as a missing glyph on the hardware.
 const KOREAN_ONLY =
-  /[^\n\x20-\x7E\u00B7\u2010-\u2027\u3000-\u303F\uAC00-\uD7A3\u3130-\u318F\u1100-\u11FF\uFF01-\uFF5E]/g
+  /[^\n\x20-\x7E\u00B7\u2010-\u2027\u2190-\u2199\u25B6\u25CF\u3000-\u303F\uAC00-\uD7A3\u3130-\u318F\u1100-\u11FF\uFF01-\uFF5E]/g
 
 function tidy(text: string): string {
   return text

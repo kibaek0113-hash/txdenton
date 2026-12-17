@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Glasses, GlassesInput } from '../src/glasses'
 import { NOTIFY_POLL_MS } from '../src/notify'
 import { clearWeatherCache } from '../src/weather'
+import { ddayText } from '../src/dashleft'
 
 const bridge = vi.hoisted(() => ({
   status: '',
@@ -448,7 +449,7 @@ describe('the idle dashboard on the lens', () => {
     expect(lines[1]).toMatch(/^12\.\d{1,2} \([일월화수목금토]\) 음\d{1,2}\.\d{1,2}$/)
     expect(lines[2]).toBe('100엔 920.81원')
     expect(lines[3]).toBe('메모: 치과 서류')
-    expect(lines[4]).toBe('D-45 베트남')
+    expect(lines[4]).toBe(ddayText('2027-01-31', '베트남', new Date()))
     // The unchecked lines are not on the lens at all — no sky, no batteries, no dollar.
     expect(bridge.left).not.toContain('광주')
     expect(bridge.left).not.toContain('안경')

@@ -393,9 +393,83 @@ export function createScrollGate(ms = SCROLL_COOLDOWN_MS): (now?: number) => boo
   }
 }
 
+/**
+ * 1.5.2: the glasses' textContainerUpgrade writes are batched every 120 ms —
+ * the HomeLabs trick against BLE stutter. A burst of lens updates (the status
+ * line plus the body, interim subtitles, a stream of price ticks) collapses to
+ * one write per box per window, carrying only the newest text.
+ */
+export const TEXT_BATCH_MS = 120
+
+export interface TextUpdate {
+  id: number
+  name: string
+  content: string
+}
+
+export interface TextBatcher {
+  /** Queues the newest text for one box; a window opens on the first change. */
+  setText(id: number, name: string, content: string): void
+  /** Sends everything queued now, in one pass (tests and leaving). */
+  flush(): Promise<void>
+  /** Drops everything queued (a page rebuild owns the boxes from then on). */
+  cancel(): void
+}
+
+export function createTextBatcher(
+  send: (u: TextUpdate) => Promise<void>,
+  delayMs = TEXT_BATCH_MS,
+): TextBatcher {
+  const pending = new Map<number, TextUpdate>()
+  const lastSent = new Map<number, string>()
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let chain: Promise<unknown> = Promise.resolve()
+
+  function flush(): Promise<void> {
+    if (timer) {
+      clearTimeout(timer)
+      timer = null
+    }
+    const batch = [...pending.values()]
+    pending.clear()
+    for (const u of batch) {
+      if (lastSent.get(u.id) === u.content) continue
+      lastSent.set(u.id, u.content)
+      chain = chain.then(() => send(u)).catch(() => undefined)
+    }
+    return chain.then(() => undefined)
+  }
+
+  return {
+    setText(id: number, name: string, content: string) {
+      pending.set(id, { id, name, content })
+      // The window is not extended by later changes: at most one write per
+      // 120 ms even while a translation keeps updating every frame.
+      if (timer === null) {
+        timer = setTimeout(() => {
+          timer = null
+          void flush()
+        }, delayMs)
+      }
+    },
+    flush,
+    cancel() {
+      if (timer) clearTimeout(timer)
+      timer = null
+      pending.clear()
+      lastSent.clear()
+    },
+  }
+}
+
 export class RealGlasses implements Glasses {
   readonly isReal = true
   private serial = makeQueue()
+  private batcher: TextBatcher = createTextBatcher((u) =>
+    this.serial('text', () =>
+      this.bridge.textContainerUpgrade(new TextContainerUpgrade({ containerID: u.id, containerName: u.name, content: u.content })),
+    ).then(() => undefined),
+  )
   private audioCbs: ((pcm: Uint8Array) => void)[] = []
   private inputCbs: ((i: GlassesInput) => void)[] = []
   private created = false
@@ -437,6 +511,8 @@ export class RealGlasses implements Glasses {
   }
 
   async setPage(layout: LensLayout, texts: Record<number, string>) {
+    // A new page owns every box: text queued for the old one must not land on it.
+    this.batcher.cancel()
     const model = pageModel(layout, texts)
     if (this.created) {
       try {
@@ -460,13 +536,9 @@ export class RealGlasses implements Glasses {
   }
 
   async setText(id: number, name: string, content: string) {
-    try {
-      await this.serial('text', () =>
-        this.bridge.textContainerUpgrade(new TextContainerUpgrade({ containerID: id, containerName: name, content })),
-      )
-    } catch (err) {
-      console.warn('[glasses] text update failed', err)
-    }
+    // 1.5.2: queued in the 120 ms batcher (see createTextBatcher). Resolving now
+    // keeps a paint from waiting two windows for its status and body boxes.
+    this.batcher.setText(id, name, content)
   }
 
   /**
@@ -569,6 +641,7 @@ export class RealGlasses implements Glasses {
 
   async exit() {
     this.clearFallback()
+    this.batcher.cancel()
     await this.serial('exit', () => this.bridge.shutDownPageContainer(1))
   }
 }

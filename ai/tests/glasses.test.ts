@@ -262,6 +262,8 @@ describe('the page shapes (1.1.1)', () => {
     const upgrade = bridge.textContainerUpgrade as unknown as { mock: { calls: [{ containerID: number; containerName: string; content: string }][] } }
     await paint(glasses, 'cols2', { 3: '11:40', 4: '삼성전자 175,900', 1: '시세' })
     await glasses.setText(4, 'right', '삼성전자 175,900 ▼5.9%')
+    // 1.5.2: text writes ride the 120 ms batcher (see glasses-batch.test.ts).
+    await new Promise((r) => setTimeout(r, 160))
     expect(upgrade.mock.calls.at(-1)![0]).toEqual({
       containerID: 4,
       containerName: 'right',

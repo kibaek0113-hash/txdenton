@@ -24,6 +24,8 @@ export interface Utterance {
   at: number
   /** Provisional: still being spoken, the translation may change. */
   live?: boolean
+  /** 1.5.2: Korean-script reading of what the wearer's Korean became (`▶ 신 짜오↘`). */
+  pronunciation?: string
 }
 
 const MAX_UTTERANCES = 200
@@ -35,11 +37,12 @@ export class Transcript {
   private live = new Map<string, Utterance>()
 
   /** Adds one result. Returns null when there is nothing worth showing. */
-  add(lang: Lang, original: string, translation: string, at = Date.now()): Utterance | null {
+  add(lang: Lang, original: string, translation: string, at = Date.now(), pronunciation?: string): Utterance | null {
     const o = original.trim()
     const t = translation.trim()
     if (!o && !t) return null
     const u: Utterance = { id: this.nextId++, lang, original: o, translation: t, at }
+    if (pronunciation) u.pronunciation = pronunciation
     this.push(u)
     return u
   }
@@ -67,7 +70,7 @@ export class Transcript {
    * Returns null when the final answer says there was nothing to show, which
    * also removes the provisional entry it had.
    */
-  commit(key: string, lang: Lang, original: string, translation: string, at = Date.now()): Utterance | null {
+  commit(key: string, lang: Lang, original: string, translation: string, at = Date.now(), pronunciation?: string): Utterance | null {
     const o = original.trim()
     const t = translation.trim()
     const existing = this.live.get(key)
@@ -88,12 +91,22 @@ export class Transcript {
       existing.translation = t
       existing.live = false
       existing.at = at
+      if (pronunciation) existing.pronunciation = pronunciation
       return existing
     }
     if (!o && !t) return null
     const u: Utterance = { id: this.nextId++, lang, original: o, translation: t, at }
+    if (pronunciation) u.pronunciation = pronunciation
     this.push(u)
     return u
+  }
+
+  /** 1.5.2: fills in a pronunciation that arrived after the line was drawn. */
+  setPronunciation(id: number, pronunciation: string): boolean {
+    const u = this.list.find((x) => x.id === id)
+    if (!u) return false
+    u.pronunciation = pronunciation
+    return true
   }
 
   /** Drops the provisional entry (stream stopped, or it turned out to be noise). */

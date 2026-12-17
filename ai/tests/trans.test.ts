@@ -242,15 +242,38 @@ describe('🌐 통역 in the one app', () => {
     expect(transRows()[1].textContent).toContain('원')
   })
 
-  it('pauses on one temple tap and resumes on the next', async () => {
+  it('one temple tap switches only the top line to 말하세요, and the next tap goes back to 듣는 중', async () => {
     await boot()
     tab('trans')?.click()
     await until(() => engine.handlers !== null, 'the engine')
+    // Listening: chunks reach the engine.
+    bridge.audioCbs.forEach((cb) => cb(new Uint8Array(640)))
+    expect(engine.chunks).toBe(1)
     tap()
+    await until(() => bridge.status.includes('말하세요'), 'the speaking status line')
+    expect(bridge.status).toContain('톡: 끝')
+    expect(bridge.layout).toBe('page')
+    // 말하기 mode: the microphone belongs to the wearer's Korean, not the engine.
+    bridge.audioCbs.forEach((cb) => cb(new Uint8Array(640)))
+    expect(engine.chunks).toBe(1)
+    // Nothing was said, so the next tap simply returns to listening.
+    tap()
+    await until(() => bridge.status.includes('듣는 중'), 'the listening status line again')
+    expect(bridge.status).toContain('톡: 말하기')
+    expect(engine.paused).toEqual([])
+    bridge.audioCbs.forEach((cb) => cb(new Uint8Array(640)))
+    expect(engine.chunks).toBe(2)
+  })
+
+  it('keeps the phone pause button apart from the tap (⏸ 멈춤 / ▶ 다시)', async () => {
+    await boot()
+    tab('trans')?.click()
+    await until(() => engine.handlers !== null, 'the engine')
+    document.querySelector<HTMLButtonElement>('#trans-pause-btn')?.click()
     await until(() => engine.paused.length === 1, 'the pause')
     expect(engine.paused).toEqual([true])
     await until(() => bridge.status.includes('일시정지'), 'the paused status line')
-    tap()
+    document.querySelector<HTMLButtonElement>('#trans-pause-btn')?.click()
     await until(() => engine.paused.length === 2, 'the resume')
     expect(engine.paused).toEqual([true, false])
   })
@@ -297,6 +320,26 @@ describe('🌐 통역 in the one app', () => {
     await until(() => engine.handlers !== first, 'the new engine')
     expect(engine.closed).toBeGreaterThanOrEqual(1)
     expect(JSON.parse(localStorage.getItem('even-ai-voice.settings.v1') ?? '{}').transEngine).toBe('gemini')
+  })
+
+  it('shows the ▶ 한글 발음 line under the wearer’s own line in the phone list too', async () => {
+    await boot()
+    const ui = await import('../src/ui')
+    ui.showTransLines([
+      {
+        id: 1,
+        lang: 'ko',
+        original: '안녕하세요',
+        translation: 'Xin chào',
+        krw: 'Xin chào',
+        live: false,
+        who: '나',
+        pronunciation: '신 짜오↘',
+      },
+    ])
+    const pron = document.querySelector('#trans-list .trans-pron')
+    expect(pron?.textContent).toBe('▶ 신 짜오↘')
+    expect(document.querySelector('#trans-list .trans-row')?.getAttribute('data-lang')).toBe('ko')
   })
 
   it('shows the glasses connection in the header, and the five tabs on the phone', async () => {

@@ -656,6 +656,131 @@ export async function translateUtterance(
   return { language, original, translation }
 }
 
+// ── 1.5.2: my Korean → the other language, with a 한글 발음 reading aid ──────
+//
+// The one sentence the wearer reads off the lens is the translation; the reading
+// under it (`▶ 신 짜오↘`) is built in pronounce.ts. Japanese needs a kana reading
+// and Chinese a pinyin reading to get there — the Korean text alone does not
+// say how a kanji or hanzi is read — so both come back from the same chat call,
+// after ` ||| `, with no second request.
+
+type ChatMessage = { role: string; content: string }
+
+export function mineAidRule(targetLang = 'vi'): string {
+  const target = koreanTarget(targetLang)
+  if (target === 'ja') return 'the full hiragana reading of the Japanese sentence'
+  if (target === 'zh') return 'the Hanyu Pinyin of the Chinese sentence with a tone mark on every syllable'
+  return 'its pronunciation written only in Korean Hangul letters'
+}
+
+export function mineSystem(targetLang = 'vi'): string {
+  const target = koreanTarget(targetLang)
+  const name = koreanTargetName(targetLang)
+  if (target === 'vi') {
+    return `You translate Korean speech into natural, short, everyday spoken ${name} for a Korean traveller wearing smart glasses. Reply with ONLY the ${name} sentence — no quotes, no label, no notes, never an empty message.`
+  }
+  return `You translate Korean speech into natural, short, everyday spoken ${name} for a Korean traveller wearing smart glasses. Reply in exactly this format and nothing else: <${name} sentence> ||| <${mineAidRule(targetLang)}>. Keep names, numbers, prices and times exact. Never add commentary, notes, quotes or a label, and never answer with an empty message.`
+}
+
+export function mineUserPrompt(text: string): string {
+  return `Korean speech:\n${text}`
+}
+
+export function buildMineRequest(text: string, targetLang = 'vi', model = GROQ_CHAT_MODEL) {
+  const messages: ChatMessage[] = [
+    { role: 'system', content: mineSystem(targetLang) },
+    { role: 'user', content: mineUserPrompt(text) },
+  ]
+  return { model, messages, temperature: 0, max_tokens: MAX_CHAT_TOKENS }
+}
+
+/** One plain chat call with model fallback; '' when no model answered. */
+async function askPlainChat(
+  messagesFor: () => ChatMessage[],
+  apiKey: string,
+  requested: string,
+  fetchFn: typeof fetch,
+): Promise<string> {
+  let current = resolvedModels.get(`${keyId(apiKey)}|chat|${requested}`) ?? requested
+  const tried = new Set<string>()
+  for (let attempt = 0; attempt < 4; attempt++) {
+    tried.add(current)
+    let res: Response
+    try {
+      res = await fetchFn(`${GROQ_BASE}/chat/completions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: current, messages: messagesFor(), temperature: 0, max_tokens: MAX_CHAT_TOKENS }),
+      })
+    } catch {
+      throw new GroqError('인터넷 연결을 확인하세요.', false)
+    }
+    if (!res.ok) {
+      const failure = await readError(res)
+      const err = describeGroqError(res.status, failure)
+      if (!err.modelMissing) throw err
+      const next = await nextChatModel(apiKey, fetchFn, tried)
+      if (!next) break
+      current = next
+      continue
+    }
+    const json = await res.json().catch(() => ({}))
+    const content = (json as { choices?: { message?: { content?: unknown } }[] })?.choices?.[0]?.message?.content
+    const out = typeof content === 'string' ? stripThinking(content).trim() : ''
+    rememberModel(apiKey, 'chat', requested, current)
+    if (out) return out
+    const next = await nextUsableChatModel(apiKey, fetchFn, tried)
+    if (!next) break
+    current = next
+  }
+  return ''
+}
+
+/** Korean text → target sentence (+ reading aid after ` ||| ` for ja/zh/other). */
+export async function translateMineChat(
+  text: string,
+  targetLang = 'vi',
+  apiKey: string,
+  model = GROQ_CHAT_MODEL,
+  fetchFn: typeof fetch = fetch,
+): Promise<string> {
+  const clean = text.trim()
+  if (!clean || !apiKey.trim()) return ''
+  return askPlainChat(() => buildMineRequest(clean, targetLang, model).messages, apiKey, model, fetchFn)
+}
+
+export function readingAidSystem(targetLang = 'vi'): string {
+  const target = koreanTarget(targetLang)
+  if (target === 'ja') {
+    return 'You give reading aids for Japanese. Reply with ONLY the full hiragana reading of the given Japanese sentence — no kanji, romaji, translation or notes.'
+  }
+  if (target === 'zh') {
+    return 'You give reading aids for Chinese. Reply with ONLY the Hanyu Pinyin of the given Chinese sentence with a tone mark on every syllable, syllables separated by spaces — no hanzi, translation or notes.'
+  }
+  return `You write pronunciation guides. Reply with ONLY the pronunciation of the given ${koreanTargetName(targetLang)} sentence in Korean Hangul letters — nothing else.`
+}
+
+export function buildReadingAidRequest(text: string, targetLang = 'vi', model = GROQ_CHAT_MODEL) {
+  const messages: ChatMessage[] = [
+    { role: 'system', content: readingAidSystem(targetLang) },
+    { role: 'user', content: text },
+  ]
+  return { model, messages, temperature: 0, max_tokens: MAX_CHAT_TOKENS }
+}
+
+/** Just the reading aid for a sentence already translated (kana / pinyin / Hangul). */
+export async function readingAidChat(
+  text: string,
+  targetLang = 'vi',
+  apiKey: string,
+  model = GROQ_CHAT_MODEL,
+  fetchFn: typeof fetch = fetch,
+): Promise<string> {
+  const clean = text.trim()
+  if (!clean || !apiKey.trim()) return ''
+  return askPlainChat(() => buildReadingAidRequest(clean, targetLang, model).messages, apiKey, model, fetchFn)
+}
+
 /** Cheap key check: lists models instead of sending audio. */
 export async function checkApiKey(apiKey: string, fetchFn: typeof fetch = fetch): Promise<string> {
   if (!apiKey.trim()) throw new GroqError('API 키를 입력하세요.', true)

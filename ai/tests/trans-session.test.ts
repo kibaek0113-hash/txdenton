@@ -5,8 +5,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, parseSettings, type Settings } from '../src/settings'
 import { setLensMeasure, startTransSession, transEngineLabel, transReady } from '../src/trans/session'
-import { transSettings } from '../src/trans/settings'
+import { transSettings, type Settings as TransSettings } from '../src/trans/settings'
 import type { StreamHandlers, TranslationStream } from '../src/trans/stream'
+import type { KoreanSpeechResult } from '../src/trans/mine'
 
 setLensMeasure((text) => text.length * 8)
 
@@ -46,7 +47,13 @@ function fakeStream(): { make: (h: StreamHandlers) => TranslationStream; state: 
   return { make, state }
 }
 
-function session(patch: Partial<Settings> = {}) {
+function session(
+  patch: Partial<Settings> = {},
+  extra: {
+    translateSpeech?: (pcm: Int16Array, s: TransSettings) => Promise<KoreanSpeechResult>
+    readingAid?: (text: string, s: TransSettings) => Promise<string>
+  } = {},
+) {
   const stream = fakeStream()
   const lens: { body: string; status: string }[] = []
   const status: { kind: string; text: string }[] = []
@@ -70,8 +77,25 @@ function session(patch: Partial<Settings> = {}) {
       stopped.calls++
     },
     makeStream: (h: StreamHandlers) => stream.make(h),
+    translateSpeech: extra.translateSpeech,
+    readingAid: extra.readingAid,
   })
   return { s, stream: stream.state, lens, status, lists, spoken, stopped, mic }
+}
+
+/** A chunk of loud 16 kHz PCM (a spoken syllable) the segmenter hears as speech. */
+function loudChunk(ms = 300): Uint8Array {
+  const samples = Math.round(16000 * (ms / 1000))
+  const out = new Uint8Array(samples * 2)
+  const view = new DataView(out.buffer)
+  for (let i = 0; i < samples; i++) view.setInt16(i * 2, 9000, true)
+  return out
+}
+
+/** A chunk of silence that ends the utterance. */
+function quietChunk(ms = 900): Uint8Array {
+  const samples = Math.round(16000 * (ms / 1000))
+  return new Uint8Array(samples * 2)
 }
 
 const pcm = new Uint8Array([1, 0, 2, 0])
@@ -124,13 +148,110 @@ describe('a 통역 session', () => {
     expect(loud.spoken).toEqual(['안녕하세요'])
   })
 
-  it('one tap pauses and the next resumes the engine', () => {
+  it('phone pause and resume still work through togglePause', () => {
     const t = session()
     expect(t.s.togglePause()).toBe(true)
     expect(t.stream.paused).toEqual([true])
     expect(t.lens[t.lens.length - 1].status).toContain('일시정지')
     expect(t.s.togglePause()).toBe(false)
     expect(t.stream.paused).toEqual([true, false])
+  })
+
+  it('one temple tap switches the top line to 말하세요 and the engine keeps its socket', async () => {
+    const t = session()
+    expect(t.lens[t.lens.length - 1].status).toContain('듣는 중')
+    expect(t.lens[t.lens.length - 1].status).toContain('톡: 말하기')
+    t.s.tap()
+    expect(t.s.state).toBe('speaking')
+    const line = t.lens[t.lens.length - 1].status
+    expect(line).toBe('● 말하세요 · 톡: 끝')
+    // Not a pause: the engine socket is kept alive, and the microphone chunks
+    // are diverted to the wearer's Korean capture instead of the engine.
+    expect(t.stream.paused).toEqual([])
+    const before = t.stream.sent
+    t.s.pushPcm(pcm)
+    expect(t.stream.sent).toBe(before)
+    // Tapping again with nothing said goes straight back to listening.
+    t.s.tap()
+    expect(t.s.state).toBe('listening')
+    await vi.waitFor(() => expect(t.lens[t.lens.length - 1].status).toBe('듣는 중 · 톡: 말하기'))
+    t.s.pushPcm(pcm)
+    expect(t.stream.sent).toBe(before + 1)
+  })
+
+  it('speaking Korean sends it when the sentence stops, and shows ▶ 한글 발음 under it', async () => {
+    let got = 0
+    const t = session(
+      {},
+      {
+        translateSpeech: async () => {
+          got++
+          return { korean: '안녕하세요', translation: 'Xin chào', pronunciation: '신 짜오↘' }
+        },
+      },
+    )
+    t.s.tap()
+    t.s.pushPcm(loudChunk(300))
+    t.s.pushPcm(quietChunk(900)) // the silence ends the utterance and sends it
+    await vi.waitFor(() => expect(got).toBe(1))
+    await vi.waitFor(() => expect(t.s.lines()).toHaveLength(1))
+    const line = t.s.lines()[0]
+    expect(line.lang).toBe('ko')
+    expect(line.original).toBe('안녕하세요')
+    expect(line.translation).toBe('Xin chào')
+    expect(line.pronunciation).toBe('신 짜오↘')
+    // The lens carries the translation and, right under it, ▶ 한글 발음 — no label.
+    await vi.waitFor(() => expect(t.lens[t.lens.length - 1].body).toContain('▶ 신 짜오↘'))
+    const body = t.lens[t.lens.length - 1].body
+    expect(body.split('\n')).toEqual(['Xin chào', '▶ 신 짜오↘'])
+    // And the window is listening again.
+    await vi.waitFor(() => expect(t.s.state).toBe('listening'))
+    expect(t.lens[t.lens.length - 1].status).toBe('듣는 중 · 톡: 말하기')
+  })
+
+  it('a second tap sends what was said before the pause, and shows 변환 중… while it waits', async () => {
+    let resolveSpeech: (r: KoreanSpeechResult) => void = () => {}
+    const t = session(
+      {},
+      {
+        translateSpeech: () =>
+          new Promise<KoreanSpeechResult>((r) => {
+            resolveSpeech = r
+          }),
+      },
+    )
+    t.s.tap()
+    t.s.pushPcm(loudChunk(300))
+    t.s.tap() // the second tap flushes the utterance
+    expect(t.s.state).toBe('translating')
+    await vi.waitFor(() => expect(t.lens[t.lens.length - 1].status).toBe('변환 중…'))
+    resolveSpeech({ korean: '감사합니다', translation: 'Cảm ơn', pronunciation: '깜 언' })
+    await vi.waitFor(() => expect(t.s.lines()).toHaveLength(1))
+    await vi.waitFor(() => expect(t.lens[t.lens.length - 1].body).toContain('▶ 깜 언'))
+  })
+
+  it('keeps the target script off the lens when it has no glyph, and shows the Hangul reading alone', async () => {
+    const t = session(
+      { transLang: 'zh' },
+      {
+        translateSpeech: async () => ({ korean: '안녕하세요', translation: '你好', pronunciation: '니↓ 하오↓' }),
+      },
+    )
+    t.s.tap()
+    t.s.pushPcm(loudChunk(300))
+    t.s.tap()
+    await vi.waitFor(() => expect(t.s.lines()).toHaveLength(1))
+    await vi.waitFor(() => expect(t.lens[t.lens.length - 1].body).toBe('▶ 니↓ 하오↓'))
+  })
+
+  it('adds the Hangul reading when the engine itself translated the wearer’s Korean', async () => {
+    const t = session(
+      { transLang: 'ja', transBoth: true },
+      { readingAid: async () => 'ありがとう' },
+    )
+    t.stream.handlers.onFinal({ language: 'ko', original: '고마워요', translation: 'ありがとう' }, 'u1')
+    await vi.waitFor(() => expect(t.s.lines()[0]?.pronunciation).toBe('아리가토-'))
+    await vi.waitFor(() => expect(t.lens[t.lens.length - 1].body).toBe('▶ 아리가토-'))
   })
 
   it('stops the engine and the microphone, and stays stopped', () => {

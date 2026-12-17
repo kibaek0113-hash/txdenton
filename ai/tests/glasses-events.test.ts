@@ -61,5 +61,10 @@ describe('one event, three envelopes', () => {
     // Some firmware sends a plain temple tap with eventType undefined.
     expect(classifyEvent({ sysEvent: {} })).toBe('tap')
     expect(classifyEvent({ textEvent: {} })).toBe('tap')
+    // 1.5.2: the raw numeric CLICK_EVENT (0) from a host JSON payload is a tap too.
+    expect(OsEventTypeList.CLICK_EVENT).toBe(0)
+    expect(classifyEvent({ sysEvent: { eventType: 0 as unknown as OsEventTypeList } })).toBe('tap')
+    expect(classifyEvent({ textEvent: { eventType: 0 as unknown as OsEventTypeList } })).toBe('tap')
+    expect(classifyEvent({ sysEvent: { eventType: undefined } })).toBe('tap')
   })
 })

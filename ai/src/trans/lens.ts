@@ -14,9 +14,56 @@
 //
 // Pure logic: the width function is passed in, so tests can use a fake one.
 
-import { clampLensText, wrap } from '../lens'
+import { clampLensText } from '../lens'
 import { MY_LANG, latinLensSafe } from './languages'
+import { formatPronLine, lensSafePron } from './pronounce'
 import type { Utterance } from './transcript'
+
+/**
+ * 1.5.2: one line of the conversation window carries about 27 characters — the
+ * HomeLabs-style width for 576 px — whatever the script. The pixel measure is
+ * still applied on top, so a wider Hangul line never runs past the lens either.
+ */
+export const LINE_MAX_CHARS = 27
+
+/** Splits one paragraph into lines no wider than `maxWidth` and no longer than
+ * `maxChars` characters (spaces kept between words, long words broken). */
+export function wrapConversation(
+  text: string,
+  maxWidth: number,
+  measure: (text: string) => number,
+  maxChars = LINE_MAX_CHARS,
+): string[] {
+  const len = (s: string) => [...s].length
+  const lines: string[] = []
+  for (const paragraph of text.split('\n')) {
+    let line = ''
+    for (const word of paragraph.split(' ')) {
+      if (!word) continue
+      const cand = line ? `${line} ${word}` : word
+      if (len(cand) <= maxChars && measure(cand) <= maxWidth) {
+        line = cand
+        continue
+      }
+      if (line) lines.push(line)
+      if (len(word) <= maxChars && measure(word) <= maxWidth) {
+        line = word
+        continue
+      }
+      let chunk = ''
+      for (const ch of word) {
+        if (len(chunk + ch) <= maxChars && measure(chunk + ch) <= maxWidth) chunk += ch
+        else {
+          if (chunk) lines.push(chunk)
+          chunk = ch
+        }
+      }
+      line = chunk
+    }
+    if (line) lines.push(line)
+  }
+  return lines.filter(Boolean)
+}
 
 // 1.3.0: the answer lens already had the two pure text helpers every screen
 // needs — word wrapping to a lens width, and cutting a body to what one
@@ -82,7 +129,7 @@ export const WAITING = '…'
 // a translation is dropped here rather than drawn with a glyph we cannot vouch
 // for on the hardware.
 const KOREAN_ONLY =
-  /[^\n\x20-\x7E\u00B7\u2010-\u2027\u3000-\u303F\uAC00-\uD7A3\u3130-\u318F\u1100-\u11FF\uFF01-\uFF5E]/g
+  /[^\n\x20-\x7E\u00B7\u2010-\u2027\u2190-\u2199\u25B6\u25CF\u3000-\u303F\uAC00-\uD7A3\u3130-\u318F\u1100-\u11FF\uFF01-\uFF5E]/g
 
 // The original, in a Latin script: the G2 font measures every precomposed
 // Vietnamese, German, Polish, Turkish, Czech, Romanian and Hungarian letter
@@ -92,7 +139,7 @@ const KOREAN_ONLY =
 // kept off the lens entirely by latinOrLensSafe before we ever get here, and
 // any that slips through is dropped rather than drawn as a box.
 const LATIN_LENS =
-  /[^\n\x20-\x7E\u00C0-\u024F\u1E00-\u1EF9\u00B7\u2010-\u2027\u3000-\u303F\uAC00-\uD7A3\u3130-\u318F\u1100-\u11FF\uFF01-\uFF5E]/g
+  /[^\n\x20-\x7E\u00C0-\u024F\u1E00-\u1EF9\u00B7\u2010-\u2027\u2190-\u2199\u25B6\u25CF\u3000-\u303F\uAC00-\uD7A3\u3130-\u318F\u1100-\u11FF\uFF01-\uFF5E]/g
 
 function tidy(text: string): string {
   return text
@@ -139,6 +186,22 @@ interface EntryOptions {
  */
 function blockFor(u: Utterance, o: EntryOptions): string[] | null {
   if (u.lang === MY_LANG) {
+    // 1.5.2: what the wearer said in Korean is answered with the other person's
+    // language and — right under it — the 한글 발음 the wearer reads out loud:
+    //   Xin chào
+    //   ▶ 신 짜오↘
+    // No “나:” label: the shape says whose line it is. When the target script
+    // has no glyph on G2 (ja, zh, th …), only the Hangul reading goes up.
+    const targetText = o.originalSafe ? sanitizeLatin(u.translation) : ''
+    const pronRaw = u.pronunciation ? sanitizeLensText(u.pronunciation) : ''
+    const pron = pronRaw ? formatPronLine(pronRaw) : ''
+    const spoken = pron && lensSafePron(pronRaw) ? pron : ''
+    if (targetText || spoken) {
+      const lines: string[] = []
+      if (targetText) lines.push(targetText)
+      if (spoken) lines.push(spoken)
+      return lines
+    }
     if (!o.showMine) return null
     const mine = sanitizeLensText(u.original)
     if (!mine) return null
@@ -195,7 +258,7 @@ function scrollBody(
   opts: LensOptions,
   budget: number,
 ): string {
-  const hintLines = hint ? wrap(hint, opts.maxWidth, opts.measure) : []
+  const hintLines = hint ? wrapConversation(hint, opts.maxWidth, opts.measure) : []
   const out: string[] = []
   let newest = true
   // Newest first, and never more of the conversation than the budget: the walk
@@ -206,7 +269,7 @@ function scrollBody(
     const wrapped: string[] = []
     for (const text of block) {
       const clean = text.trim()
-      if (clean) wrapped.push(...wrap(clean, opts.maxWidth, opts.measure))
+      if (clean) wrapped.push(...wrapConversation(clean, opts.maxWidth, opts.measure))
     }
     if (!wrapped.length) continue
     // The reply hint belongs to the newest sentence, and sits where the wearer
@@ -243,11 +306,11 @@ export function renderLens(list: Utterance[], opts: LensOptions): string {
     for (const text of block) {
       const clean = text.trim()
       if (!clean) continue
-      lines.push(...wrap(clean, opts.maxWidth, opts.measure))
+      lines.push(...wrapConversation(clean, opts.maxWidth, opts.measure))
     }
   }
   // The reply hint sits at the bottom, and is the first thing dropped when the
   // chosen window is already full.
-  if (hint) lines.push(...wrap(hint, opts.maxWidth, opts.measure))
+  if (hint) lines.push(...wrapConversation(hint, opts.maxWidth, opts.measure))
   return lines.slice(-opts.maxLines).join('\n')
 }

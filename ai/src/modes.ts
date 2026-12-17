@@ -53,7 +53,7 @@ export const MODE_INFO: Record<Mode, ModeInfo> = {
     tab: '🌐 통역',
     tag: '통역',
     hint: '외국어를 한국어 자막으로',
-    idle: '상대가 말하면\n안경에 한국어로 떠요.\n\n톡: 멈춤 · 두 번 톡: 나가기',
+    idle: '상대가 말하면\n안경에 한국어로 떠요.\n\n톡: 말하기 · 두 번 톡: 나가기',
   },
   news: {
     id: 'news',

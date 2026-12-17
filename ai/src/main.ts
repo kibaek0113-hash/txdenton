@@ -1357,11 +1357,12 @@ async function handleTap(): Promise<void> {
     return
   }
   if (phase === 'thinking') return
-  // 🌐 통역 (1.3.0): one tap is 멈춤/다시, never a new question — the
-  // conversation is the point of the tab. Only the invitation itself (a tab
-  // reached by cycling, with nothing running) leaves the tap to the tab.
+  // 🌐 통역 (1.3.0 · 1.5.2): one tap never leaves the window — it switches the
+  // top line to 말하기 mode (`● 말하세요 · 톡: 끝`), and the next tap sends what
+  // was said. Only the invitation itself (a tab reached by cycling, with nothing
+  // running) leaves the tap to the tab.
   if (mode === 'trans' && trans) {
-    await toggleTransPause()
+    trans.tap()
     return
   }
   // While the room is open the phone may be in a pocket: a tap asks whether the
