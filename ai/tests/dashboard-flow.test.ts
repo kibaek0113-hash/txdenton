@@ -21,6 +21,8 @@ const bridge = vi.hoisted(() => ({
   bodyWrites: 0,
   pages: 0,
   mic: '',
+  /** What the Even app would answer for the glasses' battery (1.4.6). */
+  battery: null as number | null,
   audioCbs: [] as ((pcm: Uint8Array) => void)[],
   inputCbs: [] as ((i: GlassesInput) => void)[],
 }))
@@ -74,6 +76,9 @@ vi.mock('../src/glasses', async () => {
     onInput(cb: (i: GlassesInput) => void) {
       bridge.inputCbs.push(cb)
     },
+    async battery() {
+      return bridge.battery
+    },
     async exit() {},
   }
   return { ...actual, connectGlasses: async () => fake }
@@ -118,7 +123,7 @@ const QUOTE_BODY = {
     { symbol: 'NVDA', label: '엔비디아', currency: 'USD', price: 135.2, changePercent: -1.8, ok: true },
     { symbol: '^KS11', label: '코스피', currency: 'KRW', price: 2480.54, changePercent: -0.7, ok: true },
   ],
-  fx: { usdKrw: 1324.53, vnd100Krw: 5.09 },
+  fx: { usdKrw: 1324.53, vnd100Krw: 5.09, jpy100Krw: 920.81 },
   updatedAt: '2026-12-13T04:20:00.000Z',
 }
 
@@ -153,9 +158,16 @@ const net = {
   locationUrls: [] as string[],
   weatherUrls: [] as string[],
   geocodeUrls: [] as string[],
+  dustUrls: [] as string[],
   inbox: [] as unknown[],
   /** The relay's stored fix, when a test pretends MacroDroid pushed one. */
   fix: null as { lat: number; lon: number; label: string } | null,
+}
+
+const DUST = {
+  latitude: 35.2,
+  longitude: 126.9,
+  current: { time: '2026-12-17T15:00', interval: 3600, pm10: 21.9, pm2_5: 12.0 },
 }
 
 function response(body: unknown): Response {
@@ -172,6 +184,10 @@ async function fakeFetch(input: unknown): Promise<Response> {
     net.pollUrls.push(url)
     const next = net.inbox.shift()
     return response({ ok: true, notification: next ?? null })
+  }
+  if (url.includes('air-quality-api.open-meteo.com')) {
+    net.dustUrls.push(url)
+    return response(DUST)
   }
   if (url.includes('geocoding-api.open-meteo.com')) {
     net.geocodeUrls.push(url)
@@ -253,6 +269,7 @@ beforeEach(() => {
   bridge.texts = {}
   bridge.pages = 0
   bridge.mic = ''
+  bridge.battery = null
   bridge.audioCbs = []
   bridge.inputCbs = []
   net.quoteUrls = []
@@ -260,6 +277,7 @@ beforeEach(() => {
   net.locationUrls = []
   net.weatherUrls = []
   net.geocodeUrls = []
+  net.dustUrls = []
   net.inbox = []
   net.fix = null
   clearWeatherCache()
@@ -275,17 +293,21 @@ describe('the idle dashboard on the lens', () => {
   /** The dashboard is up when the right column has the wearer's stocks. */
   const dashboardUp = () => bridge.layout === 'cols2' && bridge.right.includes('삼성전자')
 
-  it('splits the lens in two: clock, date, sky and rates left, stocks right', async () => {
+  it('splits the lens in two: clock, date, sky and batteries left, stocks right', async () => {
     await boot({ dashStocks: STOCK_LIST })
     await waitFor(dashboardUp, 'the two-column dashboard')
-    await waitFor(() => bridge.left.includes('맑음 28°'), 'the weather in the left column')
+    await waitFor(() => bridge.left.includes('미세'), 'the dust in the left column')
 
     const left = bridge.left.split('\n')
     expect(left[0]).toMatch(/^\d{2}:\d{2}$/)
-    expect(left[1]).toMatch(/^12\.\d{1,2} \([일월화수목금토]\)$/)
-    expect(left[2]).toMatch(/^광주 맑음 28°$/)
-    expect(left[3]).toBe('$ 1,325원')
-    expect(left[4]).toBe('100동 5.09원')
+    expect(left[1]).toMatch(/^12\.\d{1,2} \([일월화수목금토]\)( 음\d{1,2}\.\d{1,2})?$/)
+    expect(left[2]).toBe('광주 28° (체감30°)')
+    expect(left[3]).toBe('미세좋음')
+    // 1.4.6: the batteries are on by default; neither is readable in this test
+    // (no Even app, no Battery API), so the line simply is not there.
+    expect(left.some((line) => line.includes('안경'))).toBe(false)
+    expect(left.some((line) => line.includes('$'))).toBe(false)
+    expect(left.some((line) => line.includes('100동'))).toBe(false)
 
     const right = bridge.right.split('\n')
     expect(right[0]).toBe('삼성전자 55,200 ▼1.2% 내 -1.4%')
@@ -390,9 +412,9 @@ describe('the idle dashboard on the lens', () => {
     net.fix = { lat: 35.1595, lon: 126.8526, label: '광주 치평동' }
     await boot({ dashCity: '', dashStocks: STOCK_LIST })
     await waitFor(dashboardUp, 'the two-column dashboard')
-    await waitFor(() => bridge.left.includes('맑음 28°'), 'the weather at the wearer’s place')
+    await waitFor(() => bridge.left.includes('28°'), 'the weather at the wearer’s place')
 
-    expect(bridge.left.split('\n')[2]).toMatch(/^광주 맑음 28°$/)
+    expect(bridge.left.split('\n')[2]).toMatch(/^광주 28° \(체감30°\)$/)
     // The fix came from the relay, and the forecast was asked at that coordinate
     // — a coordinate needs no geocoder at all.
     expect(net.locationUrls.length).toBeGreaterThan(0)
@@ -403,11 +425,58 @@ describe('the idle dashboard on the lens', () => {
   it('with no city and no fix at all, falls back to the home city (1.4.3)', async () => {
     await boot({ dashCity: '', dashStocks: STOCK_LIST })
     await waitFor(dashboardUp, 'the two-column dashboard')
-    await waitFor(() => bridge.left.includes('맑음 28°'), 'the fallback sky')
+    await waitFor(() => bridge.left.includes('28°'), 'the fallback sky')
 
-    expect(bridge.left.split('\n')[2]).toMatch(/^광주 맑음 28°$/)
+    expect(bridge.left.split('\n')[2]).toMatch(/^광주 28° \(체감30°\)$/)
     // No fix: the geocoder is asked for the last-resort city by name.
     expect(net.geocodeUrls.some((u) => u.includes('name=Gwangju'))).toBe(true)
+  })
+
+  it('puts whatever the wearer checked in the left box, and nothing else (1.4.6)', async () => {
+    await boot({
+      dashStocks: STOCK_LIST,
+      leftItems: 'time,jpy,memo,dday',
+      leftMemo: '치과 서류',
+      leftDdayLabel: '베트남',
+      leftDdayDate: '2027-01-31',
+    })
+    await waitFor(dashboardUp, 'the two-column dashboard')
+    await waitFor(() => bridge.left.includes('100엔'), 'the yen line')
+
+    const lines = bridge.left.split('\n')
+    expect(lines[0]).toMatch(/^\d{2}:\d{2}$/)
+    expect(lines[1]).toMatch(/^12\.\d{1,2} \([일월화수목금토]\) 음\d{1,2}\.\d{1,2}$/)
+    expect(lines[2]).toBe('100엔 920.81원')
+    expect(lines[3]).toBe('메모: 치과 서류')
+    expect(lines[4]).toBe('D-45 베트남')
+    // The unchecked lines are not on the lens at all — no sky, no batteries, no dollar.
+    expect(bridge.left).not.toContain('광주')
+    expect(bridge.left).not.toContain('안경')
+    expect(bridge.left).not.toContain('$')
+    // The phone's preview carries the same text, in the same box.
+    const boxes = [...document.querySelectorAll<HTMLElement>('#lens-preview .lens-box')]
+    expect(boxes[0].textContent).toBe(bridge.left)
+  })
+
+  it('repaints the left box the moment a line is unchecked on the phone', async () => {
+    await boot({ dashStocks: STOCK_LIST })
+    await waitFor(dashboardUp, 'the two-column dashboard')
+    await waitFor(() => bridge.left.includes('28°'), 'the sky in the left box')
+
+    const sky = document.getElementById('set-left-weather') as HTMLInputElement
+    sky.checked = false
+    sky.dispatchEvent(new Event('change', { bubbles: true }))
+    await waitFor(() => !bridge.left.includes('28°'), 'the sky gone from the left box')
+    expect(bridge.left.split('\n')[0]).toMatch(/^\d{2}:\d{2}$/)
+  })
+
+  it('shows the glasses’ own battery when the Even app reports one (1.4.6)', async () => {
+    bridge.battery = 82
+    // No Battery API in this WebView, so the phone's number is simply absent.
+    await boot({ dashStocks: STOCK_LIST, leftItems: 'battery' })
+    await waitFor(dashboardUp, 'the two-column dashboard')
+    await waitFor(() => bridge.left.includes('안경 82%'), 'the glasses battery')
+    expect(bridge.left).toBe('안경 82%')
   })
 
   it('draws the slim strip at the top or the bottom, three visible lines and nothing else', async () => {

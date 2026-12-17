@@ -23,6 +23,7 @@ import {
 } from './stocks'
 import { DEEPGRAM_STT_MODEL, GROQ_STT_MODEL } from './stt'
 import { DEFAULT_TTS_RATE, MAX_TTS_RATE, MIN_TTS_RATE } from './tts'
+import { DEFAULT_LEFT_ITEMS, DEFAULT_WORLD_ZONE, leftItemsValue, parseLeftItems, WORLD_ZONES } from './dashleft'
 import { normalizeWebhookUrl } from './webhook'
 
 export type MicSource = 'phone' | 'glasses' | 'browser'
@@ -93,6 +94,16 @@ export interface Settings {
   dashStocks: string
   /** The place the dashboard's first line shows the weather for. */
   dashCity: string
+  // ── 1.4.6: what the left box holds ────────────────────────────────────
+  /** The left card's lines, as a comma list of `LeftItem` ids (`time,weather,battery`). */
+  leftItems: string
+  /** The world clock's city (`Asia/Ho_Chi_Minh` …); only drawn when `world` is on. */
+  leftWorld: string
+  /** The wearer's own one-line note (only drawn when `memo` is on). */
+  leftMemo: string
+  /** D-Day's name and date (`YYYY-MM-DD`), drawn when `dday` is on. */
+  leftDdayLabel: string
+  leftDdayDate: string
   /** 💬 Ask the relay for MacroDroid notifications while this screen is open. */
   notifyOn: boolean
   /** The secret this device's notifications arrive under (in the notify URL). */
@@ -175,6 +186,13 @@ export const DEFAULT_SETTINGS: Settings = {
   dashMode: DEFAULT_DASH_MODE,
   dashStocks: DEFAULT_STOCK_LINES,
   dashCity: DEFAULT_DASH_CITY,
+  // 1.4.6: the clock with its lunar date, the detailed sky and both batteries —
+  // the rates and the extras stay off until the wearer asks for them.
+  leftItems: leftItemsValue(DEFAULT_LEFT_ITEMS),
+  leftWorld: DEFAULT_WORLD_ZONE,
+  leftMemo: '',
+  leftDdayLabel: '',
+  leftDdayDate: '',
   // Notifications reach the lens only when the wearer set the trigger up.
   notifyOn: false,
   // Made here on first run (a long random token — never a word) and kept.
@@ -285,6 +303,15 @@ export function parseSettings(raw: string | null | undefined): Settings {
     s.dashMode = isDashboardMode(obj.dashMode) ? obj.dashMode : legacyDashOn === false ? 'off' : DEFAULT_DASH_MODE
     s.dashStocks = typeof obj.dashStocks === 'string' ? obj.dashStocks : DEFAULT_STOCK_LINES
     s.dashCity = text(obj.dashCity) === LEGACY_DASH_CITY ? DEFAULT_DASH_CITY : text(obj.dashCity)
+    // 1.4.6: an install from 1.4.5 has no left-box value and gets the default set;
+    // a wearer who unchecked every line saved an empty string and keeps it empty.
+    s.leftItems =
+      obj.leftItems === undefined ? leftItemsValue(DEFAULT_LEFT_ITEMS) : leftItemsValue(parseLeftItems(obj.leftItems))
+    s.leftWorld = typeof obj.leftWorld === 'string' && WORLD_ZONES[obj.leftWorld] ? obj.leftWorld : DEFAULT_WORLD_ZONE
+    s.leftMemo = text(obj.leftMemo).slice(0, 40)
+    s.leftDdayLabel = text(obj.leftDdayLabel).slice(0, 14)
+    const dday = text(obj.leftDdayDate)
+    s.leftDdayDate = /^\d{4}-\d{2}-\d{2}$/.test(dday) ? dday : ''
     s.notifyOn = obj.notifyOn === true
     s.notifyToken = text(obj.notifyToken)
     s.notifySec = clampNotifySec(obj.notifySec ?? DEFAULT_NOTIFY_SEC)

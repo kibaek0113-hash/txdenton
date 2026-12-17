@@ -35,7 +35,7 @@ const PAYLOAD = {
     { symbol: 'NVDA', label: '엔비디아', currency: 'USD', price: 135.2, changePercent: -1.82, ok: true },
     { symbol: '^KS11', label: '코스피', currency: 'KRW', price: 2480.54, changePercent: -0.7, ok: true },
   ],
-  fx: { usdKrw: 1324.53, vnd100Krw: 5.09, vndKrw: 0.0509 },
+  fx: { usdKrw: 1324.53, vnd100Krw: 5.09, vndKrw: 0.0509, jpy100Krw: 920.81 },
   updatedAt: '2026-12-13T04:20:00.000Z',
 }
 
@@ -75,7 +75,7 @@ describe('parseQuoteResponse', () => {
       changePercent: -1.25,
       ok: true,
     })
-    expect(snapshot!.fx).toEqual({ usdKrw: 1324.53, vnd100Krw: 5.09, vndKrw: 0.0509 })
+    expect(snapshot!.fx).toEqual({ usdKrw: 1324.53, vnd100Krw: 5.09, jpy100Krw: 920.81, vndKrw: 0.0509 })
     expect(snapshot!.updatedAt).toBe('2026-12-13T04:20:00.000Z')
   })
 

@@ -28,6 +28,9 @@ export interface Fx {
   usdKrw: number | null
   vnd100Krw: number | null
   vndKrw?: number | null
+  /** 1.4.6: 100 yen in 원. Absent on a relay older than 1.4.6, and on a day the
+   * FX source has no yen — the left box then simply has no yen line. */
+  jpy100Krw?: number | null
 }
 
 export interface QuoteSnapshot {
@@ -98,9 +101,10 @@ export function parseQuoteResponse(json: unknown): QuoteSnapshot | null {
   const fxRaw = body.fx && typeof body.fx === 'object' ? (body.fx as Record<string, unknown>) : null
   const usdKrw = fxRaw ? num(fxRaw.usdKrw) : null
   const vnd100Krw = fxRaw ? num(fxRaw.vnd100Krw) : null
+  const jpy100Krw = fxRaw ? num(fxRaw.jpy100Krw) : null
   const fx: Fx | null =
-    usdKrw !== null || vnd100Krw !== null
-      ? { usdKrw, vnd100Krw, vndKrw: fxRaw ? num(fxRaw.vndKrw) : null }
+    usdKrw !== null || vnd100Krw !== null || jpy100Krw !== null
+      ? { usdKrw, vnd100Krw, jpy100Krw, vndKrw: fxRaw ? num(fxRaw.vndKrw) : null }
       : null
   return {
     quotes,
@@ -250,6 +254,56 @@ export async function loadDashboardWeather(
       : { ...DEFAULT_CITY, day: 'today' }
   try {
     return await lookupWeather(query, fetchImpl)
+  } catch {
+    return null
+  }
+}
+
+// ── 🌫️ 미세먼지 (1.4.6) ─────────────────────────────────────────────────────
+
+/** Open-Meteo's air-quality endpoint: free, no key, CORS open, like the forecast. */
+export const AIR_QUALITY_URL = 'https://air-quality-api.open-meteo.com/v1/air-quality'
+export const DUST_TIMEOUT_MS = 8000
+
+export interface DustNow {
+  pm10: number | null
+  pm25: number | null
+}
+
+/** The two numbers the left box turns into 미세좋음/보통/나쁨, made safe to draw. */
+export function parseAirQuality(json: unknown): DustNow | null {
+  if (!json || typeof json !== 'object') return null
+  const current = (json as Record<string, unknown>).current
+  if (!current || typeof current !== 'object') return null
+  const row = current as Record<string, unknown>
+  const pm10 = num(row.pm10)
+  const pm25 = num(row.pm2_5)
+  return pm10 === null && pm25 === null ? null : { pm10, pm25 }
+}
+
+/**
+ * The dust at the same coordinates the sky came from. A failure is a missing
+ * line on the lens, never an error the wearer has to read: the temperature still
+ * says what to wear.
+ */
+export async function loadDust(
+  lat: number,
+  lon: number,
+  fetchImpl: typeof fetch = fetch,
+): Promise<DustNow | null> {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null
+  try {
+    const url = new URL(AIR_QUALITY_URL)
+    url.searchParams.set('latitude', String(lat))
+    url.searchParams.set('longitude', String(lon))
+    url.searchParams.set('current', 'pm10,pm2_5')
+    url.searchParams.set('timezone', 'auto')
+    const res = await fetchImpl(url.toString(), {
+      headers: { Accept: 'application/json' },
+      signal: timeoutSignal(DUST_TIMEOUT_MS),
+    })
+    if (!res.ok) return null
+    return parseAirQuality(await res.json())
   } catch {
     return null
   }

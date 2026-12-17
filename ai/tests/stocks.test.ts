@@ -13,7 +13,6 @@ import {
   MAX_STOCKS,
   SYMBOL_ALIASES,
   arrowPercent,
-  buildClockColumn,
   buildDashboardStatus,
   buildSlimDashboard,
   buildStockColumn,
@@ -40,6 +39,7 @@ import {
   vndTight,
   weatherLine,
   type ColumnGeometry,
+  type DashboardInput,
 } from '../src/stocks'
 
 /** The boxes the glasses will really draw, so the tests measure what they see. */
@@ -70,7 +70,7 @@ const ENTRIES = parseStocks(
 const NOW = new Date(2026, 11, 13, 11, 40)
 const WEATHER = { place: { name: '다낭' }, tempC: 30.4, code: 0 }
 
-const input = (over: Partial<Parameters<typeof buildClockColumn>[0]> = {}) => ({
+const input = (over: Partial<DashboardInput> = {}): DashboardInput => ({
   entries: ENTRIES,
   quotes: RELAY_QUOTES,
   fx: FX,
@@ -304,24 +304,6 @@ describe('a stock line', () => {
 })
 
 describe('좌우 2칸 — the left column', () => {
-  it('is the clock, the date, the sky and the two rates, exactly as designed', () => {
-    expect(buildClockColumn(input(), leftGeo)).toBe(
-      ['11:40', '12.13 (일)', '다낭 맑음 30°', '$ 1,325원', '100동 5.09원'].join('\n'),
-    )
-  })
-
-  it('fits every line inside the box', () => {
-    const lines = buildClockColumn(input(), leftGeo).split('\n')
-    for (const line of lines) expect(getTextWidth(line)).toBeLessThanOrEqual(leftGeo.maxWidth)
-    expect(lines.length).toBeLessThanOrEqual(leftGeo.maxLines)
-  })
-
-  it('keeps the clock and date even before the weather or the rates arrive', () => {
-    expect(buildClockColumn(input({ weather: null, fx: null }), leftGeo)).toBe(
-      ['11:40', '12.13 (일)', '다낭'].join('\n'),
-    )
-  })
-
   it('writes the date in the order a Korean reads it', () => {
     expect(clockText(new Date(2026, 0, 3, 7, 5))).toBe('07:05')
     expect(dateText(new Date(2026, 11, 13))).toBe('12.13 (일)')
@@ -440,7 +422,7 @@ describe('the shapes the wearer can choose', () => {
   it('gives every shape the geometry it was designed with', () => {
     const cols = lensContainers('cols2')
     expect(cols.map((b) => [b.id, b.x, b.y, b.width, b.height])).toEqual([
-      [3, 0, 0, 172, 224],
+      [3, 0, 0, 172, 248],
       [4, 180, 0, 396, 248],
       [1, 0, 252, 576, 36],
     ])
@@ -457,7 +439,7 @@ describe('the shapes the wearer can choose', () => {
     expect(leftGeo.maxWidth).toBe(158)
     expect(rightGeo.maxWidth).toBe(384)
     expect(slimGeo.maxWidth).toBe(564)
-    expect(leftGeo.maxLines).toBe(7)
+    expect(leftGeo.maxLines).toBe(8)
     expect(slimGeo.maxLines).toBe(3)
   })
 })

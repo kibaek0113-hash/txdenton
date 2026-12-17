@@ -20,7 +20,7 @@
         <span id="glasses-link" class="link-badge" data-state="connecting" title="안경(Even Hub) 연결 상태">
           <i aria-hidden="true"></i><b id="glasses-link-text">연결 중…</b>
         </span>
-        <span id="app-ver" class="pill">1.4.5</span>
+        <span id="app-ver" class="pill">1.4.6</span>
       </div>
     </header>
 
@@ -122,6 +122,35 @@
             잠깐 완전히 접을 수 있어요.
           </small>
         </label>
+        <div class="left-editor">
+          <div class="stock-head">
+            <span>왼쪽 칸에 무엇을 (1.4.6)</span>
+            <small>
+              좌우 2칸의 <b>왼쪽 카드</b>에 무엇을 띄울지 체크해요. 체크하거나 지우면 폰의 안경 미리보기와 안경 화면이
+              바로 바뀌어요.
+            </small>
+          </div>
+          <div id="left-items" class="left-items"></div>
+          <label id="left-world-row" class="left-extra">
+            세계 시계 도시
+            <select id="set-left-world-zone"></select>
+          </label>
+          <label id="left-memo-row" class="left-extra">
+            한 줄 메모
+            <input id="set-left-memo-text" type="text" maxlength="40" autocomplete="off" placeholder="치과 서류" />
+          </label>
+          <div class="row left-extra" id="left-dday-row">
+            <label>
+              D-Day 이름
+              <input id="set-left-dday-label" type="text" maxlength="14" autocomplete="off" placeholder="베트남" />
+            </label>
+            <label>
+              D-Day 날짜
+              <input id="set-left-dday-date" type="date" />
+            </label>
+          </div>
+          <small id="left-note" class="note"></small>
+        </div>
         <div class="stock-editor">
           <div class="stock-head">
             <span>내 종목</span>

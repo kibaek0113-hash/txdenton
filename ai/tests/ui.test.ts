@@ -410,12 +410,68 @@ describe('phone screen', () => {
     expect(lens.dataset.layout).toBe('cols2')
     const boxes = [...lens.querySelectorAll<HTMLElement>('.lens-box')]
     expect(boxes.map((b) => [b.style.left, b.style.top, b.style.width, b.style.height])).toEqual([
-      ['0px', '0px', '172px', '224px'],
+      ['0px', '0px', '172px', '248px'],
       ['180px', '0px', '396px', '248px'],
       ['0px', '252px', '576px', '36px'],
     ])
     expect(boxes[1].textContent).toContain('▼5.9%')
     expect(boxes[0].classList.contains('bordered')).toBe(true)
+  })
+
+  it('lists the left box’s lines as checkboxes, with the default three checked (1.4.6)', () => {
+    mount()
+    const rows = [...document.querySelectorAll<HTMLInputElement>('#left-items input[type=checkbox]')]
+    expect(rows.map((box) => box.dataset.left)).toEqual([
+      'time',
+      'weather',
+      'battery',
+      'usd',
+      'vnd',
+      'jpy',
+      'world',
+      'memo',
+      'dday',
+    ])
+    expect(rows.filter((box) => box.checked).map((box) => box.dataset.left)).toEqual(['time', 'weather', 'battery'])
+    // The city, the memo and the D-Day fields are there only when their line is on.
+    expect((document.getElementById('left-world-row') as HTMLElement).hidden).toBe(true)
+    expect((document.getElementById('left-memo-row') as HTMLElement).hidden).toBe(true)
+    expect((document.getElementById('left-dday-row') as HTMLElement).hidden).toBe(true)
+    expect(document.getElementById('left-note')?.textContent).toContain('5줄')
+  })
+
+  it('saves a checked line at once, and shows its own fields as they are turned on', () => {
+    const { handlers } = mount({ leftItems: 'time,memo' })
+    const jpy = document.getElementById('set-left-jpy') as HTMLInputElement
+    jpy.checked = true
+    jpy.dispatchEvent(new Event('change', { bubbles: true }))
+    // The card order is the app's, whatever order the boxes were ticked in.
+    expect(handlers.onPrefs).toHaveBeenCalledWith({ leftItems: 'time,jpy,memo' })
+
+    const memo = document.getElementById('set-left-memo-text') as HTMLInputElement
+    expect((document.getElementById('left-memo-row') as HTMLElement).hidden).toBe(false)
+    memo.value = '치과 서류'
+    memo.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(handlers.onPrefs).toHaveBeenCalledWith({ leftMemo: '치과 서류' })
+
+    const day = document.getElementById('set-left-dday-date') as HTMLInputElement
+    day.value = '2027-01-31'
+    day.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(handlers.onPrefs).toHaveBeenCalledWith({ leftDdayDate: '2027-01-31' })
+
+    const zone = document.getElementById('set-left-world-zone') as HTMLSelectElement
+    expect(zone.options.length).toBeGreaterThan(5)
+    zone.value = 'America/New_York'
+    zone.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(handlers.onPrefs).toHaveBeenCalledWith({ leftWorld: 'America/New_York' })
+  })
+
+  it('warns when more lines are checked than the card holds', () => {
+    mount({ leftItems: 'time,weather,battery,usd,vnd,jpy,world,memo,dday' })
+    const note = document.getElementById('left-note')!
+    expect(note.dataset.kind).toBe('error')
+    expect(note.textContent).toContain('11줄')
+    expect(note.textContent).toContain('8줄')
   })
 
   it('shows a slim strip at the top or the bottom, leaving the rest of the lens empty', () => {

@@ -205,7 +205,7 @@ describe('the page shapes (1.1.1)', () => {
     const cols = rebuild.mock.calls[0][0]
     expect(cols.containerTotalNum).toBe(3)
     expect(cols.textObject.map((b) => [b.containerID, b.xPosition, b.yPosition, b.width, b.height])).toEqual([
-      [3, 0, 0, 172, 224],
+      [3, 0, 0, 172, 248],
       [4, 180, 0, 396, 248],
       [1, 0, 252, 576, 36],
     ])

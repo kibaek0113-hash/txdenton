@@ -7,10 +7,22 @@ import type { Turn } from './conversation'
 import type { QuoteSnapshot } from './dashboard'
 import {
   LENS_W,
+  LEFT_ID,
   bodyGeometry,
+  boxGeometry,
   lensContainers,
   type LensLayout,
 } from './glasses'
+import {
+  LEFT_ITEMS,
+  LEFT_ITEM_LABELS,
+  isLeftItem,
+  leftItemLines,
+  leftItemsValue,
+  parseLeftItems,
+  WORLD_ZONES,
+  type LeftItem,
+} from './dashleft'
 import { pageTag } from './lens'
 import { locationLine, macroLocationUrl, type GeoFix } from './location'
 import { directionsUrl, navButtonLabel, navPlaces, type NavHere, type NavPlace } from './navigation'
@@ -136,6 +148,7 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
   fillModeOptions()
   fillGestureOptions()
   fillNewsCats()
+  fillWorldZones()
   fillForm(settings)
   syncSettings(settings)
   // The two new cards have something to say before the first refresh.
@@ -218,6 +231,39 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
     const dashCity = (e.target as HTMLInputElement).value.trim()
     current = { ...current, dashCity }
     handlers.onPrefs({ dashCity })
+  })
+  // 🧩 왼쪽 칸 (1.4.6): every checkbox, the city, the memo and the D-Day save as
+  // they are touched, and the lens preview above redraws from the same answer.
+  $<HTMLDivElement>('#left-items').addEventListener('change', (e) => {
+    const box = e.target as HTMLInputElement
+    const id = box.dataset.left
+    if (!isLeftItem(id)) return
+    const on = parseLeftItems(current.leftItems)
+    const next = box.checked ? [...on, id] : on.filter((item) => item !== id)
+    const leftItems = leftItemsValue(next)
+    current = { ...current, leftItems }
+    syncLeftExtras(current)
+    handlers.onPrefs({ leftItems })
+  })
+  $<HTMLSelectElement>('#set-left-world-zone').addEventListener('change', (e) => {
+    const leftWorld = (e.target as HTMLSelectElement).value
+    current = { ...current, leftWorld }
+    handlers.onPrefs({ leftWorld })
+  })
+  $<HTMLInputElement>('#set-left-memo-text').addEventListener('change', (e) => {
+    const leftMemo = (e.target as HTMLInputElement).value.trim()
+    current = { ...current, leftMemo }
+    handlers.onPrefs({ leftMemo })
+  })
+  $<HTMLInputElement>('#set-left-dday-label').addEventListener('change', (e) => {
+    const leftDdayLabel = (e.target as HTMLInputElement).value.trim()
+    current = { ...current, leftDdayLabel }
+    handlers.onPrefs({ leftDdayLabel })
+  })
+  $<HTMLInputElement>('#set-left-dday-date').addEventListener('change', (e) => {
+    const leftDdayDate = (e.target as HTMLInputElement).value.trim()
+    current = { ...current, leftDdayDate }
+    handlers.onPrefs({ leftDdayDate })
   })
   $('#dash-refresh-btn').addEventListener('click', () => handlers.onDashRefresh())
 
@@ -480,6 +526,81 @@ function silenceLabel(ms: number): string {
   return `말이 끝난 뒤 ${s}초 쉬면 보내기`
 }
 
+// ── 🧩 왼쪽 칸 편집기 (1.4.6) ──────────────────────────────────────────────
+// The checkboxes are built from LEFT_ITEMS, so the phone's list and the lens's
+// lines can never drift apart. Each change saves at once, and the lens preview
+// above redraws from the new setting — the wearer sees the card they are editing.
+
+function renderLeftItems(items: readonly LeftItem[]): void {
+  const box = document.getElementById('left-items')
+  if (!box) return
+  box.replaceChildren(
+    ...LEFT_ITEMS.map((id) => {
+      const label = document.createElement('label')
+      label.className = 'check'
+      const input = document.createElement('input')
+      input.type = 'checkbox'
+      input.id = `set-left-${id}`
+      input.dataset.left = id
+      input.checked = items.includes(id)
+      const span = document.createElement('span')
+      span.textContent = LEFT_ITEM_LABELS[id]
+      label.append(input, span)
+      return label
+    }),
+  )
+}
+
+function fillWorldZones(): void {
+  const sel = document.getElementById('set-left-world-zone') as HTMLSelectElement | null
+  if (!sel) return
+  sel.replaceChildren(
+    ...Object.entries(WORLD_ZONES).map(([id, zone]) => {
+      const option = document.createElement('option')
+      option.value = id
+      option.textContent = zone.label
+      return option
+    }),
+  )
+}
+
+/** How many lines the left card holds — the same geometry the glasses get. */
+function leftCapacity(): number {
+  const box = lensContainers('cols2').find((c) => c.id === LEFT_ID)
+  return box ? boxGeometry(box).maxLines : 8
+}
+
+function setLeftNote(text: string, kind?: 'ok' | 'error'): void {
+  const el = document.getElementById('left-note')
+  if (!el) return
+  el.textContent = text
+  el.dataset.kind = kind ?? ''
+}
+
+/** The line the wearer sees under the checkboxes: what fits, and what will not. */
+function leftNote(items: readonly LeftItem[]): string {
+  if (!items.length) return '왼쪽 칸을 비웠어요 — 오른쪽 종목 칸만 떠요.'
+  const capacity = leftCapacity()
+  const need = leftItemLines(items)
+  if (need > capacity) {
+    return `고른 것이 ${need}줄이라 ${need - capacity}줄은 안경에 안 떠요 (아래 환율부터 빠져요). 카드는 ${capacity}줄까지예요.`
+  }
+  return `고른 것 = ${need}줄 · 카드는 ${capacity}줄까지 들어가요.`
+}
+
+/** The city, the memo and the D-Day rows appear with their own checkbox. */
+function syncLeftExtras(s: Settings): void {
+  const items = parseLeftItems(s.leftItems)
+  const row = (id: string, visible: boolean) => {
+    const el = document.getElementById(id)
+    if (el) el.hidden = !visible
+  }
+  row('left-world-row', items.includes('world'))
+  row('left-memo-row', items.includes('memo'))
+  row('left-dday-row', items.includes('dday'))
+  setLeftNote(leftNote(items), leftItemLines(items) > leftCapacity() ? 'error' : undefined)
+}
+
 function fillForm(s: Settings): void {
   $<HTMLSelectElement>('#set-stt').value = s.stt
   $<HTMLSelectElement>('#set-llm').value = s.llm
@@ -505,6 +626,12 @@ function fillForm(s: Settings): void {
   $<HTMLSelectElement>('#set-dash-mode').value = s.dashMode
   renderStockRows(parseStocks(s.dashStocks))
   $<HTMLInputElement>('#set-dash-city').value = s.dashCity
+  renderLeftItems(parseLeftItems(s.leftItems))
+  $<HTMLSelectElement>('#set-left-world-zone').value = s.leftWorld
+  $<HTMLInputElement>('#set-left-memo-text').value = s.leftMemo
+  $<HTMLInputElement>('#set-left-dday-label').value = s.leftDdayLabel
+  $<HTMLInputElement>('#set-left-dday-date').value = s.leftDdayDate
+  syncLeftExtras(s)
   $<HTMLInputElement>('#set-notify').checked = s.notifyOn
   $<HTMLSelectElement>('#set-notify-sec').value = String(s.notifySec)
   $<HTMLInputElement>('#set-relay').value = s.relayUrl

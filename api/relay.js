@@ -1130,8 +1130,10 @@ async function fetchYahooQuoteAt(yahooSymbol, symbol) {
 }
 
 /**
- * USD/KRW and VND/KRW from exchangerate-api's free endpoint (no key). Queried
- * with KRW as the base: one call gives both numbers the wearer lives on.
+ * USD/KRW, VND/KRW and (1.4.6) JPY/KRW from exchangerate-api's free endpoint (no
+ * key). Queried with KRW as the base: one call gives every number the wearer
+ * lives on. The yen is optional — a day the source has no JPY leaves the left
+ * box's 엔 line empty rather than failing the whole snapshot.
  */
 async function fetchFx() {
   const res = await fetch(`${fxBase()}/v6/latest/KRW`, {
@@ -1143,6 +1145,7 @@ async function fetchFx() {
   const rates = data && data.rates;
   const usd = Number(rates && rates.USD);
   const vnd = Number(rates && rates.VND);
+  const jpy = Number(rates && rates.JPY);
   if (!Number.isFinite(usd) || !Number.isFinite(vnd) || usd <= 0 || vnd <= 0) {
     throw new Error('fx rates missing');
   }
@@ -1150,6 +1153,7 @@ async function fetchFx() {
     usdKrw: round(1 / usd, 2),
     vndKrw: round(1 / vnd, 4),
     vnd100Krw: round(100 / vnd, 2),
+    jpy100Krw: Number.isFinite(jpy) && jpy > 0 ? round(100 / jpy, 2) : null,
     base: 'KRW',
     source: 'open.er-api.com',
     updatedAt: new Date().toISOString(),

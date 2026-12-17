@@ -2,7 +2,7 @@
   "package_id": "com.gyeongmindamu.evenaivoice",
   "edition": "202601",
   "name": "Even AI Voice",
-  "version": "1.4.5",
+  "version": "1.4.6",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [
@@ -20,8 +20,9 @@
     },
     {
       "name": "network",
-      "desc": "Sends questions, photos, six seconds of sound and 🌐 통역 speech to Groq, Deepgram and Gemini; weather from Open-Meteo, won exchange rates from open.er-api.com; prices, news, photos and notifications from the wearer's relay.",
+      "desc": "Sends questions, photos, six seconds of sound and 🌐 통역 speech to Groq, Deepgram and Gemini; weather and fine dust from Open-Meteo, won exchange rates from open.er-api.com; prices, news, photos and notifications from the wearer's relay.",
       "whitelist": [
+        "https://air-quality-api.open-meteo.com",
         "https://api.deepgram.com",
         "https://api.groq.com",
         "https://api.mymemory.translated.net",

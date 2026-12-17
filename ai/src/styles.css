@@ -718,6 +718,27 @@ input[type='range'] {
   align-self: flex-start;
 }
 
+/* 🧩 왼쪽 칸 편집기 (1.4.6) */
+.left-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.left-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.left-items label.check {
+  font-size: 13px;
+}
+
+.left-editor .left-extra[hidden] {
+  display: none;
+}
+
 [hidden] {
   display: none !important;
 }

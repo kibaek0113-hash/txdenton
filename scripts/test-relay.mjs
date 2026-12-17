@@ -724,7 +724,11 @@ function startMockUpstream() {
       return;
     }
     if (url.pathname === '/v6/latest/KRW') {
-      send(200, { result: 'success', base_code: 'KRW', rates: { KRW: 1, USD: 0.000755, VND: 19.66 } });
+      send(200, {
+        result: 'success',
+        base_code: 'KRW',
+        rates: { KRW: 1, USD: 0.000755, VND: 19.66, JPY: 0.1086 },
+      });
       return;
     }
     send(404, { error: 'not found' });
@@ -851,6 +855,8 @@ async function testQuoteLocal(base, upstream) {
     assert.equal(r.json.quotes[2].currency, 'USD');
     assert.ok(Math.abs(r.json.fx.usdKrw - 1324.5) < 0.1, String(r.json.fx.usdKrw));
     assert.ok(Math.abs(r.json.fx.vnd100Krw - 5.09) < 0.01, String(r.json.fx.vnd100Krw));
+    // 1.4.6: the left box's optional 엔 line.
+    assert.ok(Math.abs(r.json.fx.jpy100Krw - 920.81) < 0.05, String(r.json.fx.jpy100Krw));
     assert.equal(r.json.fx.base, 'KRW');
     assert.ok(!Number.isNaN(Date.parse(r.json.updatedAt)));
     assert.equal(r.json.cached, false);

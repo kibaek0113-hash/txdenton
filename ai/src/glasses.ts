@@ -99,7 +99,10 @@ export const LENS_LAYOUTS: Record<LensLayout, readonly LensContainer[]> = {
       x: 0,
       y: 0,
       width: 172,
-      height: 224,
+      // 1.4.6: as tall as the right column. The wearer chooses what goes in this
+      // box, and the eighth line is what lets a fuller set (memo · D-Day · world
+      // clock) keep its place instead of dropping one of them.
+      height: 248,
       padding: 6,
       borderWidth: 1,
       // A dim hairline: enough to read as a card, quiet enough to walk with.
@@ -224,6 +227,12 @@ export interface Glasses {
   stopMic(): Promise<void>
   onAudio(cb: (pcm: Uint8Array) => void): void
   onInput(cb: (input: GlassesInput) => void): void
+  /**
+   * The glasses' battery percentage, when the host can tell (1.4.6). Optional:
+   * a preview or a test double has no battery, and the left box then shows the
+   * phone's alone.
+   */
+  battery?(): Promise<number | null>
   exit(): Promise<void>
 }
 
@@ -541,6 +550,21 @@ export class RealGlasses implements Glasses {
 
   onInput(cb: (i: GlassesInput) => void) {
     this.inputCbs.push(cb)
+  }
+
+  /**
+   * The G2's own level from the Even app's device info (1.4.6). A null here is a
+   * missing number, not a broken lens: the phone's battery still shows.
+   */
+  async battery(): Promise<number | null> {
+    try {
+      const info = await this.serial('device info', () => this.bridge.getDeviceInfo(), 3000)
+      const level = Number(info?.status?.batteryLevel)
+      return Number.isFinite(level) ? Math.max(0, Math.min(100, Math.round(level))) : null
+    } catch (err) {
+      console.warn('[glasses] battery read failed', err)
+      return null
+    }
   }
 
   async exit() {

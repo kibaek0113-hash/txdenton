@@ -13,7 +13,7 @@ import {
 } from './ask'
 import { Conversation, MAX_CONTEXT_TURNS, parseTurns, serializeTurns } from './conversation'
 import { AutoClearTimer, autoClearLabel } from './autoclear'
-import { DASHBOARD_REFRESH_MS, QuoteBoard, loadDashboardWeather } from './dashboard'
+import { DASHBOARD_REFRESH_MS, QuoteBoard, loadDashboardWeather, loadDust, type DustNow } from './dashboard'
 import {
   BODY_ID,
   LEFT_ID,
@@ -125,14 +125,15 @@ import {
   type Settings,
 } from './settings'
 import {
-  buildClockColumn,
   buildDashboardStatus,
   buildSlimDashboard,
   buildStockColumn,
+  clockText,
   parseStocks,
   type ColumnGeometry,
   type DashboardInput,
 } from './stocks'
+import { buildLeftBox, parseLeftItems, readPhoneBattery, worldZone, type BatteryNow } from './dashleft'
 import { shortPlaceName, type WeatherNow } from './weather'
 import {
   NO_SPEECH_MESSAGE,
@@ -539,6 +540,15 @@ let weatherNow: WeatherNow | null = null
 let weatherAt = 0
 const WEATHER_REFRESH_MS = 10 * 60 * 1000
 
+/**
+ * 1.4.6: the dust at the same coordinates as the sky, and the two batteries the
+ * left box can show. Each is allowed to be missing — the box draws what arrived.
+ */
+let dustNow: DustNow | null = null
+let batteryNow: BatteryNow = {}
+let batteryAt = 0
+const BATTERY_REFRESH_MS = 2 * 60 * 1000
+
 // ── 📍 지금 있는 곳 (1.1.2) ─────────────────────────────────────────────────
 // The phone's GPS or the coordinate MacroDroid pushed to the relay. A fix from
 // the last ten minutes is still where the wearer is standing; past that a new
@@ -866,10 +876,35 @@ async function showDashboardLens(): Promise<void> {
     // The right column is the box the temple's gestures land on (`capture`), so
     // it is the one that carries the pad that makes a swipe reach the app.
     const right = boxGeo('cols2', RIGHT_ID)
+    const leftItems = parseLeftItems(settings.leftItems)
     await paintPage(
       'cols2',
       {
-        [LEFT_ID]: buildClockColumn(input, boxGeo('cols2', LEFT_ID)),
+        // 1.4.6: the left card is whatever the wearer checked in settings — the
+        // clock, the sky, the batteries, a rate, a world clock, a memo, a D-Day —
+        // fitted into the box here, so the phone's preview and the lens agree.
+        [LEFT_ID]: buildLeftBox(
+          {
+            now: input.now,
+            weather: weatherNow
+              ? {
+                  name: weatherNow.place.name,
+                  tempC: weatherNow.tempC,
+                  feelsC: weatherNow.feelsC,
+                  rain: weatherNow.days[0]?.rain ?? null,
+                  code: weatherNow.code,
+                }
+              : null,
+            dust: dustNow,
+            city: input.city,
+            fx: input.fx,
+            battery: batteryNow,
+            world: worldZone(settings.leftWorld),
+            memo: settings.leftMemo,
+            dday: { label: settings.leftDdayLabel, date: settings.leftDdayDate },
+          },
+          { items: leftItems, geo: boxGeo('cols2', LEFT_ID) },
+        ),
         [RIGHT_ID]: padForSwipe(buildStockColumn(input, right), right.maxLines),
         [STATUS_ID]: buildDashboardStatus(tabHint('assistant')),
       },
@@ -906,7 +941,38 @@ async function refreshWeather(force = false): Promise<void> {
   if (!next) return
   weatherNow = next
   weatherAt = Date.now()
+  // 1.4.6: the dust is taken where the sky was, on the same ten-minute clock.
+  // It is asked for only when the wearer kept the weather line on the lens.
+  if (parseLeftItems(settings.leftItems).includes('weather')) void refreshDust(next)
   if (idleNow() && mode === 'assistant' && !popupTimer) await showDashboardLens()
+}
+
+/** The dust at the coordinates the weather came back for, quiet on any failure. */
+async function refreshDust(weather: WeatherNow): Promise<void> {
+  const place = weather.place
+  const next = await loadDust(place.lat, place.lon, fetch)
+  if (!next) return
+  dustNow = next
+  if (idleNow() && mode === 'assistant' && !popupTimer) await showDashboardLens()
+}
+
+/**
+ * Both batteries for the left box (1.4.6): the glasses' from the Even app, the
+ * phone's from the WebView's Battery API. Read at most every two minutes, and
+ * only while the wearer keeps the battery line on the lens.
+ */
+async function refreshBattery(force = false): Promise<void> {
+  if (!dashboardLive()) return
+  if (!force && Date.now() - batteryAt < BATTERY_REFRESH_MS) return
+  if (!parseLeftItems(settings.leftItems).includes('battery')) return
+  batteryAt = Date.now()
+  const [g2, phone] = await Promise.all([
+    glasses.battery ? glasses.battery() : Promise.resolve(null),
+    readPhoneBattery(),
+  ])
+  const same = batteryNow.glasses === g2 && batteryNow.phone === phone
+  batteryNow = { glasses: g2, phone }
+  if (!same && idleNow() && mode === 'assistant' && !popupTimer) await showDashboardLens()
 }
 
 /**
@@ -937,7 +1003,7 @@ async function dashboardLocation(): Promise<GeoFix | null> {
 
 async function refreshDashboard(force = false): Promise<void> {
   if (!dashboardLive()) return
-  await Promise.all([refreshQuotes(force), refreshWeather(force)])
+  await Promise.all([refreshQuotes(force), refreshWeather(force), refreshBattery(force)])
 }
 
 /**
@@ -1011,6 +1077,9 @@ async function restoreIdleLens(): Promise<void> {
   if (dashboardLive() && !dashFolded) {
     void refreshQuotes()
     void refreshWeather()
+    // 1.4.6: the batteries are read on the first frame too — the wearer sees
+    // `안경 82%` as soon as the card is up, not two minutes later.
+    void refreshBattery()
   }
 }
 
@@ -3147,6 +3216,24 @@ ui.mountUi(settings, glasses.isReal, {
       dashFolded = false
       if (idleNow()) void restoreIdleLens()
     }
+    // 🧩 1.4.6: the left box's own lines. A checkbox repaints the card at once, so
+    // the phone's lens preview and the lens itself change together.
+    if (
+      patch.leftItems !== undefined ||
+      patch.leftWorld !== undefined ||
+      patch.leftMemo !== undefined ||
+      patch.leftDdayLabel !== undefined ||
+      patch.leftDdayDate !== undefined
+    ) {
+      if (patch.leftItems !== undefined) {
+        const items = parseLeftItems(settings.leftItems)
+        // A line the wearer just turned on has something to say now: the sky, the
+        // dust and the batteries are read rather than waited for.
+        if (items.includes('weather') && !weatherNow) void refreshWeather(true)
+        if (items.includes('battery')) void refreshBattery(true)
+      }
+      if (idleNow()) void restoreIdleLens()
+    }
     // 💬 a changed secret, switch or duration takes effect at once.
     if (patch.notifyToken !== undefined || patch.notifyOn !== undefined) syncNotifyLoop()
     if (patch.notifyOn === false) {
@@ -3398,6 +3485,20 @@ setInterval(() => {
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
   void refreshDashboard()
 }, DASHBOARD_REFRESH_MS)
+
+// 1.4.6: the clock in the left box turns over on the minute. Prices every two and
+// a half minutes were fine for a clock nobody chose; now that the wearer can put
+// the time in the box, the box has to show the time — one small text write, and
+// only when the minute on the glass is not the minute on the phone.
+let minuteOnLens = ''
+setInterval(() => {
+  if (!dashboardLive() || dashFolded || mode !== 'assistant' || !idleNow() || popupTimer) return
+  if (settings.dashMode !== 'cols2' || !parseLeftItems(settings.leftItems).includes('time')) return
+  const minute = clockText(new Date())
+  if (minute === minuteOnLens) return
+  minuteOnLens = minute
+  void showDashboardLens()
+}, 15_000)
 
 // Coming back on screen (1.4.2): one look at the relay room that a photo may
 // have landed in, however the return arrives. While a photo wait is open the

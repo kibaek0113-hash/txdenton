@@ -153,6 +153,32 @@ describe('parseSettings', () => {
     expect(old.notifyOn).toBe(false)
   })
 
+  it('keeps the left box’s own lines, and gives an older install the default set (1.4.6)', () => {
+    // A fresh install and every install from 1.4.5: the clock, the sky, the two
+    // batteries. The rates stay off — "환율은 지금 필요없는 정보".
+    expect(DEFAULT_SETTINGS.leftItems).toBe('time,weather,battery')
+    expect(parseSettings(JSON.stringify({ groqKey: 'gsk_1' })).leftItems).toBe('time,weather,battery')
+    expect(parseSettings(JSON.stringify({ leftItems: 'memo,time,jpy' })).leftItems).toBe('time,jpy,memo')
+    // A wearer who unchecked every line keeps an empty card.
+    expect(parseSettings(JSON.stringify({ leftItems: '' })).leftItems).toBe('')
+    expect(parseSettings(JSON.stringify({ leftItems: 'nothing' })).leftItems).toBe('')
+    const s = parseSettings(
+      JSON.stringify({
+        leftWorld: 'America/New_York',
+        leftMemo: '  치과 서류  ',
+        leftDdayLabel: '베트남',
+        leftDdayDate: '2027-01-31',
+      }),
+    )
+    expect(s.leftWorld).toBe('America/New_York')
+    expect(s.leftMemo).toBe('치과 서류')
+    expect(s.leftDdayLabel).toBe('베트남')
+    expect(s.leftDdayDate).toBe('2027-01-31')
+    // A zone the runtime has no city for, and a date that is not a date.
+    expect(parseSettings(JSON.stringify({ leftWorld: 'Mars/Olympus' })).leftWorld).toBe('Asia/Ho_Chi_Minh')
+    expect(parseSettings(JSON.stringify({ leftDdayDate: '31/01/2027' })).leftDdayDate).toBe('')
+  })
+
   it('moves 1.1.0’s dashboard switch to the new shape setting, and only once', () => {
     // 1.1.0 saved dashOn: false for a wearer who turned the dashboard off.
     expect(parseSettings(JSON.stringify({ dashOn: false })).dashMode).toBe('off')

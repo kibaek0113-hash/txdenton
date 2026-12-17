@@ -359,6 +359,8 @@ export interface QuoteLike {
 export interface FxLike {
   usdKrw?: number | null
   vnd100Krw?: number | null
+  /** 1.4.6: 100 yen in 원, for a wearer who watches the yen. */
+  jpy100Krw?: number | null
 }
 
 export interface DashWeather {
@@ -451,6 +453,13 @@ export function vndLine(fx: FxLike | null | undefined): string {
   return vnd ? `100동 ${groupNumber(vnd, 2)}원` : ''
 }
 
+/** `100엔 921원` — 100 yen in 원 (1.4.6, the left box's optional line). */
+export function jpyLine(fx: FxLike | null | undefined): string {
+  const jpy =
+    fx && typeof fx.jpy100Krw === 'number' && Number.isFinite(fx.jpy100Krw) ? fx.jpy100Krw : null
+  return jpy ? `100엔 ${groupNumber(jpy, 2)}원` : ''
+}
+
 /** `$1,325` — the dollar rate without a space, for the one-line slim header. */
 export function usdTight(fx: FxLike | null | undefined): string {
   const usd = fx && typeof fx.usdKrw === 'number' && Number.isFinite(fx.usdKrw) ? fx.usdKrw : null
@@ -503,22 +512,6 @@ export function stockCell(
   }
   // A very narrow column: the number matters more than the name.
   return trimTo(`${chars.slice(0, 2).join('')} ${base}`, geo)
-}
-
-/**
- * The left box of the two-column dashboard: the clock, the date, the sky and
- * the two rates. Five lines, in that order, each dropped whole when the box is
- * too short rather than cut in the middle.
- */
-export function buildClockColumn(input: DashboardInput, geo: ColumnGeometry): string {
-  const lines = [
-    clockText(input.now),
-    dateText(input.now),
-    weatherLine(input.weather, input.city, geo),
-    usdLine(input.fx),
-    vndLine(input.fx),
-  ].filter(Boolean)
-  return lines.slice(0, geo.maxLines).join('\n')
 }
 
 /** The right box: one clean line per stock, in the wearer's own order. */
