@@ -1,7 +1,7 @@
-// Gemini 4 Live (1.1.4): the real-time voice engine.
+// Gemini Live (1.1.4, model `gemini-live-1` from 1.4.9): the real-time voice engine.
 //
 // Instead of recording a question, sending it to Whisper and waiting for a text
-// answer, this streams the microphone straight to `gemini-4-live` over one
+// answer, this streams the microphone straight to `gemini-live-1` over one
 // stateful WebSocket (BidiGenerateContent). The model hears the wearer, answers
 // in its own voice, and sends both transcripts back — so the lens and the phone
 // fill in while the wearer is still listening.
@@ -17,11 +17,18 @@
 // 1.4.8: `speechConfig` was sent at the top of `setup`, where
 // `BidiGenerateContentSetup` has no such field (it is a `GenerationConfig`
 // field). The API could not parse the message, so every session closed with
-// 1007 before `setupComplete` and the wearer only ever saw "Gemini 4 Live가 이
+// 1007 before `setupComplete` and the wearer only ever saw "Gemini Live가 이
 // 요청을 거절했어요". Verified against ai.google.dev/api/live (the setup schema
 // and `GenerationConfig`) and the Live API capabilities guide (voice, language,
 // VAD, transcription), then moved beside `responseModalities`. The close reason
 // is now shown too, so a refused field names itself on the phone.
+//
+// 1.4.9: the model moved from `gemini-4-live` to the GA `gemini-live-1`
+// (released 2026-12-16). On BidiGenerateContent the setup schema is unchanged.
+// `thinkingLevel` is left out, so the model runs its fast default (minimal).
+// History seeding (`historyConfig`, `role: "model"` turns in clientContent) is
+// not supported on `gemini-live-1` over BidiGenerateContent; the recent turns
+// stay in `systemInstruction` (`historyBlock`) as before, which still works.
 //   client         { realtimeInput: { audio: { data: base64, mimeType } } }
 //                  { realtimeInput: { audioStreamEnd: true } }
 //   server         { setupComplete }
@@ -46,8 +53,8 @@ import { looksLocal } from './ask'
 import type { Settings } from './settings'
 import { shortPlaceName } from './weather'
 
-/** The model id, as the Live API names it (`models/gemini-4-live` in setup). */
-export const LIVE_MODEL = 'gemini-4-live'
+/** The model id, as the Live API names it (`models/gemini-live-1` in setup). */
+export const LIVE_MODEL = 'gemini-live-1'
 
 /** The one endpoint that carries a live session. */
 export const LIVE_WS =
@@ -179,7 +186,7 @@ export function historyBlock(turns: readonly Turn[] = []): string {
 }
 
 /**
- * The first message of the session. `models/gemini-4-live` is the resource name
+ * The first message of the session. `models/gemini-live-1` is the resource name
  * the API expects; the response is audio only, because the transcripts come back
  * as `inputTranscription`/`outputTranscription` and the lens is built from them.
  */
@@ -448,17 +455,17 @@ export function describeLiveError(code: number, message = ''): LiveError {
   if (code === 1007 || code === 1008) {
     const why = shortReason(text)
     return new LiveError(
-      `Gemini 4 Live가 이 요청을 거절했어요.${why ? ` 서버: ${why}` : ''} 잠시 뒤 다시 시도해 주세요.`,
+      `Gemini Live가 이 요청을 거절했어요.${why ? ` 서버: ${why}` : ''} 잠시 뒤 다시 시도해 주세요.`,
     )
   }
   if (code === 1011) {
-    return new LiveError('Gemini 4 Live 서버가 응답하지 않아요. 잠시 뒤 다시 시도해 주세요.')
+    return new LiveError('Gemini Live 서버가 응답하지 않아요. 잠시 뒤 다시 시도해 주세요.')
   }
   if (code === 429 || /RESOURCE_EXHAUSTED|quota|rate limit/i.test(text)) {
-    return new LiveError('Gemini 4 Live 무료 사용량 한도에 걸렸어요. 잠시 뒤 다시 물어봐 주세요.', true)
+    return new LiveError('Gemini Live 무료 사용량 한도에 걸렸어요. 잠시 뒤 다시 물어봐 주세요.', true)
   }
   if (/User location is not supported|location is not supported/i.test(text)) {
-    return new LiveError('Gemini 4 Live가 이 지역(베트남)에서는 막혀 있어요.', true)
+    return new LiveError('Gemini Live가 이 지역(베트남)에서는 막혀 있어요.', true)
   }
   if (
     code === 401 ||
@@ -468,10 +475,10 @@ export function describeLiveError(code: number, message = ''): LiveError {
     return new LiveError('Gemini 키가 올바르지 않아요. 설정에서 키를 확인해 주세요.', false, true)
   }
   if (code === 404 || /model[^.\n]*not found|does not exist|model is not supported|unsupported model/i.test(text)) {
-    return new LiveError('이 Gemini 키로는 Gemini 4 Live를 쓸 수 없어요.', false, true)
+    return new LiveError('이 Gemini 키로는 Gemini Live를 쓸 수 없어요.', false, true)
   }
   return new LiveError(
-    text ? `Gemini 4 Live 오류: ${text}` : 'Gemini 4 Live에 연결하지 못했어요. 인터넷을 확인해 주세요.',
+    text ? `Gemini Live 오류: ${text}` : 'Gemini Live에 연결하지 못했어요. 인터넷을 확인해 주세요.',
   )
 }
 
@@ -480,7 +487,7 @@ export function liveFailureNote(error: unknown): string {
   const base =
     error instanceof LiveError
       ? error.message
-      : 'Gemini 4 Live가 지금 응답하지 않아요. 잠시 뒤 다시 시도해 주세요.'
+      : 'Gemini Live가 지금 응답하지 않아요. 잠시 뒤 다시 시도해 주세요.'
   return `${base} 이번에는 원래대로(Groq·Gemini) 답할게요.`
 }
 
@@ -584,7 +591,7 @@ export class LiveSession {
     try {
       socket = factory(liveUrl(this.options.apiKey))
     } catch {
-      throw new LiveError('Gemini 4 Live에 연결하지 못했어요. 인터넷을 확인해 주세요.')
+      throw new LiveError('Gemini Live에 연결하지 못했어요. 인터넷을 확인해 주세요.')
     }
     this.socket = socket
 
@@ -598,7 +605,7 @@ export class LiveSession {
         else resolve()
       }
       const timer = setTimeout(
-        () => this.fail(new LiveError('Gemini 4 Live가 응답하지 않아요. 잠시 뒤 다시 시도해 주세요.')),
+        () => this.fail(new LiveError('Gemini Live가 응답하지 않아요. 잠시 뒤 다시 시도해 주세요.')),
         LIVE_SETUP_TIMEOUT_MS,
       )
       this.settleOpen = (err) => finish(err)
@@ -608,7 +615,7 @@ export class LiveSession {
       try {
         socket.send(JSON.stringify(buildLiveSetup(this.options)))
       } catch {
-        this.fail(new LiveError('Gemini 4 Live에 질문을 보내지 못했어요.'))
+        this.fail(new LiveError('Gemini Live에 질문을 보내지 못했어요.'))
       }
     }
     socket.onmessage = (ev) => this.handle(ev?.data)
@@ -622,7 +629,7 @@ export class LiveSession {
         this.errorTimer = null
         // The setup may have been accepted while this waited.
         if (this.ready || this.closed) return
-        this.fail(new LiveError('Gemini 4 Live에 연결하지 못했어요. 인터넷과 키를 확인해 주세요.'))
+        this.fail(new LiveError('Gemini Live에 연결하지 못했어요. 인터넷과 키를 확인해 주세요.'))
       }, LIVE_ERROR_GRACE_MS)
     }
     socket.onclose = (ev) => {
@@ -684,7 +691,7 @@ export class LiveSession {
     if (this.completed) return this.turn()
     // A tap while the handshake is still running: say so now instead of leaving
     // the lens on "답하는 중" for the whole turn timeout.
-    if (!this.ready) throw new LiveError('Gemini 4 Live 연결이 아직 끝나지 않았어요. 다시 시도해 주세요.')
+    if (!this.ready) throw new LiveError('Gemini Live 연결이 아직 끝나지 않았어요. 다시 시도해 주세요.')
     const socket = this.socket
     if (socket && this.ready && !this.closed) {
       try {

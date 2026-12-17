@@ -1,4 +1,4 @@
-# Even AI Voice · 올인원 비서 (1.4.8)
+# Even AI Voice · 올인원 비서 (1.4.9)
 
 이븐 리얼리티즈 G2 안경과 Even R1 링을 위한 **올인원 비서**예요. 안경 다리(또는 링)를 톡 누르고 말하면
 안경 렌즈에는 짧은 답이, 이어폰에는 말하듯 읽어 주는 답이 나옵니다. 폰 화면에는 **다섯 개의 탭**이 있고,
@@ -50,9 +50,9 @@
 12. **답에 나온 가게는 폰에서 한 번에 길찾기**(1.1.3). 답변 카드의 `🔊 다시 듣기` 아래에 `🗺️ 가게 이름 길찾기`
    버튼이 최대 3개까지 붙고, 누르면 구글맵이 **도보 길찾기**로 열립니다. 지금 있는 좌표가 있으면 출발지도
    그 자리로 잡아 줍니다.
-13. **실시간 음성(Gemini 4 Live, 1.1.4)** — 설정의 *답하는 AI*에서 고르면 녹음·받아쓰기 없이 말소리가 바로
+13. **실시간 음성(Gemini Live, 1.1.4)** — 설정의 *답하는 AI*에서 고르면 녹음·받아쓰기 없이 말소리가 바로
    모델로 가고, 답이 **목소리로** 들리면서 같은 내용이 안경과 폰에 남습니다. 두 번 톡은 정지, 한도나 연결
-   오류가 나면 그 말을 그대로 Groq·Gemini로 다시 물어 답해요(아래 “Gemini 4 Live 실시간 음성”).
+   오류가 나면 그 말을 그대로 Groq·Gemini로 다시 물어 답해요(아래 “Gemini Live 실시간 음성”).
 14. **음악은 말로 제어합니다(1.4.1)** — “음악 틀어줘”, “노래 재생”, “음악 멈춰”, “일시정지”, “다음 곡”,
    “이전 곡”이라고 하면 모델에 묻지 않고 곧바로 MacroDroid로 신호가 갑니다(설정에 웹훅 주소가 있어야 해요).
    안경과 폰에는 `🎵 음악 재생`·`⏸ 음악 일시정지`·`⏭ 다음 곡`·`⏮ 이전 곡`이 떠요. “지금 나오는 노래 뭐야”
@@ -71,7 +71,7 @@
 
 “안경다리 계속 눌러야하는게 귀찮네” — 한 번 켜 두면 **대화가 이어집니다**. 설정의
 **연속 대화 (답변 후 자동 듣기)** 스위치를 켜면, AI가 답을 마친 뒤 안경 다리를 다시 누르지 않아도 마이크가
-저절로 열립니다. 일반 모드(Groq·Gemini)와 **Gemini 4 Live** 둘 다 같습니다.
+저절로 열립니다. 일반 모드(Groq·Gemini)와 **Gemini Live** 둘 다 같습니다.
 
 - **켜는 법**: 폰의 설정 · 목소리 인식과 AI → **연속 대화 (답변 후 자동 듣기)**. 기본은 **꺼짐**이라
   예전처럼 톡으로만 듣습니다(배터리, 그리고 저절로 열리는 마이크는 처음엔 놀라운 일이라서요).
@@ -228,7 +228,7 @@
   Gemini Live API의 첫 메시지(`BidiGenerateContentSetup`)에는 그 자리에 `speechConfig`가 없고
   (`GenerationConfig`의 필드입니다), API는 모르는 필드가 있으면 메시지 전체를 읽지 못해 소켓을
   **1007**로 닫습니다. 그래서 목소리를 무엇으로 골라도 `setupComplete`가 오지 않고, 화면에는
-  “Gemini 4 Live가 이 요청을 거절했어요”만 남았습니다(그 뒤 10분은 실시간 모드를 쉬었습니다).
+  “Gemini Live가 이 요청을 거절했어요”만 남았습니다(그 뒤 10분은 실시간 모드를 쉬었습니다).
 - **1.4.8**: `speechConfig`를 **`generationConfig.speechConfig`**로 옮겼습니다(공식 스펙
   `ai.google.dev/api/live`의 `BidiGenerateContentSetup`·`GenerationConfig`). 목소리는
   `voiceConfig.prebuiltVoiceConfig.voiceName`, 언어는 `speechConfig.languageCode: "ko-KR"`
@@ -515,11 +515,12 @@ https://txdenton.vercel.app/api/relay?action=location&token=<이 기기의 토�
   버튼의 출발지도 그때의 좌표로 새로 잡힙니다.
 - 위치가 없으면 목적지만 있는 링크가 됩니다(구글맵이 현재 위치를 물어봅니다).
 
-## 🔴 Gemini 4 Live 실시간 음성 (1.1.4)
+## 🔴 Gemini Live 실시간 음성 (1.1.4 · 모델 `gemini-live-1` 1.4.9)
 
 녹음 → 글자 → 질문 → 글자 답 → 읽기로 이어지던 단계를 **한 번에** 줄인 모드예요. 설정의 **답하는 AI**에서
-`Gemini 4 Live (실시간 음성)`을 고르면, 말하는 순간 마이크 소리가 `gemini-4-live`로 바로 흘러가고 모델이
-**자기 목소리로** 답합니다.
+`Gemini Live (실시간 음성)`을 고르면, 말하는 순간 마이크 소리가 `gemini-live-1`로 바로 흘러가고 모델이
+**자기 목소리로** 답합니다. 1.4.9에서 2026-12-16 공개된 정식 GA 모델 `gemini-live-1`로 바꿨습니다
+(전에는 `gemini-4-live`).
 
 - **한 번 톡** → 마이크가 열리고 안경에 “실시간 듣는 중”이 뜹니다. 말이 끝나고 잠깐(기본 0.8초) 쉬면
   서버가 말의 끝을 알아채고 바로 답합니다. **다시 톡** 하면 기다리지 않고 바로 답해요.
@@ -533,7 +534,7 @@ https://txdenton.vercel.app/api/relay?action=location&token=<이 기기의 토�
 - **Google Search 도구**가 붙어 있어 날씨·환율·영업시간처럼 지금 바뀌는 것도 찾아서 답합니다.
 - 1.4.8에서 첫 메시지의 목소리 설정 자리를 바로잡아 **연결이 실제로 되도록** 고쳤어요(위 “실시간 대화가
   연결되게 고쳤습니다 (1.4.8)”). 거절되면 서버가 말한 이유도 폰 화면에 함께 적습니다.
-- 설정의 **실시간 대화 목소리 (Gemini 4 Live)** 드롭다운에서 목소리를 고를 수 있어요(1.4.7):
+- 설정의 **실시간 대화 목소리 (Gemini Live)** 드롭다운에서 목소리를 고를 수 있어요(1.4.7):
   `Kore`(여성·차분함, 기본) · `Aoede`(여성·밝음) · `Charon`(남성·차분함) · `Puck`(남성·또렷함) ·
   `Fenrir`(남성·묵직함) · `Orus`(남성·단단함). 답은 항상 한국어로 하고, 16kHz로 들으며 24kHz로 말합니다.
   (사진 해설·일반 답변을 읽어 주는 목소리는 폰의 기본 TTS라서 이 설정이 아니라 폰의
@@ -601,7 +602,7 @@ https://txdenton.vercel.app/api/relay?action=location&token=<이 기기의 토�
 - **Gemini** — `gemini-2.5-flash`, 안 되면 `gemini-flash-latest`. 무료 한도(`429`)에 걸리면 별도
   한도를 쓰는 `gemini-2.5-flash-lite`로 한 번 더 시도합니다. 베트남에서는 “User location is not
   supported”로 막힐 수 있어 예비용입니다.
-- **Gemini 4 Live** — `gemini-4-live` (1.1.4). 실시간 음성 모드에서만 쓰고, 위의 두 엔진과 달리
+- **Gemini Live** — `gemini-live-1` (1.1.4, 1.4.9에서 `gemini-4-live`에서 전환). 실시간 음성 모드에서만 쓰고, 위의 두 엔진과 달리
   녹음을 글자로 바꾸지 않고 소리를 그대로 보냅니다. 한도·오류 시 위의 Groq/Gemini 경로로 이어집니다.
 - **자동**(1.2.0)은 질문의 **의도**를 먼저 봅니다. 날씨·환율·주가·뉴스·장소, 그리고 **누가·언제·얼마·어때·
   추천**처럼 확인이 필요한 질문은 **Gemini 검색 → Groq 검색 → 일반 Groq → Gemini(검색 없이)** 순서이고,
@@ -699,7 +700,7 @@ Even 앱 웹뷰에는 음성 엔진이 없으므로, 답변 본문을 MacroDroid
 - 안경·폰에는 `🎵 음악 재생` 같은 짧은 확인이 6초 동안 뜨고 대기 화면으로 돌아갑니다.
 - 웹훅 주소가 비어 있으면 음악 명령은 “설정에서 웹훅 주소를 넣어 주세요”라고만 알려 주고, 📷 사진 대기는
   예전처럼 앨범 사진으로 동작합니다.
-- Gemini 4 Live(말소리가 모델로 바로 가는 모드)에서는 모델이 그 말에 답합니다. 음악·카메라 신호는
+- Gemini Live(말소리가 모델로 바로 가는 모드)에서는 모델이 그 말에 답합니다. 음악·카메라 신호는
   Groq·Gemini·폰 음성인식 경로에서 동작합니다.
 
 ### MacroDroid 매크로 예시 (음악)
@@ -756,9 +757,31 @@ Even 앱 웹뷰에는 음성 엔진이 없으므로, 답변 본문을 MacroDroid
   넘치면 빨간 글씨로 몇 줄이 빠지는지 알려 줍니다.
 - **시각은 1분마다** 바뀝니다. 시세 갱신(2분 30초)과 별개로 분이 바뀌면 왼쪽 칸만 다시 씁니다.
 
+## 1.4.9에서 바뀐 것 (요약)
+
+1. **모델 전환** — `src/live.ts`의 `LIVE_MODEL`을 `gemini-4-live` → `gemini-live-1`(2026-12-16 공개된 정식 GA)
+   으로 바꿨습니다. 첫 메시지는 `model: "models/gemini-live-1"`입니다.
+2. **표시 이름 정리** — 설정의 *답하는 AI*·실시간 대화 목소리·안경 상태줄·오류 문구·폰 알림의 `Gemini 4 Live`를
+   `Gemini Live`로 맞췄습니다(`engineLabel`, `index.html`, `src/main.ts`, `src/live.ts`). 통역 탭의
+   `Gemini 4 Live (실시간 통역·음성)`는 별도 모델(`gemini-4-live-translate`)이라 그대로입니다.
+3. **`gemini-live-1` 스펙 호환 확인** — Google 공식 문서(`ai.google.dev/gemini-api/docs/live-api/get-started-websocket`,
+   `aistudio.google.com/api-reference/live`, `gemini-live-1` 모델·기능 문서)와 대조했습니다.
+   `BidiGenerateContentSetup`의 `model`·`generationConfig`(`responseModalities: ["AUDIO"]`, `temperature`,
+   `speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName` + `speechConfig.languageCode`)·`systemInstruction`·
+   `tools: [{ googleSearch: {} }]`·`inputAudioTranscription`(`languageCodes`, `customVocabulary`)·
+   `outputAudioTranscription`·`realtimeInputConfig.automaticActivityDetection`(`prefixPaddingMs`,
+   `silenceDurationMs`, `startOfSpeechSensitivity`, `endOfSpeechSensitivity`)는 모두 스펙에 있는 필드입니다.
+   `thinkingLevel`은 넣지 않아 `gemini-live-1`의 빠른 기본값(minimal)으로 동작합니다(`thinkingBudget`은 Live
+   모델에서 거절됩니다). `gemini-live-1`은 `BidiGenerateContent`에서 `setup.historyConfig`와 `role: "model"`
+   clientContent 턴을 받지 않아, 최근 대화는 예전처럼 `systemInstruction`(`historyBlock`)에 넣습니다. 미디어는
+   inline base64(16kHz PCM 입력·24kHz 출력)라 File API 제약에도 걸리지 않습니다. `proactive_audio`는 영구
+   켜짐이라 보내지 않고 `enable_affective_dialog`도 보내지 않습니다.
+4. **테스트** — 49개 파일 833개 통과(신규 1: `gemini-live-1` 모델 문자열과 `historyConfig`·`thinkingConfig`
+   미전송 확인), `npm test`·`npm run build` 통과, `.ehpk` 183,755 bytes.
+
 ## 1.4.8에서 바뀐 것 (요약)
 
-1. **Gemini 4 Live 연결 수정** — `speechConfig`를 `setup` 최상위에서 **`setup.generationConfig.speechConfig`**로
+1. **Gemini Live 연결 수정** — `speechConfig`를 `setup` 최상위에서 **`setup.generationConfig.speechConfig`**로
    옮겼습니다(`voiceConfig.prebuiltVoiceConfig.voiceName` + `languageCode`). 스펙에 없는 자리에 있던 필드
    때문에 첫 메시지가 읽히지 않고 소켓이 1007로 닫히던 것이 “계속 거절”의 원인이었습니다.
 2. **거절 이유 표시** — 1007·1008이면 서버의 `reason`을 90자까지 함께 적고, `error` 뒤 `close`를 1.5초
@@ -828,7 +851,7 @@ Even 앱 웹뷰에는 음성 엔진이 없으므로, 답변 본문을 MacroDroid
    `settings.handsFree`). 켜면 답이 끝난 뒤 마이크가 저절로 다시 열려, 톡 한 번으로 대화를 이어 갑니다.
 2. **읽는 소리와 겹치지 않게** — 다음 듣기는 답의 목소리가 끝난 뒤 **약 1.3초**(`FOLLOWUP_SETTLE_MS`)에
    열립니다. 이어폰 읽기(`isSpeaking`)·MacroDroid 웹훅(글자 수로 잡은 재생 시간, 그리고 POST가 아직
-   가는 중인 동안까지 기다리는 `webhookInFlight`)·Gemini 4 Live의 오디오(`liveAudioEndsAt`) 셋을 모두 보고,
+   가는 중인 동안까지 기다리는 `webhookInFlight`)·Gemini Live의 오디오(`liveAudioEndsAt`) 셋을 모두 보고,
    `busy`와 화면 상태까지 확인한 다음에만 엽니다(`openFollowUpWhenQuiet`).
 3. **멈추는 곳** — 두 번 톡(`handleDoubleTap`: 듣는 중이면 그때까지 한 말을 그대로 답하고 마이크를 닫음),
    폰의 정지, 새 대화, 다른 탭으로 이동(`setMode`), `foregroundExit`·`visibilitychange(hidden)`,
@@ -1028,7 +1051,7 @@ npm run dev     # http://localhost:5175 브라우저 미리보기
 | `src/photopending.ts` | 사진 대기의 기억 — 질문 저장(10분 유효), 자동 확인을 허용할 조건 (1.2.4) |
 | `src/location.ts` | 지금 있는 곳 — 폰 GPS·중계 서버 위치 중 새것, 동네 이름(Nominatim), 프롬프트 문장 (1.1.2) |
 | `src/navigation.ts` | 길찾기 — 답에서 가게 이름 뽑기(`[장소]`·JSON·핵심 줄), 구글맵 도보 링크 (1.1.3) |
-| `src/live.ts` | Gemini 4 Live 실시간 음성 — WebSocket 세션, setup 메시지, 전사문 읽기, 24kHz 재생 (1.1.4) |
+| `src/live.ts` | Gemini Live 실시간 음성 — WebSocket 세션, setup 메시지, 전사문 읽기, 24kHz 재생 (1.1.4, `gemini-live-1` 1.4.9) |
 | `src/stt.ts` | Groq Whisper·Deepgram 음성인식, WAV 만들기, 키 확인, 탭 낱말 어휘 힌트 (1.3.1) |
 | `src/modes.ts` | 다섯 탭의 정의·순서·안경 탭 줄(`[비서] >사진< …`), 쓸기로 고르기(`stepMode`), 말로 하는 탭 명령·“동역” 보정 (1.3.0 · 1.3.1) |
 | `src/lens.ts`, `padForSwipe`(`main.ts`) | 렌즈 줄바꿈·한 덩어리 본문, 그리고 첫 화면이 쓸기 이벤트를 받도록 화면 밖 3줄을 더 두는 패딩 (1.3.1) |
@@ -1063,7 +1086,7 @@ Vercel 이 그 함수를 다시 올리므로, 위젯 주소는 그대로 `https:
 - 녹음한 질문은 **Groq 또는 Deepgram**으로만 보내 글자로 바꿉니다. 질문과 최근 대화는 **Groq 또는
   Gemini**로만 보내 답을 만듭니다. 날씨 질문은 **말한 도시 이름만** Open-Meteo로 갑니다(키·계정 없음).
   다른 곳에 저장하거나 보내지 않습니다.
-- Gemini 4 Live 모드(1.1.4)에서는 **말소리가 녹음 파일로 남지 않고** `generativelanguage.googleapis.com`의
+- Gemini Live 모드(1.1.4)에서는 **말소리가 녹음 파일로 남지 않고** `generativelanguage.googleapis.com`의
   WebSocket으로 바로 흘러가며, 답의 목소리와 두 전사문만 돌아옵니다. 앱은 그 소리를 저장하지 않습니다.
 - API 키는 기기 로컬 저장소(Even 앱 저장소/브라우저 localStorage)에만 있습니다.
 - 설정에 MacroDroid 웹훅 주소를 넣으면 **답변 문장만** 그 주소(본인 트리거)로 가고, 정지할 때는

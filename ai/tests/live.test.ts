@@ -1,4 +1,4 @@
-// 1.1.4: the Gemini 4 Live route. The socket is a fake one, so the handshake,
+// 1.1.4: the Gemini Live route. The socket is a fake one, so the handshake,
 // the setup message, the audio stream and the transcripts are all checked here
 // without a microphone, a network or a real key.
 
@@ -95,17 +95,39 @@ const pcm = (n: number, value = 1000) => {
   return bytes
 }
 
-describe('the live endpoint and setup message (gemini-4-live)', () => {
+describe('the live endpoint and setup message (gemini-live-1)', () => {
   it('opens the BidiGenerateContent socket with the key in the query', () => {
     expect(liveUrl(' AIza x ')).toBe(`${LIVE_WS}?key=AIza%20x`)
     expect(LIVE_WS).toContain('google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent')
   })
 
-  it('asks for gemini-4-live in audio, with the Google Search tool', () => {
+  it('asks for gemini-live-1 in audio, with the Google Search tool (1.4.9)', () => {
     const setup = buildLiveSetup() as { setup: Record<string, unknown> }
+    expect(LIVE_MODEL).toBe('gemini-live-1')
+    expect(setup.setup.model).toBe('models/gemini-live-1')
     expect(setup.setup.model).toBe(`models/${LIVE_MODEL}`)
     expect(setup.setup.generationConfig).toMatchObject({ responseModalities: ['AUDIO'] })
     expect(setup.setup.tools).toEqual([{ googleSearch: {} }])
+  })
+
+  it('respects the gemini-live-1 limits on BidiGenerateContent (1.4.9)', () => {
+    const turns: Turn[] = [
+      { role: 'user', text: '다낭 맛집 두 곳 알려줘', at: 1 },
+      { role: 'assistant', text: '미케비치 쌀국수집이 좋아요.', at: 2 },
+    ]
+    const message = buildLiveSetup({ turns }) as { setup: Record<string, unknown> } & Record<string, unknown>
+    // gemini-live-1 over BidiGenerateContent rejects setup.historyConfig and
+    // role:"model" turns in clientContent, so the recent turns stay in the
+    // system instruction and the first message is only `setup`.
+    expect(Object.keys(message)).toEqual(['setup'])
+    expect(message.setup.historyConfig).toBeUndefined()
+    const prompt = (message.setup.systemInstruction as { parts: { text: string }[] }).parts[0].text
+    expect(prompt).toContain('wearer: 다낭 맛집 두 곳 알려줘')
+    // thinkingLevel is omitted on purpose: gemini-live-1 then runs its fast
+    // default (minimal). The text route's thinking budget is not a Live field.
+    const generationConfig = message.setup.generationConfig as Record<string, unknown>
+    expect(generationConfig.thinkingConfig).toBeUndefined()
+    expect(generationConfig.thinking_level).toBeUndefined()
   })
 
   it('puts the voice inside generationConfig, where the setup schema has it (1.4.8)', () => {
@@ -332,7 +354,7 @@ describe('what a failure means', () => {
   })
 
   it('tells the wearer the ordinary route is taking over', () => {
-    expect(liveFailureNote(new LiveError('Gemini 4 Live 무료 사용량 한도에 걸렸어요.', true))).toContain(
+    expect(liveFailureNote(new LiveError('Gemini Live 무료 사용량 한도에 걸렸어요.', true))).toContain(
       'Groq·Gemini',
     )
   })
@@ -548,7 +570,7 @@ describe('the mode helpers', () => {
 
   it('names the engine on the phone', () => {
     expect(engineLabel(parseSettings(JSON.stringify({ llm: 'live', geminiKey: 'k' })))).toBe(
-      'Gemini 4 Live',
+      'Gemini Live',
     )
   })
 

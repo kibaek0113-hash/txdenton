@@ -36,7 +36,7 @@ export const CONTINUOUS_LENS_BODY = '말씀하세요…\n답이 끝나면 알아
 export const CONTINUOUS_HINT =
   '계속 말해도 돼요. 답이 끝나면 알아서 다시 들어요 · 두 번 톡: 연속 대화 멈춤 · 톡: 말 끝내기'
 
-/** The phone's hint while a continuous listen is open (Gemini 4 Live). */
+/** The phone's hint while a continuous listen is open (Gemini Live). */
 export const CONTINUOUS_LIVE_HINT =
   '말하면 바로 답해요 · 답이 끝나면 또 들어요 · 두 번 톡: 연속 대화 멈춤'
 

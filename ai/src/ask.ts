@@ -316,7 +316,7 @@ Example of the shape (do not reuse its content):
 }
 
 /**
- * The format for a spoken answer (1.1.4, `gemini-4-live`): the wearer hears it,
+ * The format for a spoken answer (1.1.4, `gemini-live-1`): the wearer hears it,
  * the lens shows the transcript, so lists, labels and brackets would only be read
  * out loud. The spoken lines become the lens lines and the phone card.
  */

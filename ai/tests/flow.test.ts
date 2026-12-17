@@ -153,14 +153,14 @@ vi.mock('../src/live', async () => {
       fakeLive.sessions.push(this as unknown as (typeof fakeLive.sessions)[number])
     }
     async open() {
-      if (fakeLive.failOpen === 'rate') throw new actual.LiveError('Gemini 4 Live 무료 사용량 한도에 걸렸어요.', true)
-      if (fakeLive.failOpen === 'socket') throw new actual.LiveError('Gemini 4 Live에 연결하지 못했어요.')
+      if (fakeLive.failOpen === 'rate') throw new actual.LiveError('Gemini Live 무료 사용량 한도에 걸렸어요.', true)
+      if (fakeLive.failOpen === 'socket') throw new actual.LiveError('Gemini Live에 연결하지 못했어요.')
     }
     sendAudio(pcm: Uint8Array) {
       this.sent.push(pcm)
     }
     async endTurn() {
-      if (fakeLive.failTurn) throw new actual.LiveError('Gemini 4 Live 무료 사용량 한도에 걸렸어요.', true)
+      if (fakeLive.failTurn) throw new actual.LiveError('Gemini Live 무료 사용량 한도에 걸렸어요.', true)
       return { ...fakeLive.reply }
     }
     get partial() {
@@ -388,7 +388,7 @@ describe('the app end to end', () => {
   })
 })
 
-describe('Gemini 4 Live (1.1.4)', () => {
+describe('Gemini Live (1.1.4)', () => {
   beforeEach(() => {
     fakeLive.sessions = []
     fakeLive.reply = { heard: '', said: '', audioMs: 0, interrupted: false }
@@ -411,7 +411,7 @@ describe('Gemini 4 Live (1.1.4)', () => {
     ask.mockClear()
     await reloadApp()
     await until(
-      () => (document.querySelector('#status')?.textContent ?? '').includes('Gemini 4 Live'),
+      () => (document.querySelector('#status')?.textContent ?? '').includes('Gemini Live'),
       'the live engine name',
     )
 
@@ -447,12 +447,12 @@ describe('Gemini 4 Live (1.1.4)', () => {
     expect(fakeLive.sessions[0].closed).toBe(true)
     expect(document.querySelector('#answer-title')?.textContent).toBe('지금 28도인데 바람이 약해요')
     expect(bridge.body).toContain('28도')
-    expect(document.querySelector('#answer-meta')?.textContent).toBe('Gemini · gemini-4-live · 웹 검색')
+    expect(document.querySelector('#answer-meta')?.textContent).toBe('Gemini · gemini-live-1 · 웹 검색')
     expect(document.querySelectorAll('#log .turn')).toHaveLength(2)
     expect(document.querySelector('#log .turn.user')?.textContent).toContain('다낭 날씨 어때')
-    expect(document.querySelector('#log .turn.assistant')?.textContent).toContain('gemini-4-live')
+    expect(document.querySelector('#log .turn.assistant')?.textContent).toContain('gemini-live-1')
     const saved = JSON.parse(localStorage.getItem('even_ai_voice_last_answer_v1') ?? '{}')
-    expect(saved.model).toBe('gemini-4-live')
+    expect(saved.model).toBe('gemini-live-1')
     expect(saved.headline).toContain('28도')
   })
 

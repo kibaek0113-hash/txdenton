@@ -35,14 +35,14 @@ export type SttEngine = 'auto' | 'groq' | 'deepgram' | 'browser'
 export type LlmEngine = 'auto' | 'groq' | 'gemini' | 'live'
 
 /**
- * The live voice engine (1.1.4): Gemini 4 Live hears the microphone directly and
+ * The live voice engine (1.1.4): Gemini Live hears the microphone directly and
  * answers in its own voice, while its transcript fills the lens and the phone.
  */
 
 export interface Settings {
   /** Speech recognition: auto picks Groq, then Deepgram, then the phone's own. */
   stt: SttEngine
-  /** Answer engine: auto picks Groq, then Gemini. `live` is Gemini 4 Live. */
+  /** Answer engine: auto picks Groq, then Gemini. `live` is Gemini Live. */
   llm: LlmEngine
   /** Groq key (console.groq.com/keys). Free, no card; does Whisper and answers. */
   groqKey: string
@@ -54,7 +54,7 @@ export interface Settings {
   /** Google AI Studio key (Gemini). Stored on this device only. */
   geminiKey: string
   geminiModel: string
-  /** The voice a Gemini 4 Live answer comes back in (a prebuilt voice name). */
+  /** The voice a Gemini Live answer comes back in (a prebuilt voice name). */
   liveVoice: string
   micSource: MicSource
   /**
@@ -369,7 +369,7 @@ export function sttLabel(route: ReturnType<typeof sttRoute>): string {
 }
 
 export function engineLabel(s: Settings): string {
-  if (s.llm === 'live') return 'Gemini 4 Live'
+  if (s.llm === 'live') return 'Gemini Live'
   if (s.llm === 'groq') return 'Groq'
   if (s.llm === 'gemini') return 'Gemini'
   if (s.groqKey) return 'Groq'

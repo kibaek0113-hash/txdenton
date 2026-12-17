@@ -301,12 +301,12 @@ describe('phone screen', () => {
     expect(document.querySelector('#save-note')?.textContent).toBe('저장했어요.')
   })
 
-  it('offers Gemini 4 Live as an engine and saves its voice (1.1.4)', () => {
+  it('offers Gemini Live as an engine and saves its voice (1.1.4)', () => {
     const { handlers } = mount()
     const engine = document.querySelector('#set-llm') as HTMLSelectElement
     const values = [...engine.querySelectorAll('option')].map((o) => o.value)
     expect(values).toContain('live')
-    expect(engine.textContent).toContain('Gemini 4 Live')
+    expect(engine.textContent).toContain('Gemini Live')
 
     engine.value = 'live'
     ;(document.querySelector('#set-key') as HTMLInputElement).value = 'AIza'
@@ -337,7 +337,7 @@ describe('phone screen', () => {
     // The help text says this is the real-time (Live) voice, and that the
     // photo/normal answer voice is the phone's own TTS instead.
     const help = voice.closest('label')?.querySelector('small')?.textContent ?? ''
-    expect(help).toContain('Gemini 4 Live')
+    expect(help).toContain('Gemini Live')
     expect(help).toContain('실시간 대화')
     expect(help).toContain('TTS')
 

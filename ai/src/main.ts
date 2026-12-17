@@ -517,7 +517,7 @@ let newsBusy = false
 /** Counts news requests, so a newer tap on the temple wins over an older fetch. */
 let newsSeq = 0
 
-// ── 🔴 Gemini 4 Live (1.1.4) ────────────────────────────────────────────────
+// ── 🔴 Gemini Live (1.1.4) ────────────────────────────────────────────────
 /** The open live session, while a question is being heard or answered. */
 let live: LiveSession | null = null
 /** The phone playing (or about to play) the model's 24 kHz voice. */
@@ -2231,7 +2231,7 @@ function watchVoice(): void {
   }, 400)
 }
 
-/** True while Gemini 4 Live's own voice is still coming out of the earphones. */
+/** True while Gemini Live's own voice is still coming out of the earphones. */
 function liveSpeaking(): boolean {
   return Date.now() < liveAudioEndsAt
 }
@@ -2340,7 +2340,7 @@ function stopVoice(keepWebhook = false): void {
   webhookSpeaking = false
   voiceEpoch += 1
   clearWebhookTimer()
-  // Gemini 4 Live: cut the queued voice and drop the session (double tap, or
+  // Gemini Live: cut the queued voice and drop the session (double tap, or
   // another question). Nothing is left to stream once the answer is cut.
   liveAudioEndsAt = 0
   if (liveVoiceTimer) {
@@ -2476,7 +2476,7 @@ function requireAnswerKey(): void {
 }
 
 function readyStatus(): string {
-  if (liveMode(settings)) return '준비됐어요 · Gemini 4 Live (실시간 음성)'
+  if (liveMode(settings)) return '준비됐어요 · Gemini Live (실시간 음성)'
   const route = speechRoute()
   return `준비됐어요 · ${sttLabel(route)} · ${engineLabel(settings)}`
 }
@@ -2610,7 +2610,7 @@ async function startListening(): Promise<void> {
     return
   }
 
-  // Gemini 4 Live (1.1.4): the microphone goes straight to the model, so no
+  // Gemini Live (1.1.4): the microphone goes straight to the model, so no
   // speech-to-text key or route is needed — only the Gemini key.
   if (liveMode(settings)) {
     if (!settings.geminiKey.trim()) {
@@ -2620,7 +2620,7 @@ async function startListening(): Promise<void> {
     // After a quota or socket failure the live route stands down for a while,
     // but only when the ordinary route can still hear the wearer.
     if (!liveAvailable(settings, liveDownUntil) && speechRoute() !== 'none') {
-      ui.setAskNote('Gemini 4 Live가 잠시 쉬는 중이라 원래대로 알아듣고 답할게요.')
+      ui.setAskNote('Gemini Live가 잠시 쉬는 중이라 원래대로 알아듣고 답할게요.')
     } else {
       await startLiveListening()
       return
@@ -2711,14 +2711,14 @@ function startBrowserListening(): void {
   }
 }
 
-// ── 🔴 Gemini 4 Live: one tap, the model hears it (1.1.4) ──────────────────
+// ── 🔴 Gemini Live: one tap, the model hears it (1.1.4) ──────────────────
 /**
- * The wearer picked Gemini 4 Live but no Gemini key is saved: say which key the
+ * The wearer picked Gemini Live but no Gemini key is saved: say which key the
  * mode needs instead of the generic Groq line.
  */
 function requireLiveKey(): void {
   const msg =
-    '“Gemini 4 Live (실시간 음성)”을 쓰려면 설정의 Gemini 키가 필요해요. 무료이고, 그 키 하나로 듣고 답해요.'
+    '“Gemini Live (실시간 음성)”을 쓰려면 설정의 Gemini 키가 필요해요. 무료이고, 그 키 하나로 듣고 답해요.'
   ui.setStatus('error', 'Gemini 키가 필요해요')
   ui.setAskNote(msg, 'error')
   ui.openSettings()
@@ -2737,7 +2737,7 @@ async function startLiveListening(): Promise<void> {
   ui.setMicLevel(0)
   ui.setAskNote(continuous() ? CONTINUOUS_LIVE_HINT : LIVE_HINT)
   setPhase('listening')
-  ui.setStatus('busy', continuous() ? '듣고 있어요 · Gemini 4 Live · 연속 대화' : '듣고 있어요 · Gemini 4 Live')
+  ui.setStatus('busy', continuous() ? '듣고 있어요 · Gemini Live · 연속 대화' : '듣고 있어요 · Gemini Live')
   await paintPage('page', {
     [STATUS_ID]: continuous()
       ? lensStatus([CONTINUOUS_LENS_STATUS, '실시간', CONTINUOUS_LENS_HINT])
@@ -2820,7 +2820,7 @@ async function finishLiveListening(): Promise<void> {
   ui.setStatus('busy', '듣고 답하는 중…')
   await glasses.stopMic()
   await paintPage('page', {
-    [STATUS_ID]: lensStatus(['답하는 중…', 'Gemini 4 Live']),
+    [STATUS_ID]: lensStatus(['답하는 중…', 'Gemini Live']),
     [BODY_ID]: '듣고 바로 답하고 있어요…',
   })
 
@@ -2892,7 +2892,7 @@ async function liveFallback(heard: string | null, error: unknown): Promise<void>
   ui.setAskNote(note, 'error')
   ui.setStatus('busy', '다른 방법으로 답하는 중…')
   await ask(text, true)
-  ui.setAskNote('Gemini 4 Live 대신 Groq·Gemini로 답했어요. 다음에는 다시 실시간으로 해 볼게요.', 'ok')
+  ui.setAskNote('Gemini Live 대신 Groq·Gemini로 답했어요. 다음에는 다시 실시간으로 해 볼게요.', 'ok')
 }
 
 async function cancelListening(): Promise<void> {
@@ -3107,7 +3107,7 @@ glasses.onAudio((pcm) => {
     if (done || Date.now() >= soundDeadline) void finishSoundCapture()
     return
   }
-  // Gemini 4 Live: the same chunk goes to the model as it is spoken, and to the
+  // Gemini Live: the same chunk goes to the model as it is spoken, and to the
   // recorder only for the level bar and the pause that ends the question.
   if (live) {
     lastPcmAt = Date.now()
