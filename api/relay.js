@@ -3500,9 +3500,12 @@ function parseTmapPedestrian(json) {
   if (!features.length) return null;
 
   const geometry = [];
-  const lineTotals = new Map();
-  const points = [];
+  const steps = [];
 
+  // 실제 응답은 feature 마다 index 가 1씩 늘고(Point 0, LineString 1, Point 2, …),
+  // 한 회전(Point) 뒤에 그 회전에서 다음 회전까지의 LineString 이 한 개 이상 붙는다.
+  // 그래서 index 로 짝을 맞추지 않고 순서대로 읽는다 — LineString 은 바로 앞 Point 의
+  // 구간 길이·시간·도로명이다. (Point 의 name 은 '일로빌딩' 같은 landmark 이름이다.)
   for (const feature of features) {
     if (!feature || typeof feature !== 'object') continue;
     const kind = feature.geometry && feature.geometry.type;
@@ -3518,53 +3521,45 @@ function parseTmapPedestrian(json) {
         if (last && last[0] === round(lon, 7) && last[1] === round(lat, 7)) continue;
         geometry.push([round(lon, 7), round(lat, 7)]);
       }
-      const idx = Number(props.index);
-      if (Number.isFinite(idx)) {
-        const prev = lineTotals.get(idx) || { distance: 0, time: 0, name: '' };
+      const step = steps[steps.length - 1];
+      if (step) {
         const d = Number(props.distance);
         const t = Number(props.time);
-        const road = prev.name || tidyText(props.name === null || props.name === undefined ? '' : props.name).slice(0, 60);
-        lineTotals.set(idx, {
-          distance: prev.distance + (Number.isFinite(d) ? Math.max(0, d) : 0),
-          time: prev.time + (Number.isFinite(t) ? Math.max(0, t) : 0),
-          name: road,
-        });
+        step.distance += Number.isFinite(d) ? Math.max(0, d) : 0;
+        step.time += Number.isFinite(t) ? Math.max(0, t) : 0;
+        const road = tidyText(props.name === null || props.name === undefined ? '' : props.name).slice(0, 60);
+        if (!step.name && road) step.name = road;
       }
       continue;
     }
     if (kind === 'Point') {
       const point = tmapPoint(feature);
-      if (point) points.push(point);
+      if (!point) continue;
+      const turnType = Number(point.p.turnType);
+      const ownD = Number(point.p.distance);
+      const ownT = Number(point.p.time);
+      steps.push({
+        ...(Number.isFinite(turnType) ? { turnType } : {}),
+        description: tidyText(
+          point.p.description === null || point.p.description === undefined ? '' : point.p.description,
+        ).slice(0, 120),
+        // 도로명은 뒤따르는 LineString 이 채운다(없으면 빈 문자열).
+        name: '',
+        distance: Number.isFinite(ownD) ? Math.max(0, ownD) : 0,
+        time: Number.isFinite(ownT) ? Math.max(0, ownT) : 0,
+        lat: round(point.lat, 7),
+        lon: round(point.lon, 7),
+      });
     }
   }
 
-  if (!points.length) return null;
-
-  const steps = points.map(({ lon, lat, p }) => {
-    const idx = Number(p.index);
-    const line = Number.isFinite(idx) ? lineTotals.get(idx) : null;
-    const ownD = Number(p.distance);
-    const ownT = Number(p.time);
-    const distance = Number.isFinite(ownD) ? Math.max(0, ownD) : line ? line.distance : 0;
-    const time = Number.isFinite(ownT) ? Math.max(0, ownT) : line ? line.time : 0;
-    const turnType = Number(p.turnType);
-    return {
-      ...(Number.isFinite(turnType) ? { turnType } : {}),
-      description: tidyText(p.description === null || p.description === undefined ? '' : p.description).slice(0, 120),
-      name: tidyText(p.name === null || p.name === undefined ? '' : p.name).slice(0, 60) || (line ? line.name : ''),
-      distance: Math.round(distance),
-      time: Math.round(time),
-      lat: round(lat, 7),
-      lon: round(lon, 7),
-    };
-  });
+  if (!steps.length) return null;
 
   const head = (features[0] && features[0].properties) || {};
   let totalDistance = Number(head.totalDistance);
   let totalTime = Number(head.totalTime);
   if (!Number.isFinite(totalDistance) || totalDistance <= 0) {
-    totalDistance = 0;
-    for (const line of lineTotals.values()) totalDistance += line.distance;
+    totalDistance = steps.reduce((sum, s) => sum + s.distance, 0);
   }
   if (!Number.isFinite(totalTime) || totalTime <= 0) {
     totalTime = steps.reduce((sum, s) => sum + s.time, 0);
@@ -3573,7 +3568,8 @@ function parseTmapPedestrian(json) {
   return {
     totalDistance: Math.round(totalDistance),
     totalTime: Math.round(totalTime),
-    steps,
+    // 화면·테스트에 쓰는 값은 정수로.
+    steps: steps.map((s) => ({ ...s, distance: Math.round(s.distance), time: Math.round(s.time) })),
     geometry,
   };
 }

@@ -2195,6 +2195,56 @@ function startMockTmap() {
       send({ error: { code: 'QUOTA_EXCEEDED', message: 'daily quota exceeded' } }, 429);
       return;
     }
+    // 실제 TMAP 응답의 모양: feature 마다 index 가 1씩 늘고(Point 0 · LineString 1 · Point 2 …),
+    // Point 의 name 은 '일로빌딩' 같은 landmark 이름이며, 한 구간이 LineString 여러 개로 쪼개진다.
+    if (body && body.endName === '실제모양') {
+      send({
+        type: 'FeatureCollection',
+        features: [
+          {
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: [126.8440863, 35.1462048] },
+            properties: { index: 0, turnType: 200, pointType: 'SP', name: '', description: '마륵로를 따라 72m 이동', totalDistance: 300, totalTime: 260 },
+          },
+          {
+            type: 'Feature',
+            geometry: { type: 'LineString', coordinates: [[126.8440863, 35.1462048], [126.8433114, 35.1459992]] },
+            properties: { index: 1, lineIndex: 0, name: '마륵로', distance: 72, time: 83 },
+          },
+          {
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: [126.8433114, 35.1459992] },
+            properties: { index: 2, turnType: 213, pointType: 'GP', name: '일로빌딩', description: '보행자도로를 따라 23m 이동' },
+          },
+          {
+            type: 'Feature',
+            geometry: { type: 'LineString', coordinates: [[126.8433114, 35.1459992], [126.8432364, 35.1461992]] },
+            properties: { index: 3, lineIndex: 0, name: '보행자도로', distance: 23, time: 15 },
+          },
+          {
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: [126.8432364, 35.1461992] },
+            properties: { index: 4, turnType: 11, pointType: 'GP', name: '', description: '상무공원로를 따라 205m 이동' },
+          },
+          {
+            type: 'Feature',
+            geometry: { type: 'LineString', coordinates: [[126.8432364, 35.1461992], [126.8431891, 35.1478601]] },
+            properties: { index: 5, lineIndex: 0, name: '마륵로', distance: 2, time: 1 },
+          },
+          {
+            type: 'Feature',
+            geometry: { type: 'LineString', coordinates: [[126.8431891, 35.1478601], [126.8426304, 35.1479531]] },
+            properties: { index: 6, lineIndex: 1, name: '상무공원로', distance: 203, time: 180 },
+          },
+          {
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: [126.8426304, 35.1479531] },
+            properties: { index: 7, turnType: 201, pointType: 'EP', name: '도착지', description: '도착' },
+          },
+        ],
+      });
+      return;
+    }
     send({
       type: 'FeatureCollection',
       features: [
@@ -2353,6 +2403,26 @@ async function testWalkLocal(base, tmap) {
     assert.equal(r.json.ok, false);
     assert.equal(r.json.error, 'tmap_quota');
     assert.equal(r.json.provider, 'tmap');
+  });
+
+  await check('실제 응답 모양(Point 뒤 LineString·여러 줄 구간·landmark 이름)도 읽는다', async () => {
+    const r = await call(
+      base,
+      `?action=walk&startLat=35.1461521&startLng=126.8441097&endLat=35.1507969&endLng=126.84211&endName=${encodeURIComponent('실제모양')}&nocache=1`,
+    );
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.json.ok, true, r.text);
+    assert.equal(r.json.steps.length, 4);
+    // Point 의 distance 가 없어도 바로 뒤 LineString(72m)이 그 구간 길이다.
+    assert.equal(r.json.steps[0].distance, 72);
+    assert.equal(r.json.steps[0].name, '마륵로');
+    // landmark 이름('일로빌딩')은 도로명을 덮지 않는다.
+    assert.equal(r.json.steps[1].name, '보행자도로');
+    // 한 구간이 LineString 두 개면 거리를 더한다(2 + 203).
+    assert.equal(r.json.steps[2].distance, 205);
+    assert.equal(r.json.steps[2].name, '마륵로');
+    assert.equal(r.json.totalDistance, 300);
+    return '구간 거리 합 · 도로명 · landmark 무시';
   });
 
   await check('좌표가 빠지면 400, POST 는 405, token 은 필요 없다', async () => {
