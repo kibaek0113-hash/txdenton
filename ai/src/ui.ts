@@ -299,9 +299,23 @@ export function mountUi(settings: Settings, isReal: boolean, h: UiHandlers): voi
   document.querySelectorAll<HTMLButtonElement>('#mode-tabs .tab').forEach((btn) =>
     btn.addEventListener('click', () => {
       const mode = btn.dataset.mode
-      if (isMode(mode)) handlers.onMode(mode)
+      if (isMode(mode)) {
+        // 1.5.0: a mode tab pressed from the settings folds the box away, so the
+        // highlight and what is on screen are the same thing again.
+        const box = document.getElementById('settings-box') as HTMLDetailsElement | null
+        if (box?.open) box.open = false
+        handlers.onMode(mode)
+      }
     }),
   )
+  // ⚙️ 설정 탭 (1.5.0): the settings box lives under every panel, so this tab
+  // jumps to it instead of making the wearer scroll past all the cards.
+  document.getElementById('tab-settings')?.addEventListener('click', () => showSettings())
+  const settingsBox = document.getElementById('settings-box')
+  settingsBox?.addEventListener('toggle', () => {
+    // Closed by hand: the highlight goes back to the tab the glasses are in.
+    if (!(settingsBox as HTMLDetailsElement).open) restoreModeTab(restoredMode(current.mode))
+  })
 
   // 📷 사진
   $('#photo-wait-btn').addEventListener('click', () => handlers.onPhotoWait())
@@ -1011,6 +1025,41 @@ export function openSettings(): void {
   if (box) box.open = true
 }
 
+/** The line under the row while the settings are open (1.5.0). */
+const SETTINGS_HINT = '설정 · 목소리 인식과 AI — 키·모델·목소리를 여기서 바꿔요'
+
+/**
+ * The ⚙️ 설정 tab of the phone's top row (1.5.0): the settings box sits under the
+ * five panels, so changing a model meant scrolling past every card first. The tab
+ * opens the box and brings it to the top of the screen. It does not change the
+ * mode — the glasses stay in the tab behind it — but it does take the highlight,
+ * because the settings are what the screen is showing.
+ */
+export function showSettings(): void {
+  const box = $<HTMLDetailsElement>('#settings-box')
+  if (!box) return
+  openSettings()
+  markModeTab(null)
+  document.getElementById('tab-settings')?.setAttribute('aria-selected', 'true')
+  const hint = document.getElementById('mode-hint')
+  if (hint) hint.textContent = SETTINGS_HINT
+  if (typeof box.scrollIntoView === 'function') box.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+/** Puts the highlight (and the line under the row) back on one tab. */
+function restoreModeTab(mode: Mode): void {
+  markModeTab(mode)
+  const hint = document.getElementById('mode-hint')
+  if (hint) hint.textContent = modeInfo(mode).hint
+}
+
+/** `null` lights no mode tab — the settings tab is the one in front. */
+function markModeTab(mode: Mode | null): void {
+  document.querySelectorAll<HTMLButtonElement>('#mode-tabs .tab').forEach((btn) => {
+    btn.setAttribute('aria-selected', btn.dataset.mode === mode ? 'true' : 'false')
+  })
+}
+
 // ── 📈 대쉬보드 카드 ────────────────────────────────────────────────────────
 
 /** The line beside the dashboard's title: what is saved, or what is missing. */
@@ -1334,14 +1383,18 @@ async function copyLocationUrl(): Promise<void> {
  */
 export function setMode(mode: Mode): void {
   const info = MODE_INFO[mode] ?? MODE_INFO.assistant
-  document.querySelectorAll<HTMLButtonElement>('#mode-tabs .tab').forEach((btn) => {
-    btn.setAttribute('aria-selected', btn.dataset.mode === mode ? 'true' : 'false')
-  })
+  markModeTab(mode)
   document.querySelectorAll<HTMLElement>('.panel').forEach((panel) => {
     panel.hidden = panel.dataset.mode !== mode
   })
   const hint = document.getElementById('mode-hint')
   if (hint) hint.textContent = info.hint
+  // 1.5.0: the tab bar sits above the panels, so a tab pressed from the settings
+  // box (which lives at the bottom of the page) would otherwise leave the newly
+  // opened panel off screen.
+  if (typeof window !== 'undefined' && typeof window.scrollTo === 'function' && (window.scrollY || 0) > 0) {
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
   current = { ...current, mode }
 }
 

@@ -24,12 +24,22 @@
       </div>
     </header>
 
-    <nav id="mode-tabs" class="tabs" role="tablist" aria-label="모드">
+    <nav id="mode-tabs" class="tabs" role="tablist" aria-label="모드와 설정">
       <button class="tab" type="button" role="tab" data-mode="assistant" aria-selected="true">🎙️ 비서</button>
       <button class="tab" type="button" role="tab" data-mode="photo" aria-selected="false">📷 사진</button>
       <button class="tab" type="button" role="tab" data-mode="trans" aria-selected="false">🌐 통역</button>
       <button class="tab" type="button" role="tab" data-mode="news" aria-selected="false">📰 뉴스</button>
       <button class="tab" type="button" role="tab" data-mode="sound" aria-selected="false">🎵 소리</button>
+      <button
+        id="tab-settings"
+        class="tab tab-settings"
+        type="button"
+        role="tab"
+        data-tab="settings"
+        aria-selected="false"
+        aria-controls="settings-box"
+        title="API 키 · 모델 · 목소리 설정으로 바로 가기"
+      >⚙️ 설정</button>
     </nav>
     <p id="mode-hint" class="note inline">말로 묻고 답을 듣기</p>
 

@@ -423,6 +423,44 @@ describe('phone screen', () => {
     expect(box.open).toBe(true)
   })
 
+  it('jumps to the settings from the ⚙️ 설정 tab at the end of the top row (1.5.0)', () => {
+    mount()
+    const box = document.querySelector('#settings-box') as HTMLDetailsElement
+    const settingsTab = document.querySelector('#tab-settings') as HTMLButtonElement
+    const assistantTab = document.querySelector('#mode-tabs .tab[data-mode="assistant"]') as HTMLButtonElement
+    expect(settingsTab.textContent).toContain('설정')
+    expect(settingsTab.getAttribute('aria-selected')).toBe('false')
+
+    settingsTab.click()
+    expect(box.open).toBe(true)
+    expect(settingsTab.getAttribute('aria-selected')).toBe('true')
+    // One highlight: the mode tab behind it lets go while the settings are open.
+    expect(assistantTab.getAttribute('aria-selected')).toBe('false')
+    expect(document.querySelector('#mode-hint')?.textContent).toContain('설정')
+  })
+
+  it('takes the settings tab back when the box is closed by hand', () => {
+    mount()
+    const box = document.querySelector('#settings-box') as HTMLDetailsElement
+    const settingsTab = document.querySelector('#tab-settings') as HTMLButtonElement
+    settingsTab.click()
+    box.open = false
+    box.dispatchEvent(new Event('toggle'))
+    expect(settingsTab.getAttribute('aria-selected')).toBe('false')
+    expect(document.querySelector('#mode-tabs .tab[data-mode="assistant"]')?.getAttribute('aria-selected')).toBe('true')
+    expect(document.querySelector('#mode-hint')?.textContent).toBe('말로 묻고 답을 듣기')
+  })
+
+  it('folds the settings away when a mode tab is pressed, and highlights it alone', () => {
+    mount()
+    const box = document.querySelector('#settings-box') as HTMLDetailsElement
+    ;(document.querySelector('#tab-settings') as HTMLButtonElement).click()
+    expect(box.open).toBe(true)
+    ;(document.querySelector('#mode-tabs .tab[data-mode="photo"]') as HTMLButtonElement).click()
+    expect(box.open).toBe(false)
+    expect(document.querySelector('#tab-settings')?.getAttribute('aria-selected')).toBe('false')
+  })
+
   it('mirrors the lens page in its real 576×288 boxes, and knows the geometry', () => {
     mount()
     previewLens('page', { 1: '답변 · 2/3', 2: '· 낮에는 27도예요' })

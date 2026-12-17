@@ -305,7 +305,10 @@ describe('🌐 통역 in the one app', () => {
     expect(badge()).toBe('connected')
     expect(document.querySelector('#glasses-link-text')?.textContent).toBe('안경 연결됨')
     const tabs = [...document.querySelectorAll('#mode-tabs .tab')].map((b) => b.getAttribute('data-mode'))
-    expect(tabs).toEqual(['assistant', 'photo', 'trans', 'news', 'sound'])
+    // 1.5.0: the sixth tab is ⚙️ 설정 — a shortcut to the settings box, not a mode,
+    // so it carries data-tab instead of data-mode.
+    expect(tabs).toEqual(['assistant', 'photo', 'trans', 'news', 'sound', null])
+    expect(document.querySelector('#tab-settings')?.getAttribute('data-tab')).toBe('settings')
   })
 
   it('turns the header badge red when the bridge stops answering', async () => {

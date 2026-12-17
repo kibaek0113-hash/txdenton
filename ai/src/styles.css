@@ -744,9 +744,11 @@ input[type='range'] {
 }
 
 /* ── 🗂️ 네 모드 탭 (1.2.0) ─────────────────────────────────────────────── */
+/* 1.5.0: ⚙️ 설정 탭까지 여섯 칸이라 3×2로 나눕니다 — 네 칸에서는 다섯 번째
+   (소리)가 둘째 줄에 혼자 남았어요. */
 .tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 6px;
   margin: 0 0 4px;
 }
