@@ -21,6 +21,18 @@ const PHOTON = {
   ],
 }
 
+/** 광주 치평동 티파라치 — 한국 좌표(티맵이 길을 아는 곳). */
+const PHOTON_GWANGJU = {
+  type: 'FeatureCollection',
+  features: [
+    {
+      type: 'Feature',
+      properties: { name: '티파라치', street: '마륵로', city: '광주', country: '대한민국', osm_value: 'cafe' },
+      geometry: { type: 'Point', coordinates: [126.8441, 35.1462] },
+    },
+  ],
+}
+
 const OSRM = {
   code: 'Ok',
   routes: [
@@ -88,6 +100,9 @@ const TMAP_WALK = {
   ],
 }
 
+/** 지금 위치 — 다낭에서 시작해, 한국 경로 테스트에서 광주로 옮긴다. */
+let currentPosition = { coords: { latitude: DA_NANG.lat, longitude: DA_NANG.lon, accuracy: 15 } }
+
 let tmapHits = 0
 let footHits = 0
 /** 티맵이 한도를 넘은 상황(429)을 흉내 낼 때. */
@@ -101,14 +116,13 @@ beforeAll(async () => {
   const body = html.slice(html.indexOf('<body>') + 6, html.indexOf('</body>'))
   document.body.innerHTML = body
 
-  // 위치: 다낭 미케비치 근처
-  const position = { coords: { latitude: DA_NANG.lat, longitude: DA_NANG.lon, accuracy: 15 } }
+  // 위치: 다낭 미케비치 근처(테스트 중에 광주로 옮길 수 있게 변수로 둔다)
   Object.defineProperty(navigator, 'geolocation', {
     configurable: true,
     value: {
-      getCurrentPosition: (ok: (p: unknown) => void) => ok(position),
+      getCurrentPosition: (ok: (p: unknown) => void) => ok(currentPosition),
       watchPosition: (ok: (p: unknown) => void) => {
-        ok(position)
+        ok(currentPosition)
         return 1
       },
       clearWatch: () => undefined,
@@ -118,7 +132,9 @@ beforeAll(async () => {
   // 검색·경로: 가짜 응답
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input)
-    if (url.includes('photon.komoot.io')) return jsonResponse(PHOTON)
+    if (url.includes('photon.komoot.io')) {
+      return jsonResponse(decodeURIComponent(url).includes('티파라치') ? PHOTON_GWANGJU : PHOTON)
+    }
     if (url.includes('nominatim.openstreetmap.org')) return jsonResponse([])
     if (url.includes('router.project-osrm.org')) {
       if (osrmGate) await osrmGate
@@ -187,6 +203,9 @@ describe('Even Navi 폰 화면', () => {
     expect(links[0].getAttribute('href')).toContain('google.com/maps')
     expect(links[0].getAttribute('target')).toBe('_blank')
     expect(document.querySelectorAll('#map-links .btn.copy').length).toBe(2)
+    // 다낭은 해외 — 티맵을 부르지 않고 곧바로 무료 도보로 안내한다.
+    expect(text('#search-note')).toContain('무료 도보')
+    expect(text('#search-note')).toContain('해외')
   }, 15_000)
 
   it('안경에 첫 구간이 뜬다', () => {
@@ -278,32 +297,49 @@ describe('Even Navi 폰 화면', () => {
     expect(text('#steps li:nth-child(2) .txt')).toContain('좌회전')
   })
 
-  it('도보 엔진을 바꾸면 다시 계산하고, 어느 엔진인지 화면에 남긴다(1.1.3)', async () => {
-    // 차량에서 도보(티맵)로 돌아온다.
+  it('한국에서는 티맵 보행자로 안내하고, 무료 도보로 바꿀 수 있다(1.1.3)', async () => {
+    // 앞 테스트가 차량으로 바꿔 두었다 — 도보로 돌아오고, 위치도 광주로 옮긴다.
     ;(document.querySelector('.seg-btn[data-mode="foot"]') as HTMLButtonElement).click()
+    await new Promise((r) => setTimeout(r, 300))
+    currentPosition = { coords: { latitude: 35.1462, longitude: 126.8441, accuracy: 12 } }
+    ;(document.querySelector('#here-refresh') as HTMLButtonElement).click()
     await new Promise((r) => setTimeout(r, 600))
-    expect(text('#search-note')).toContain('티맵 보행자')
-    expect(tmapHits).toBeGreaterThan(0)
 
-    // 무료 도보(OSM routed-foot)로 바꾸고 저장하면 그쪽으로 다시 계산한다.
+    // 광주 티파라치(한국 좌표)를 고른다.
+    const input = document.querySelector('#q') as HTMLInputElement
+    input.value = '티파라치'
+    document.querySelector('#search-form')!.dispatchEvent(new Event('submit', { cancelable: true }))
+    await new Promise((r) => setTimeout(r, 400))
+    const row = Array.from(document.querySelectorAll('#results .place')).find((el) =>
+      el.textContent?.includes('티파라치'),
+    ) as HTMLElement | undefined
+    expect(row).toBeTruthy()
+    const tmapBefore = tmapHits
+    row!.click()
+    await new Promise((r) => setTimeout(r, 700))
+
+    expect(text('#search-note')).toContain('티맵 보행자')
+    expect(tmapHits).toBeGreaterThan(tmapBefore)
+
+    // 무료 도보(OSM routed-foot)로 바꾸면 그쪽으로 다시 계산한다.
     const select = document.querySelector('#set-route-engine') as HTMLSelectElement
-    const beforeFoot = footHits
+    const footBefore = footHits
     select.value = 'osm'
     document.querySelector('#settings-form')!.dispatchEvent(new Event('submit', { cancelable: true }))
     await new Promise((r) => setTimeout(r, 700))
     expect(text('#search-note')).toContain('무료 도보')
-    expect(footHits).toBeGreaterThan(beforeFoot)
-    expect(document.querySelectorAll('#steps li').length).toBe(4)
+    expect(text('#search-note')).not.toContain('해외')
+    expect(footHits).toBeGreaterThan(footBefore)
 
-    // 티맵이 한도를 넘어도(ok:false) 무료 도보로 안내를 이어 간다.
+    // 티맵이 한도를 넘어도(ok:false) 무료 도보로 안내를 이어 가고 그 이유를 남긴다.
     tmapDown = true
-    const beforeFallback = footHits
+    const fallbackBefore = footHits
     select.value = 'tmap'
     document.querySelector('#settings-form')!.dispatchEvent(new Event('submit', { cancelable: true }))
     await new Promise((r) => setTimeout(r, 700))
     expect(text('#search-note')).toContain('무료 도보')
     expect(text('#search-note')).toContain('한도')
-    expect(footHits).toBeGreaterThan(beforeFallback)
+    expect(footHits).toBeGreaterThan(fallbackBefore)
     tmapDown = false
   }, 25_000)
 })

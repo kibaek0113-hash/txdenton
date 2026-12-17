@@ -11,6 +11,7 @@ import {
   mapLinks,
   nextStep,
   footRouteUrl,
+  inKorea,
   parseGeometry,
   parseRoute,
   parseStep,
@@ -465,5 +466,20 @@ describe('티맵 보행자 경로 (1.1.3)', () => {
     expect(parseTmapRoute({ ok: true, steps: [] }, source)).toBeNull()
     expect(parseTmapRoute(null, source)).toBeNull()
     expect(parseTmapStep({ turnType: 12 })).toBeNull()
+  })
+})
+
+describe('inKorea — 해외에서는 티맵을 부르지 않는다', () => {
+  it('한국 안의 좌표만 참', () => {
+    expect(inKorea({ lat: 35.1462, lon: 126.8441 })).toBe(true) // 광주
+    expect(inKorea({ lat: 37.5665, lon: 126.978 })).toBe(true) // 서울
+    expect(inKorea({ lat: 33.4996, lon: 126.5312 })).toBe(true) // 제주
+    expect(inKorea({ lat: 37.2421, lon: 131.8686 })).toBe(true) // 독도
+  })
+
+  it('해외는 거짓', () => {
+    expect(inKorea({ lat: 16.0544, lon: 108.2472 })).toBe(false) // 다낭
+    expect(inKorea({ lat: 35.6762, lon: 139.6503 })).toBe(false) // 도쿄
+    expect(inKorea({ lat: 10.7769, lon: 106.7009 })).toBe(false) // 호치민
   })
 })

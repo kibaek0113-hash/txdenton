@@ -242,6 +242,15 @@ export function footRouteUrl(req: RouteRequest, base = OSM_FOOT_BASE): string {
 }
 
 /**
+ * 이 좌표가 한국 안인가(대략의 경계 상자). 티맵은 한국 길만 아니까, 해외에서는
+ * 부를 필요가 없다 — 하루 1,000건을 아끼고 해외에서 한 번 더 기다리지 않는다.
+ * (제주 33.1 · 울릉·독도 37.5/131.9 · 서해 격렬비열도까지 넉넉히 잡았다.)
+ */
+export function inKorea(p: LatLon): boolean {
+  return p.lat >= 32.9 && p.lat <= 38.7 && p.lon >= 124.4 && p.lon <= 132.1
+}
+
+/**
  * 티맵 보행자 경로를 중계에 부탁하는 주소. 키는 여기 들어가지 않는다(서버 환경변수).
  * relayUrl 은 `https://txdenton.vercel.app/api/relay` 처럼 이미 action 이 붙은 주소다.
  */

@@ -27,6 +27,7 @@ import {
   initialProgress,
   mapLinks,
   footRouteUrl,
+  inKorea,
   nextStep,
   parseRoute,
   parseTmapRoute,
@@ -459,8 +460,13 @@ async function buildRoute(dest: SavedPlace, from: GeoFix): Promise<Route | null>
   engineNote = ''
   if (settings.mode === 'foot') {
     if (settings.engine === 'tmap') {
-      const relayed = await tmapRoute(req, source)
-      if (relayed) return relayed
+      if (!inKorea(from) || !inKorea(dest)) {
+        // 해외에서는 티맵이 길을 모른다 — 부르지 않고 바로 무료 도보로.
+        engineNote = '해외라 무료 도보로 안내합니다.'
+      } else {
+        const relayed = await tmapRoute(req, source)
+        if (relayed) return relayed
+      }
     }
     const walking = await getJson(footRouteUrl(req))
     const parsed = parseRoute(walking, source)
