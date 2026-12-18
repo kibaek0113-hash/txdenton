@@ -1,0 +1,12 @@
+{
+  "name": "fasttrack-radar",
+  "version": "1.0.0",
+  "private": true,
+  "description": "FastTrack Radar — airport arrival congestion score & Fast Track recommendation prototype (20 airports, 7 languages, AeroDataBox serverless API + demo fallback).",
+  "scripts": {
+    "test": "node --test tests/core.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
