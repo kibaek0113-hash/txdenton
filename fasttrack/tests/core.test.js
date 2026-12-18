@@ -133,6 +133,44 @@ test('dates in airport timezone and range helpers', () => {
   assert.equal(core.dateInTz('America/New_York', new Date('2026-12-18T16:00:00Z')), '2026-12-18');
 });
 
+test('airportCountry returns uppercase ISO-2 arrival country', () => {
+  assert.equal(core.airportCountry('DAD'), 'VN');
+  assert.equal(core.airportCountry('dad'), 'VN');
+  assert.equal(core.airportCountry('BKK'), 'TH');
+  assert.equal(core.airportCountry('DXB'), 'AE');
+  assert.equal(core.airportCountry('XXX'), '');
+  assert.equal(core.airportCountry(''), '');
+});
+
+test('domestic arrivals filter: keeps international and unknown-country flights, drops domestic', () => {
+  const raw = [
+    // international: Korea -> Vietnam (kept)
+    { number: 'VJ 624', airline: { iataCode: 'VJ' }, status: 'Expected', aircraft: { model: 'Airbus A321neo' }, departure: { airport: { iata: 'ICN', countryCode: 'kr' } }, arrival: { scheduledTimeLocal: '2026-12-19 09:40+07:00' } },
+    // domestic Vietnam: HAN / SGN / CXR / PQC -> DAD (dropped, lowercase or uppercase)
+    { number: 'VN 101', airline: { iataCode: 'VN' }, status: 'Expected', aircraft: { model: 'Airbus A321' }, departure: { airport: { iata: 'HAN', countryCode: 'vn' } }, arrival: { scheduledTimeLocal: '2026-12-19 10:05+07:00' } },
+    { number: 'VJ 202', airline: { iataCode: 'VJ' }, status: 'Expected', aircraft: { model: 'Airbus A320' }, departure: { airport: { iata: 'SGN', countryCode: 'VN' } }, arrival: { scheduledTimeLocal: '2026-12-19 10:20+07:00' } },
+    { number: 'VJ 303', airline: { iataCode: 'VJ' }, status: 'Expected', aircraft: { model: 'Airbus A320' }, departure: { airport: { iata: 'CXR', countryCode: 'vn' } }, arrival: { scheduledTimeLocal: '2026-12-19 10:35+07:00' } },
+    { number: 'VJ 404', airline: { iataCode: 'VJ' }, status: 'Expected', aircraft: { model: 'Airbus A320' }, departure: { airport: { iata: 'PQC', countryCode: ' Vn ' } }, arrival: { scheduledTimeLocal: '2026-12-19 10:50+07:00' } },
+    // unknown departure country: keep so international flights with sparse metadata are not dropped
+    { number: 'ZZ 505', airline: { iataCode: 'ZZ' }, status: 'Expected', aircraft: { model: 'Boeing 787-9' }, departure: { airport: { iata: 'SIN' } }, arrival: { scheduledTimeLocal: '2026-12-19 11:00+07:00' } },
+    // no departure airport at all: keep as well
+    { number: 'YY 606', airline: { iataCode: 'YY' }, status: 'Expected', aircraft: { model: 'Airbus A320' }, arrival: { scheduledTimeLocal: '2026-12-19 11:15+07:00' } }
+  ];
+  const dad = handler.mapAeroDataBoxArrivals(raw, 'DAD');
+  assert.deepEqual(dad.map((f) => f.flight), ['VJ 624', 'ZZ 505', 'YY 606']);
+  assert.ok(!dad.some((f) => ['VN 101', 'VJ 202', 'VJ 303', 'VJ 404'].includes(f.flight)));
+  assert.equal(dad[0].origin, 'ICN');
+  assert.equal(dad[0].seats, 220);
+
+  // Same rule for another country: at BKK domestic Thailand flights go, Vietnam flights stay.
+  const bkkRaw = [
+    { number: 'TG 101', airline: { iataCode: 'TG' }, status: 'Expected', aircraft: { model: 'Airbus A320' }, departure: { airport: { iata: 'HKT', countryCode: 'th' } }, arrival: { scheduledTimeLocal: '2026-12-19 12:00+07:00' } },
+    { number: 'VN 102', airline: { iataCode: 'VN' }, status: 'Expected', aircraft: { model: 'Airbus A320' }, departure: { airport: { iata: 'SGN', countryCode: 'vn' } }, arrival: { scheduledTimeLocal: '2026-12-19 12:30+07:00' } },
+    { number: 'KE 103', airline: { iataCode: 'KE' }, status: 'Expected', aircraft: { model: 'Boeing 787-9' }, departure: { airport: { iata: 'ICN' } }, arrival: { scheduledTimeLocal: '2026-12-19 13:00+07:00' } }
+  ];
+  assert.deepEqual(handler.mapAeroDataBoxArrivals(bkkRaw, 'BKK').map((f) => f.flight), ['VN 102', 'KE 103']);
+});
+
 test('affiliate link builders use configured IDs', () => {
   const ids = { klook: 'AID123', getyourguide: 'GYG456', tripcom: 'TRIP789' };
   const links = core.affiliateLinks(core.AIRPORTS.DAD, 'ko', ids);
@@ -209,12 +247,15 @@ test('API: maps AeroDataBox arrivals response and caches it', async () => {
       ok: true, status: 200,
       json: async () => ({
         arrivals: isAM ? [
-          { number: 'VJ 624', airline: { iataCode: 'VJ' }, status: 'Expected', isCargo: false, aircraft: { model: 'Airbus A321neo' }, departure: { airport: { iata: 'ICN' } }, arrival: { scheduledTimeLocal: date + ' 09:40+07:00' } },
-          { number: 'KE 461', airline: { iataCode: 'KE' }, status: 'Expected', isCargo: false, aircraft: { model: 'Boeing 787-9' }, departure: { airport: { iata: 'ICN' } }, arrival: { scheduledTimeLocal: date + 'T21:10:00+07:00' } },
-          { number: 'XX 999', status: 'Canceled', aircraft: { model: 'Airbus A320' }, departure: { airport: { iata: 'SGN' } }, arrival: { scheduledTimeLocal: date + 'T12:00:00+07:00' } },
-          { number: 'PO 111', isCargo: true, aircraft: { model: 'Boeing 737' }, departure: { airport: { iata: 'SGN' } }, arrival: { scheduledTimeLocal: date + 'T13:00:00+07:00' } }
+          { number: 'VJ 624', airline: { iataCode: 'VJ' }, status: 'Expected', isCargo: false, aircraft: { model: 'Airbus A321neo' }, departure: { airport: { iata: 'ICN', countryCode: 'kr' } }, arrival: { scheduledTimeLocal: date + ' 09:40+07:00' } },
+          { number: 'VN 101', airline: { iataCode: 'VN' }, status: 'Expected', isCargo: false, aircraft: { model: 'Airbus A321' }, departure: { airport: { iata: 'SGN', countryCode: 'vn' } }, arrival: { scheduledTimeLocal: date + ' 10:30+07:00' } },
+          { number: 'VJ 202', airline: { iataCode: 'VJ' }, status: 'Expected', isCargo: false, aircraft: { model: 'Airbus A320' }, departure: { airport: { iata: 'HAN', countryCode: 'VN' } }, arrival: { scheduledTimeLocal: date + ' 10:45+07:00' } },
+          { number: 'ZZ 303', airline: { iataCode: 'ZZ' }, status: 'Expected', isCargo: false, aircraft: { model: 'Boeing 787-9' }, departure: { airport: { iata: 'SIN' } }, arrival: { scheduledTimeLocal: date + ' 11:00+07:00' } },
+          { number: 'KE 461', airline: { iataCode: 'KE' }, status: 'Expected', isCargo: false, aircraft: { model: 'Boeing 787-9' }, departure: { airport: { iata: 'ICN', countryCode: 'kr' } }, arrival: { scheduledTimeLocal: date + 'T21:10:00+07:00' } },
+          { number: 'XX 999', status: 'Canceled', aircraft: { model: 'Airbus A320' }, departure: { airport: { iata: 'SGN', countryCode: 'vn' } }, arrival: { scheduledTimeLocal: date + 'T12:00:00+07:00' } },
+          { number: 'PO 111', isCargo: true, aircraft: { model: 'Boeing 737' }, departure: { airport: { iata: 'SGN', countryCode: 'vn' } }, arrival: { scheduledTimeLocal: date + 'T13:00:00+07:00' } }
         ] : [
-          { number: 'VJ 624', airline: { iataCode: 'VJ' }, status: 'Expected', aircraft: { model: 'Airbus A321neo' }, departure: { airport: { iata: 'ICN' } }, arrival: { scheduledTimeLocal: date + ' 09:40+07:00' } }
+          { number: 'VJ 624', airline: { iataCode: 'VJ' }, status: 'Expected', aircraft: { model: 'Airbus A321neo' }, departure: { airport: { iata: 'ICN', countryCode: 'kr' } }, arrival: { scheduledTimeLocal: date + ' 09:40+07:00' } }
         ]
       })
     };
@@ -228,10 +269,13 @@ test('API: maps AeroDataBox arrivals response and caches it', async () => {
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.source, 'aerodatabox');
     assert.equal(calls, 2, 'full day must use two 12-hour windows');
-    assert.equal(res.body.flights.length, 2);
+    assert.equal(res.body.flights.length, 3, 'domestic Vietnamese flights must be excluded');
+    assert.deepEqual(res.body.flights.map((f) => f.flight), ['VJ 624', 'ZZ 303', 'KE 461']);
     assert.deepEqual(res.body.flights[0], { flight: 'VJ 624', airline: 'VJ', origin: 'ICN', minutes: 580, time: '09:40', aircraft: 'Airbus A321neo', seats: 220 });
-    assert.equal(res.body.flights[1].time, '21:10');
-    assert.equal(res.body.flights[1].seats, 300);
+    assert.equal(res.body.flights[1].flight, 'ZZ 303', 'unknown departure country is preserved');
+    assert.equal(res.body.flights[1].time, '11:00');
+    assert.equal(res.body.flights[2].time, '21:10');
+    assert.equal(res.body.flights[2].seats, 300);
 
     const res2 = mockRes();
     await handler({ method: 'GET', query: { airport: 'DAD', date } }, res2);

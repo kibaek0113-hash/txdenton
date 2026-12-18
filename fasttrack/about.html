@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1d4ed8">
+  <title>About FastTrack Radar — How Airport Arrival Congestion Is Calculated</title>
+  <meta name="description" content="What FastTrack Radar is, how the 0–100 airport arrival congestion score and Fast Track recommendation are calculated, the 20 airports we cover, and how to contact us.">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://kibaek0113-hash.github.io/txdenton/fasttrack/about.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="FastTrack Radar">
+  <meta property="og:title" content="About FastTrack Radar — Airport Arrival Congestion">
+  <meta property="og:description" content="How we estimate immigration congestion at 20 major airports — and why only international arrivals are counted.">
+  <meta property="og:url" content="https://kibaek0113-hash.github.io/txdenton/fasttrack/about.html">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="assets/styles.css?v=1.0.3">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-in">
+      <a class="brand" href="index.html" aria-label="FastTrack Radar home">
+        <svg class="brand-logo" viewBox="0 0 64 64" aria-hidden="true">
+          <defs>
+            <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#1d4ed8"/><stop offset="1" stop-color="#0891b2"/>
+            </linearGradient>
+          </defs>
+          <rect width="64" height="64" rx="16" fill="url(#lg)"/>
+          <circle cx="32" cy="32" r="19" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="2.5"/>
+          <circle cx="32" cy="32" r="11" fill="none" stroke="rgba(255,255,255,.55)" stroke-width="2.5"/>
+          <path d="M14 37l36-15-11 13-5 12-4-9-10 1z" fill="#fff"/>
+        </svg>
+        <span>FastTrack <em>Radar</em></span>
+      </a>
+      <nav class="topnav" aria-label="Main">
+        <div class="nav-links">
+          <a href="index.html#how">How it works</a>
+          <a href="index.html#faq">FAQ</a>
+          <a href="about.html" aria-current="page">About</a>
+          <a href="privacy.html">Privacy</a>
+          <a href="terms.html">Terms</a>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <div class="hero legal-hero">
+    <div class="wrap hero-inner">
+      <span class="badge-pill">About · 20 airports · 7 languages · Free</span>
+      <h1>Know the immigration queue before you land</h1>
+      <p>FastTrack Radar estimates how crowded passport control will be when your flight lands — and whether buying Fast Track is worth it. It is free, needs no account, and covers 20 international airports where Fast Track is sold.</p>
+    </div>
+  </div>
+
+  <main class="wrap">
+    <section class="card legal-prose" aria-labelledby="what-title">
+      <h2 id="what-title">What FastTrack Radar does</h2>
+      <p>Pick your arrival airport and date (in the airport's local time), and optionally your flight number or arrival hour. FastTrack Radar then looks at every international arrival scheduled around your landing time and gives you:</p>
+      <ul>
+        <li><strong>A congestion score from 0 to 100</strong> for your arrival window, based on how many passengers are landing and how fast that airport's immigration desks can process them.</li>
+        <li><strong>A plain-language verdict</strong> — Smooth, Moderate, Busy or Very Busy — with an estimated immigration wait in minutes.</li>
+        <li><strong>A Fast Track recommendation</strong>, with links to buy Fast Track from third-party providers where available (Klook, GetYourGuide, Trip.com).</li>
+        <li><strong>An hourly chart and a flight-by-flight list</strong>, so you can compare nearby arrival times and see which flights contribute to the queue.</li>
+      </ul>
+      <p>The same information is available in 7 languages: 한국어, English, 日本語, 中文, Français, Español and Deutsch.</p>
+    </section>
+
+    <section class="card legal-prose" aria-labelledby="score-title">
+      <h2 id="score-title">How the congestion score works</h2>
+      <div class="how-grid">
+        <div class="how-step">
+          <div class="how-num">1</div>
+          <h3>Preceding 60-minute window</h3>
+          <p>For each flight we add up all arrivals landing in the 60 minutes before it (including the flight itself). A flight in that window is counted once.</p>
+        </div>
+        <div class="how-step">
+          <div class="how-num">2</div>
+          <h3>Seats by aircraft type</h3>
+          <p>Every flight's passenger load is estimated from its aircraft type — for example about 180 seats for an Airbus A320, 300 for a Boeing 787-9 and 520 for an Airbus A380.</p>
+        </div>
+        <div class="how-step">
+          <div class="how-num">3</div>
+          <h3>International arrivals only</h3>
+          <p>Domestic passengers do not go through passport control, so domestic arrivals are excluded. We compare the departure airport's country with the arrival airport's country; flights with an unknown departure country are kept.</p>
+        </div>
+        <div class="how-step">
+          <div class="how-num">4</div>
+          <h3>Airport capacity weight</h3>
+          <p>Each airport has an estimated immigration capacity in arriving passengers per hour (from about 1,000 at smaller airports up to 4,200 at the busiest). Seats in the window are divided by that capacity to get the load.</p>
+        </div>
+      </div>
+      <h3>From load to score</h3>
+      <div class="formula">score = round( 100 × (1 − e<sup>−(load × 1.6)</sup>) )<br>load = seats arriving in the 60-minute window ÷ airport hourly immigration capacity</div>
+      <table>
+        <thead>
+          <tr><th>Score</th><th>Verdict</th><th>What it suggests</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>0–29</td><td>Smooth</td><td>Short queues expected; standard immigration lanes should be fine.</td></tr>
+          <tr><td>30–54</td><td>Moderate</td><td>Some waiting; have your documents ready and allow extra time.</td></tr>
+          <tr><td>55–74</td><td>Busy</td><td>Noticeable queues; Fast Track may be worth considering.</td></tr>
+          <tr><td>75–100</td><td>Very Busy</td><td>Long queues likely; Fast Track is recommended.</td></tr>
+        </tbody>
+      </table>
+      <p>The estimated immigration wait shown alongside the score is <code>5 + load × 52</code> minutes, clamped to a range of 5 to 90 minutes.</p>
+      <div class="callout">
+        <strong>These are estimates, not live queue measurements.</strong> Scores come from published flight schedules and a model of airport capacity. Delays, cancellations, desk staffing, transit passengers and local holidays can change the real queue. Always use FastTrack Radar as guidance only — see our <a href="terms.html">Terms of Use</a>.
+      </div>
+    </section>
+
+    <section class="card legal-prose" aria-labelledby="airports-title">
+      <h2 id="airports-title">The 20 airports we cover</h2>
+      <p>All 20 airports are major international gateways where Fast Track services are commonly sold. Airport codes link directly to their congestion page.</p>
+
+      <div class="airport-group">
+        <h3>Vietnam · 5 airports</h3>
+        <ul class="airport-list">
+          <li><a href="?airport=DAD">DAD <span>Da Nang</span></a></li>
+          <li><a href="?airport=CXR">CXR <span>Nha Trang (Cam Ranh)</span></a></li>
+          <li><a href="?airport=PQC">PQC <span>Phu Quoc</span></a></li>
+          <li><a href="?airport=SGN">SGN <span>Ho Chi Minh City</span></a></li>
+          <li><a href="?airport=HAN">HAN <span>Hanoi</span></a></li>
+        </ul>
+      </div>
+
+      <div class="airport-group">
+        <h3>Thailand · 4 airports</h3>
+        <ul class="airport-list">
+          <li><a href="?airport=BKK">BKK <span>Suvarnabhumi</span></a></li>
+          <li><a href="?airport=DMK">DMK <span>Don Mueang</span></a></li>
+          <li><a href="?airport=HKT">HKT <span>Phuket</span></a></li>
+          <li><a href="?airport=CNX">CNX <span>Chiang Mai</span></a></li>
+        </ul>
+      </div>
+
+      <div class="airport-group">
+        <h3>Indonesia · 2 airports</h3>
+        <ul class="airport-list">
+          <li><a href="?airport=DPS">DPS <span>Bali (Ngurah Rai)</span></a></li>
+          <li><a href="?airport=CGK">CGK <span>Jakarta (Soekarno-Hatta)</span></a></li>
+        </ul>
+      </div>
+
+      <div class="airport-group">
+        <h3>Philippines · 2 airports</h3>
+        <ul class="airport-list">
+          <li><a href="?airport=MNL">MNL <span>Manila</span></a></li>
+          <li><a href="?airport=CEB">CEB <span>Cebu</span></a></li>
+        </ul>
+      </div>
+
+      <div class="airport-group">
+        <h3>Europe · 6 airports</h3>
+        <ul class="airport-list">
+          <li><a href="?airport=CDG">CDG <span>Paris Charles de Gaulle</span></a></li>
+          <li><a href="?airport=LHR">LHR <span>London Heathrow</span></a></li>
+          <li><a href="?airport=FCO">FCO <span>Rome Fiumicino</span></a></li>
+          <li><a href="?airport=BCN">BCN <span>Barcelona El Prat</span></a></li>
+          <li><a href="?airport=FRA">FRA <span>Frankfurt</span></a></li>
+          <li><a href="?airport=IST">IST <span>Istanbul</span></a></li>
+        </ul>
+      </div>
+
+      <div class="airport-group">
+        <h3>Middle East · 1 airport</h3>
+        <ul class="airport-list">
+          <li><a href="?airport=DXB">DXB <span>Dubai</span></a></li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="card legal-prose" aria-labelledby="data-title">
+      <h2 id="data-title">Data sources, technology &amp; funding</h2>
+      <ul>
+        <li><strong>Flight schedules:</strong> live arrival times come from <a href="https://rapidapi.com/aerodatabox/api/aerodatabox" rel="noopener" target="_blank">AeroDataBox</a> via RapidAPI. Each day is fetched in two 12-hour windows and cached for up to 8 hours to reduce load on the API.</li>
+        <li><strong>Demo schedules:</strong> if the live data source is unavailable, the site shows a deterministic demo schedule for that airport and date, clearly labelled as demo mode. Demo flights are synthetic and only illustrate how the tool works.</li>
+        <li><strong>Hosting:</strong> the static front-end is published on GitHub Pages and the live API runs as a serverless function on Vercel.</li>
+        <li><strong>How it is funded:</strong> FastTrack Radar is free. Booking buttons may contain affiliate links — if you buy Fast Track through them we may earn a commission at no extra cost to you. The site may also display advertising (Google AdSense). See our <a href="privacy.html">Privacy Policy</a> and <a href="terms.html">Terms of Use</a> for details.</li>
+        <li><strong>Independence:</strong> FastTrack Radar is not affiliated with any airport, airline or Fast Track provider. Scores and recommendations are generated automatically and do not represent any airport's official queue information.</li>
+      </ul>
+    </section>
+
+    <section class="card legal-prose" aria-labelledby="contact-title">
+      <h2 id="contact-title">Contact &amp; feedback</h2>
+      <p>Found a bug, a missing airport, an incorrect flight or a score that looks wrong? We would love to hear from you — feedback like this is how the scoring model and airport list get better.</p>
+      <ul>
+        <li><strong>Email:</strong> <a href="mailto:contact@fasttrack-radar.vercel.app">contact@fasttrack-radar.vercel.app</a></li>
+        <li><strong>Helpful details to include:</strong> airport code, arrival date, flight number (if any), and what you expected to see.</li>
+        <li><strong>Advertising or partnership enquiries:</strong> please use the same address with “Partner” in the subject line.</li>
+      </ul>
+      <p class="fine">This contact address is a placeholder while the site is in its initial launch period; it will be replaced with a monitored mailbox as the service grows.</p>
+      <div class="page-links">
+        <a href="index.html">← Back to FastTrack Radar</a>
+        <a href="privacy.html">Privacy Policy</a>
+        <a href="terms.html">Terms of Use</a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap footer-in">
+      <div class="footer-top">
+        <strong>FastTrack Radar</strong>
+        <nav class="footer-links" aria-label="Site">
+          <a href="index.html">Home</a>
+          <a href="about.html">About</a>
+          <a href="privacy.html">Privacy Policy</a>
+          <a href="terms.html">Terms of Use</a>
+          <a href="mailto:contact@fasttrack-radar.vercel.app">Contact</a>
+        </nav>
+      </div>
+      <div class="footer-meta">
+        <span>Flight data: AeroDataBox (RapidAPI) · Demo schedules are estimates.</span>
+        <span>This site may earn a commission through affiliate links.</span>
+      </div>
+      <div class="footer-legal-row">
+        <span>© 2026 FastTrack Radar</span>
+        <span>Estimates only — not affiliated with any airport or airline.</span>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

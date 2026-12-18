@@ -48,10 +48,19 @@ function parseTimeFromLocal(str) {
   return { h: parseInt(m[1], 10), m: parseInt(m[2], 10), minutes: (parseInt(m[1], 10) % 24) * 60 + parseInt(m[2], 10) };
 }
 
-/** Convert an AeroDataBox "arrivals" array into FastTrack Radar's normalized flight list. */
-function mapAeroDataBoxArrivals(arrivals) {
+/**
+ * Convert an AeroDataBox "arrivals" array into FastTrack Radar's normalized flight list.
+ *
+ * Only international arrivals pass through immigration, so domestic flights are dropped:
+ * when the arrival airport is known and AeroDataBox supplies departure.airport.countryCode
+ * (e.g. "vn") that matches the arrival airport's country (e.g. DAD -> "VN"), the flight
+ * is skipped. Flights whose departure country is missing/unknown are kept, so international
+ * arrivals with sparse metadata are never dropped.
+ */
+function mapAeroDataBoxArrivals(arrivals, arrivalIata) {
   const out = [];
   const seen = new Set();
+  const arrCountry = arrivalIata ? core.airportCountry(arrivalIata) : '';
   (arrivals || []).forEach((f) => {
     if (!f) return;
     if (f.isCargo) return;
@@ -59,6 +68,10 @@ function mapAeroDataBoxArrivals(arrivals) {
     if (/cancel|divert/i.test(status)) return;
     const arrival = f.arrival || f.movement || {};
     const departure = f.departure || f.movement || {};
+    if (arrCountry) {
+      const depCountry = String((departure.airport && departure.airport.countryCode) || '').toUpperCase().trim();
+      if (depCountry && depCountry === arrCountry) return; // domestic arrival — no passport control
+    }
     const sched = arrival.revisedTime || arrival.scheduledTime || {};
     const timeStr =
       (typeof sched === 'string' ? sched : (sched.local || sched.utc)) ||
@@ -203,7 +216,7 @@ async function handler(req, res) {
 
   try {
     const arrivals = await fetchAeroDataBoxArrivals(iata, date, apiKey);
-    const flights = mapAeroDataBoxArrivals(arrivals);
+    const flights = mapAeroDataBoxArrivals(arrivals, iata);
     if (!flights.length) {
       // Coverage gap for that date/airport: still better to show the demo schedule than an empty screen.
       const body = demoPayload(iata, date, 'no_upstream_flights');

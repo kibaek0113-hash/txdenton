@@ -257,6 +257,12 @@
   // ---------------------------------------------------------------------------
   function isValidDateStr(s) { return /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')); }
 
+  /** Uppercase ISO-2 country code of a supported arrival airport ('' if unknown). */
+  function airportCountry(iata) {
+    var ap = AIRPORTS[String(iata || '').toUpperCase()];
+    return (ap && ap.country) ? String(ap.country).toUpperCase() : '';
+  }
+
   function dateInTz(tz, at) {
     var d = at || new Date();
     try {
@@ -311,7 +317,7 @@
     generateDemoFlights: generateDemoFlights,
     analyzeFlights: analyzeFlights,
     verdictOf: verdictOf,
-    dateInTz: dateInTz, addDays: addDays, diffDays: diffDays, isValidDateStr: isValidDateStr,
+    dateInTz: dateInTz, addDays: addDays, diffDays: diffDays, isValidDateStr: isValidDateStr, airportCountry: airportCountry,
     parseTimeToMinutes: parseTimeToMinutes, fmtTime: fmtTime,
     affiliateLinks: affiliateLinks, htmlLang: htmlLang
   };

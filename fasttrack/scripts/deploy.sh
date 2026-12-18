@@ -38,7 +38,7 @@ rm -rf "$WORK/main/fasttrack"/*
 git clone -q --depth 1 -b gh-pages "https://github.com/$REPO.git" "$WORK/pages"
 rm -rf "$WORK/pages/fasttrack"
 mkdir -p "$WORK/pages/fasttrack"
-cp "$ROOT/index.html" "$ROOT/favicon.svg" "$ROOT/robots.txt" "$ROOT/sitemap.xml" "$WORK/pages/fasttrack/"
+cp "$ROOT/index.html" "$ROOT/about.html" "$ROOT/privacy.html" "$ROOT/terms.html" "$ROOT/favicon.svg" "$ROOT/robots.txt" "$ROOT/sitemap.xml" "$WORK/pages/fasttrack/"
 cp -r "$ROOT/assets" "$ROOT/api" "$WORK/pages/fasttrack/"
 touch "$WORK/pages/.nojekyll"
 (

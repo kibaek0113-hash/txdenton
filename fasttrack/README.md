@@ -40,6 +40,9 @@ Each airport in `assets/airports.js` carries: IATA/ICAO code, country, IANA time
 
 ```
 index.html            Single-page app shell (SEO meta, JSON-LD, sections)
+about.html            About page: how the score works, 20 supported airports, contact
+privacy.html          Privacy Policy (cookies, AdSense/DART cookie, affiliate, analytics)
+terms.html            Terms of Use & accuracy disclaimer
 assets/airports.js    20 airports + 7-language names + demo route pools (UMD)
 assets/i18n.js        All UI strings, verdicts, FAQ, disclaimer in 7 languages (UMD)
 assets/core.js        Shared engine: seat estimator, demo schedule generator,
@@ -49,7 +52,7 @@ assets/app.js         UI rendering, routing (URL params), API fetch + local fall
 assets/styles.css     Mobile-first design system (no external fonts/CSS)
 api/arrivals.js       Vercel serverless function: AeroDataBox proxy + cache + demo fallback
 vercel.json           Vercel config (maxDuration, asset cache headers)
-tests/core.test.js    12 unit tests (node --test, zero dependencies)
+tests/core.test.js    14 unit tests (node --test, zero dependencies)
 robots.txt, sitemap.xml, favicon.svg
 ```
 
@@ -84,6 +87,7 @@ Returns:
   and the 12:00–23:59 window (AeroDataBox's max window is 12 h) with
   `direction=Arrival&withLeg=true&withCancelled=false&withCodeshared=false&withCargo=false&withPrivate=false`.
   Seat counts are estimated from `aircraft.model/code` (`core.seatsForAircraft`).
+- **International arrivals only:** flights whose `departure.airport.countryCode` matches the arrival airport's country (`AIRPORTS[iata].country`, e.g. `VN` for DAD) are domestic and are excluded from the list and congestion score, because domestic passengers do not pass through passport control. Flights with a missing/unknown departure country are kept.
 - **Caching:** two layers so 1,000 visitors trigger ~1 upstream call per airport+date:
   - CDN/edge: `Cache-Control: public, s-maxage=28800, stale-while-revalidate=86400` (8 h) plus `CDN-Cache-Control` / `Vercel-CDN-Cache-Control` (8 h)
   - Warm-lambda memory: `Map` keyed by `airport|date`, 8 h TTL. Failures are cached only 5 minutes to avoid hammering a failing upstream.
@@ -147,7 +151,7 @@ var MAX_DAYS_AHEAD = 10;
 ## 6. Local run & tests
 
 ```bash
-npm test          # 12 unit tests: data, i18n parity, demo generator, scoring, API handler
+npm test          # 14 unit tests: data, i18n parity, demo generator, scoring, API handler, domestic-arrival filter
 ```
 
 - Static preview: open `index.html` via any static server (e.g. `python3 -m http.server`) — it tries `api/arrivals`, gets a 404, and uses the built-in demo generator.
