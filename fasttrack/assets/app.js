@@ -369,14 +369,11 @@
     var el = $('summaryStrip');
     if (!a) { el.innerHTML = ''; return; }
     var ap = airport();
-    var peakHour = '';
-    var best = { score: -1, hour: null };
-    a.hourly.forEach(function (h) { if (h.count > 0 && h.score > best.score) { best = h; } });
-    if (best.hour != null) peakHour = pad2(best.hour) + ':00–' + pad2((best.hour + 1) % 24) + ':00';
+    var peakTime = (a.peakIdx >= 0 && a.flights[a.peakIdx]) ? a.flights[a.peakIdx].time : '';
     var items = [
       { label: t('result.flights'), value: fmtNum(a.totalFlights) },
       { label: t('result.seats'), value: fmtNum(a.totalSeats) },
-      { label: t('result.peak'), value: peakHour || '—' }
+      { label: t('result.peak'), value: peakTime || '—' }
     ];
     el.innerHTML = '<div class="summary-head"><span class="summary-ap">' + esc(apCity(ap)) + ' · ' + ap.iata + '</span>' +
       '<span class="summary-date">' + esc(fmtDateLong(state.date)) + '</span></div>' +
