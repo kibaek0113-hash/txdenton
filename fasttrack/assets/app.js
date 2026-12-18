@@ -497,7 +497,7 @@
   }
 
   function renderHowFaq() {
-    $('howSection').innerHTML =
+    $('how').innerHTML =
       '<h2>' + esc(t('how.title')) + '</h2>' +
       '<div class="how-grid">' +
         '<div class="how-step"><div class="how-num">1</div><h3>' + esc(t('how.s1t').replace(/^1\.\s*/, '')) + '</h3><p>' + esc(t('how.s1d')) + '</p></div>' +
@@ -509,7 +509,7 @@
     for (var i = 1; i <= 5; i++) {
       faqHtml += '<details class="faq-item"' + (i === 1 ? ' open' : '') + '><summary>' + esc(t('faq.q' + i)) + '</summary><p>' + esc(t('faq.a' + i)) + '</p></details>';
     }
-    $('faqSection').innerHTML = faqHtml;
+    $('faq').innerHTML = faqHtml;
   }
 
   function renderStatus() {
