@@ -59,7 +59,12 @@ function mapAeroDataBoxArrivals(arrivals) {
     if (/cancel|divert/i.test(status)) return;
     const arrival = f.arrival || f.movement || {};
     const departure = f.departure || f.movement || {};
-    const timeStr = arrival.scheduledTimeLocal || arrival.scheduledTimeUtc || '';
+    const sched = arrival.revisedTime || arrival.scheduledTime || {};
+    const timeStr =
+      (typeof sched === 'string' ? sched : (sched.local || sched.utc)) ||
+      arrival.scheduledTimeLocal ||
+      arrival.scheduledTimeUtc ||
+      '';
     const t = parseTimeFromLocal(timeStr);
     if (!t) return;
     const number = String(f.number || (f.airline && f.airline.iataCode) || '').trim();
