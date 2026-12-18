@@ -111,14 +111,14 @@ async function fetchAeroDataBoxWindow(iata, date, fromHHmm, toHHmm, apiKey) {
   }
 }
 
-/** AeroDataBox allows at most a 12-hour window, so a full day is two calls (00:00-11:59, 12:00-23:59). */
+/** AeroDataBox allows at most a 12-hour window, so a full day is two calls (00:00-11:59, 12:00-23:59).
+ *  Free/Basic RapidAPI plans limit throughput to 1 req/sec, so we space the two calls sequentially. */
 async function fetchAeroDataBoxArrivals(iata, date, apiKey) {
-  const parts = await Promise.all([
-    fetchAeroDataBoxWindow(iata, date, '00:00', '11:59', apiKey),
-    fetchAeroDataBoxWindow(iata, date, '12:00', '23:59', apiKey)
-  ]);
+  const morning = await fetchAeroDataBoxWindow(iata, date, '00:00', '11:59', apiKey);
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  const evening = await fetchAeroDataBoxWindow(iata, date, '12:00', '23:59', apiKey);
   let arrivals = [];
-  parts.forEach((p) => {
+  [morning, evening].forEach((p) => {
     if (p && Array.isArray(p.arrivals)) arrivals = arrivals.concat(p.arrivals);
   });
   return arrivals;
