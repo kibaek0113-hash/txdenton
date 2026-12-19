@@ -1,0 +1,797 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <meta name="theme-color" content="#0e1110" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e1110'/%3E%3Cg fill='none' stroke='%235fe08a' stroke-width='2.5'%3E%3Ccircle cx='11' cy='17' r='5'/%3E%3Ccircle cx='21' cy='17' r='5'/%3E%3Cpath d='M16 17h0M6 15l2-4h16l2 4'/%3E%3C/g%3E%3C/svg%3E"
+    />
+    <title>Even AI Voice × FastTrack Radar</title>
+  </head>
+  <body>
+    <header class="top">
+      <div>
+        <h1>Even AI Voice <span class="ft-x">×</span> FastTrack Radar</h1>
+        <div id="status" data-kind="idle">시작하는 중…</div>
+      </div>
+      <div class="head-badges">
+        <button id="lang-toggle" class="lang-toggle" type="button" aria-label="Language: 한국어 / English">🌐 한국어</button>
+        <span id="glasses-link" class="link-badge" data-state="connecting" title="안경(Even Hub) 연결 상태">
+          <i aria-hidden="true"></i><b id="glasses-link-text">연결 중…</b>
+        </span>
+        <span id="app-ver" class="pill">1.0.0</span>
+      </div>
+    </header>
+
+    <!-- ── 🔑 AI 비서 1분 켜기 (1분 키 연동 카드) ─────────────────────────── -->
+    <section id="ai-key-card" class="card keycard">
+      <div class="row between">
+        <h2 id="keycard-title">🔑 AI 비서 1분 켜기</h2>
+        <span id="keycard-state" class="pill">AI 꺼짐</span>
+      </div>
+      <p id="keycard-lede" class="note">
+        공항·뉴스·날씨·환율은 <b>지금 바로</b> 쓸 수 있어요! AI 대화·사진 해설만 무료 키를 넣으면 켜져요.
+      </p>
+      <ol id="keycard-steps" class="key-steps">
+        <li>아래 <b>무료 키 발급</b> 버튼을 눌러 구글 계정으로 로그인해요.</li>
+        <li><b>Create API key</b>를 눌러 키를 복사해요. 카드 등록 없이 무료예요.</li>
+        <li>복사한 키를 아래에 붙여넣고 <b>저장</b>을 누르면 끝! (이 기기에만 저장돼요)</li>
+      </ol>
+      <div class="row keylinks">
+        <a class="btn-link primary" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">🔑 Gemini 무료 키 발급</a>
+        <a class="btn-link" href="https://console.groq.com/keys" target="_blank" rel="noopener">🔑 Groq 무료 키 발급</a>
+      </div>
+      <label>
+        <span id="keycard-gemini-label">Gemini API 키 (AI 대화·사진 해설)</span>
+        <span class="field">
+          <input id="quick-gemini-key" type="password" autocomplete="off" spellcheck="false" placeholder="AIza… (aistudio.google.com/apikey)" />
+          <button type="button" class="link key-toggle" data-for="quick-gemini-key">보기</button>
+        </span>
+      </label>
+      <label>
+        <span id="keycard-groq-label">Groq API 키 (선택 · 음성 인식·빠른 답변)</span>
+        <span class="field">
+          <input id="quick-groq-key" type="password" autocomplete="off" spellcheck="false" placeholder="gsk_… (console.groq.com/keys)" />
+          <button type="button" class="link key-toggle" data-for="quick-groq-key">보기</button>
+        </span>
+      </label>
+      <div class="row">
+        <button id="quick-key-save" class="primary" type="button">저장</button>
+        <button id="quick-voice-btn" class="ghost" type="button">🎤 말로 질문/공항 찾기</button>
+      </div>
+      <p id="quick-key-note" class="note"></p>
+      <details class="sub">
+        <summary>키가 뭐예요? · 키 없이 되는 것</summary>
+        <p class="note">
+          키는 이 폰에만 저장되고 어디에도 올라가지 않아요. 키 없이도 ✈️ 공항(혼잡도·날씨·환율·라운지),
+          📰 뉴스, 기본 날씨·환율·시세가 바로 동작해요. AI 대화·사진 해설·음성 인식은 무료 키를 넣으면 켜져요.
+        </p>
+      </details>
+    </section>
+
+    <nav id="mode-tabs" class="tabs" role="tablist" aria-label="모드와 설정">
+      <button class="tab" type="button" role="tab" data-mode="assistant" aria-selected="true">🎙️ 비서</button>
+      <button class="tab" type="button" role="tab" data-mode="airport" aria-selected="false">✈️ 공항</button>
+      <button class="tab" type="button" role="tab" data-mode="news" aria-selected="false">📰 뉴스</button>
+      <button class="tab" type="button" role="tab" data-mode="trans" aria-selected="false">🌐 통역</button>
+      <button class="tab" type="button" role="tab" data-mode="photo" aria-selected="false">📷 사진</button>
+      <button class="tab" type="button" role="tab" data-mode="sound" aria-selected="false">🎵 소리</button>
+      <button
+        id="tab-settings"
+        class="tab tab-settings"
+        type="button"
+        role="tab"
+        data-tab="settings"
+        aria-selected="false"
+        aria-controls="settings-box"
+        title="API 키 · 모델 · 목소리 설정으로 바로 가기"
+      >⚙️ 설정</button>
+    </nav>
+    <p id="mode-hint" class="note inline">말로 묻고 답을 듣기</p>
+
+    <p id="preview-note" class="note" hidden>
+      브라우저 미리보기예요. 실제 안경 대신 아래 “렌즈 미리보기”에 답이 나오고, 이 기기의 마이크를 씁니다.
+      미리보기를 한 번 누르면 안경 다리 탭(또 묻기), 두 번 누르면 두 번 탭(답 접기·대쉬보드 접기), 휠을 굴리면
+      안경테 쓸기(위아래 스크롤)와 같아요.
+    </p>
+
+    <section id="answer-card" class="card answer" hidden>
+      <div class="row between">
+        <h2>답변</h2>
+        <span id="answer-meta" class="pill"></span>
+      </div>
+      <h3 id="answer-title"></h3>
+      <ul id="answer-lines"></ul>
+      <p id="answer-detail"></p>
+      <div class="row">
+        <button id="replay-btn" class="ghost" type="button">🔊 다시 듣기</button>
+        <button id="stop-btn" class="ghost" type="button">⏹ 정지</button>
+      </div>
+      <div id="answer-nav" class="nav-row" hidden></div>
+      <p id="answer-note" class="note"></p>
+    </section>
+
+    <!-- ── 🎙️ 비서 ─────────────────────────────────────────────────────── -->
+    <div id="panel-assistant" class="panel" data-mode="assistant">
+      <section class="card talk">
+        <button id="mic-btn" class="mic-btn" type="button" data-phase="idle" aria-label="질문 말하기">
+          <span class="mic-glyph" aria-hidden="true">🎙</span>
+          <b id="mic-label">눌러서 말하기</b>
+          <small id="mic-sub">안경 다리를 톡 눌러도 돼요</small>
+        </button>
+        <div class="meter" aria-hidden="true"><div id="meter-fill"></div></div>
+        <p id="heard" class="heard" hidden></p>
+
+        <form id="ask-form" class="ask">
+          <input
+            id="ask-input"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="말하기 어려우면 여기에 적어도 돼요"
+            aria-label="질문 입력"
+          />
+          <button id="ask-btn" class="ghost" type="submit">보내기</button>
+        </form>
+        <p id="ask-note" class="note">
+          안경 다리 한 번 톡: 고르기·말하기 · 위아래 쓸기: ▶ 메뉴 이동·스크롤 · 두 번 톡: 한 단계 위로(홈에선 앱 종료)·답 접기.
+        </p>
+      </section>
+
+      <section class="card lens-card">
+        <div class="row between">
+          <h2>안경 화면</h2>
+          <span id="auto-clear-note" class="note inline"></span>
+        </div>
+        <label>
+          안경 화면 자동 비우기
+          <select id="set-auto-clear">
+            <option value="0">끄기</option>
+            <option value="15">15초</option>
+            <option value="30">30초 (기본)</option>
+            <option value="60">1분</option>
+          </select>
+          <small>
+            답이 안경에 뜬 뒤 이 시간이 지나면 안경 화면을 비웁니다. 폰의 답변과 대화는 그대로 남아요. 대쉬보드를
+            끄면 안경 다리를 두 번 톡 해서 이 답을 다시 볼 수 있고, 켜져 있으면 두 번 톡은 대쉬보드를 접고 폅니다.
+            넘겨 보는 동안에는 시간이 다시 시작됩니다.
+          </small>
+        </label>
+        <div class="row">
+          <button id="clear-lens-btn" class="ghost" type="button">🧹 지금 안경 비우기</button>
+        </div>
+      </section>
+
+      <section class="card dash">
+        <div class="row between">
+          <h2>📈 주식 · 환율 대쉬보드</h2>
+          <span id="dash-note" class="note inline"></span>
+        </div>
+        <label>
+          대쉬보드 모양
+          <select id="set-dash-mode">
+            <option value="cols2">좌우 2칸 (시계·환율 | 종목)</option>
+          </select>
+          <small>
+            <b>좌우 2칸</b>은 왼쪽에 시각·날짜·날씨·환율, 오른쪽에 종목이 떠요. <b>슬림 3줄</b>은 시각·날씨·환율과
+            종목 두 줄만 위(또는 아래)에 띄워 시야를 거의 가리지 않아요. 대기 화면에서 안경 다리를 <b>두 번 톡</b>하면
+            잠깐 완전히 접을 수 있어요.
+          </small>
+        </label>
+        <div class="left-editor">
+          <div class="stock-head">
+            <span>왼쪽 칸에 무엇을 (1.4.6)</span>
+            <small>
+              좌우 2칸의 <b>왼쪽 카드</b>에 무엇을 띄울지 체크해요. 체크하거나 지우면 폰의 안경 미리보기와 안경 화면이
+              바로 바뀌어요.
+            </small>
+          </div>
+          <div id="left-items" class="left-items"></div>
+          <label id="left-world-row" class="left-extra">
+            세계 시계 도시
+            <select id="set-left-world-zone"></select>
+          </label>
+          <label id="left-memo-row" class="left-extra">
+            한 줄 메모
+            <input id="set-left-memo-text" type="text" maxlength="40" autocomplete="off" placeholder="치과 서류" />
+          </label>
+          <div class="row left-extra" id="left-dday-row">
+            <label>
+              D-Day 이름
+              <input id="set-left-dday-label" type="text" maxlength="14" autocomplete="off" placeholder="베트남" />
+            </label>
+            <label>
+              D-Day 날짜
+              <input id="set-left-dday-date" type="date" />
+            </label>
+          </div>
+          <small id="left-note" class="note"></small>
+        </div>
+        <div class="stock-editor">
+          <div class="stock-head">
+            <span>내 종목</span>
+            <small>이름이나 코드만 넣으면 알아서 찾아요 (삼성전자 · 005930 · NVDA)</small>
+          </div>
+          <div id="stock-rows" class="stock-rows"></div>
+          <button id="stock-add-btn" class="ghost" type="button">＋ 종목 추가</button>
+          <small>
+            줄마다 <b>이름 · 평단가</b>를 넣고, 필요 없으면 ✕로 지워요. <b>평단가</b>를 넣으면 내 수익률도 함께 떠요
+            (한국 주식은 원, 미국 주식은 달러). 평단은 <b>이 기기에만</b> 저장되고 중계 서버로 가지 않아요 — 종목 이름만 보내요.
+            이 목록은 안경에 뜰 뿐 아니라, <b>“주식 시세”·“내 종목”·“삼성전자 주가”</b>처럼 물었을 때
+            비서가 바로 답하는 값이에요(1.2.3). 검색 없이 무료 중계 서버에서 받은 시세라 비용도 한도도 들지 않아요.
+          </small>
+        </div>
+        <label>
+          대쉬보드 날씨 도시
+          <input id="set-dash-city" type="text" autocomplete="off" placeholder="자동 (현재 위치)" />
+          <small>
+            무료 Open-Meteo로 지금 날씨를 한 줄에 보여 줘요. <b>비우면 지금 있는 곳</b> — 폰 GPS나 MacroDroid가 보낸
+            위치의 동네 날씨를 자동으로 씁니다. 다른 도시를 넣으면 그 도시로 고정돼요(예: 부산).
+          </small>
+        </label>
+        <div class="row">
+          <button id="dash-refresh-btn" class="ghost" type="button">🔄 지금 새로고침</button>
+        </div>
+        <div id="dash-list" class="dash-list"></div>
+      </section>
+
+      <details id="advanced-automation" class="adv">
+        <summary>고급: 백그라운드 자동화 (MacroDroid) — 알림·위치</summary>
+      <section class="card notify">
+        <div class="row between">
+          <h2>💬 중요 알림 받기</h2>
+          <span id="notify-note" class="note inline"></span>
+        </div>
+        <label class="check">
+          <input id="set-notify" type="checkbox" /> <span>MacroDroid 알림을 안경에 띄우기</span>
+        </label>
+        <label>
+          알림 토큰 (이 기기만의 비밀)
+          <span class="field">
+            <input id="notify-token" type="text" readonly autocomplete="off" spellcheck="false" />
+            <button id="notify-copy-btn" class="link" type="button">URL 복사</button>
+          </span>
+          <small>
+            이 토큰을 아는 사람만 이 안경에 알림을 보낼 수 있어요. 길고 무작위로 만들어지며, 밖에 보였다면 <b>새 토큰 만들기</b>로
+            바꿔 주세요(예전 주소는 바로 멈춰요). 사진 중계도 같은 토큰을 써요(아래 📷 사진 탭).
+          </small>
+        </label>
+        <label>
+          MacroDroid에 넣을 주소
+          <input id="notify-url" type="text" readonly autocomplete="off" spellcheck="false" />
+          <small>
+            MacroDroid의 <b>HTTP 요청</b>에 이 주소를 넣고 <code>&amp;title=제목&amp;text=내용&amp;app=카카오톡</code>을 더하거나,
+            본문(JSON <code>{ "title", "text", "app" }</code>)으로 보내면 돼요. 이 화면이 켜져 있는 동안만 확인하고,
+            알림이 오면 안경에 잠깐 떴다가 대쉬보드로 돌아가요.
+          </small>
+        </label>
+        <label>
+          안경에 보이는 시간
+          <select id="set-notify-sec">
+            <option value="5">5초 (기본)</option>
+            <option value="8">8초</option>
+            <option value="12">12초</option>
+          </select>
+        </label>
+        <div class="row">
+          <button id="notify-new-token-btn" class="ghost" type="button">🔑 새 토큰 만들기</button>
+        </div>
+        <div id="notify-list" class="notify-list"></div>
+      </section>
+
+      <section class="card location">
+        <div class="row between">
+          <h2>📍 지금 있는 곳</h2>
+          <span id="loc-note" class="note inline">위치 미연결</span>
+        </div>
+        <label>
+          MacroDroid에 넣을 위치 주소 (선택)
+          <span class="field">
+            <input id="loc-url" type="text" readonly autocomplete="off" spellcheck="false" />
+            <button id="loc-copy-btn" class="link" type="button">URL 복사</button>
+          </span>
+          <small>
+            “근처 맛집”, “여기 날씨”처럼 물으면 이 위치로 답해요. 폰 GPS는 되면 그대로 쓰고, Even 앱에서는
+            MacroDroid가 보낸 위치를 씁니다. MacroDroid <b>HTTP 요청</b>에 위 주소를 그대로 넣고 하루에 몇 번
+            (예: 화면 켜질 때·30분마다) 실행하면 돼요. <code>[last_loc_lat]</code>·<code>[last_loc_long]</code>은
+            MacroDroid가 채우는 위치 값이에요. 설정하지 않아도 동네 이름을 말하면(“시청 근처”) 알아들어요.
+            대쉬보드 날씨 도시를 비워 두면 이 위치의 날씨가 안경 첫 줄에 떠요.
+          </small>
+        </label>
+        <div class="row">
+          <button id="loc-refresh-btn" class="ghost" type="button">🔄 지금 위치 확인</button>
+        </div>
+        <small>보낸 좌표는 중계 서버에 24시간만 보관되고, 답을 만들 때만 쓰여요. 동네 이름은 OpenStreetMap에서 한 번만 찾습니다.</small>
+      </section>
+      </details>
+
+      <section class="card voice">
+        <h2>이어폰으로 듣기</h2>
+        <label class="check">
+          <input id="set-tts" type="checkbox" checked /> <span>답변을 이어폰으로 읽어 주기</span>
+        </label>
+        <label class="rate">
+          읽기 속도
+          <input id="set-tts-rate" type="range" min="0.6" max="1.5" step="0.05" />
+        </label>
+        <div class="row">
+          <button id="tts-test-btn" class="ghost" type="button">🔊 소리 테스트</button>
+        </div>
+        <p id="tts-note" class="note"></p>
+        <small>
+          Even 앱 화면에는 음성 엔진이 없어, 아래 <b>MacroDroid 이어폰 읽기 웹훅</b> 주소를 넣으면 폰의 음성으로
+          답을 읽어요. 안경(또는 R1 링)을 <b>두 번</b> 톡 누르면 이어폰 답변이 멈춥니다.
+        </small>
+      </section>
+
+      <section class="card convo">
+        <div class="row between">
+          <h2>대화</h2>
+          <button id="clear-btn" class="link" type="button">새 대화</button>
+        </div>
+        <div id="log" aria-live="polite"></div>
+        <p class="note">앞의 몇 마디를 기억해요. “그럼 2번은?”처럼 이어서 물어도 알아듣습니다.</p>
+      </section>
+    </div>
+
+    <!-- ── ✈️ 공항 (FastTrack Radar) ────────────────────────────────────── -->
+    <div id="panel-airport" class="panel" data-mode="airport" hidden>
+      <section class="card ft-air">
+        <div class="row between">
+          <h2 id="ft-tab-title">✈️ 공항·여행 레이더</h2>
+          <span class="pill">FastTrack Radar</span>
+        </div>
+        <p id="ft-intro" class="note">
+          공항을 고르면 입국·출국 혼잡도, 예상 대기, 날씨, 실시간 환율, 라운지·흡연실·교통, 무료 입국신고를 한눈에 보여 줘요. 키 없이 바로 동작해요.
+        </p>
+        <div class="row ft-loc-row">
+          <button id="ft-gps-btn" class="primary" type="button">📍 내 근처 공항 (GPS)</button>
+          <button id="ft-refresh-btn" class="ghost" type="button">🔄 새로고침</button>
+        </div>
+        <label class="ft-search">
+          <span id="ft-search-label">공항 검색 (104개 공항)</span>
+          <input id="ft-search-input" type="search" autocomplete="off" placeholder="다낭 · DAD · 도쿄 · BKK · Seoul" />
+        </label>
+        <div id="ft-suggest" class="ft-suggest" hidden></div>
+        <div id="ft-chips" class="ft-chips"></div>
+        <div id="ft-current" class="ft-current"></div>
+        <p id="ft-lens-hint" class="note">
+          안경에서는 입국 혼잡도·대기·날씨·환율을 4페이지로 보여 줘요. 톡/쓸기: 다음 페이지 · 두 번 톡: 메뉴로.
+        </p>
+      </section>
+      <section class="card ft-web">
+        <a id="ft-web-link" class="ft-web-btn" target="_blank" rel="noopener" href="https://www.fasttrackradar.com/">🍜 웹에서 맛집·할인·마사지 보기 →</a>
+        <small id="ft-web-note" class="note"></small>
+      </section>
+      <section id="ft-summary" class="card ft-summary"></section>
+      <p class="note ft-powered"><span id="ft-powered-en">Powered by FastTrack Radar (fasttrackradar.com)</span> · <a href="https://www.fasttrackradar.com" target="_blank" rel="noopener">www.fasttrackradar.com</a></p>
+    </div>
+
+    <!-- ── 📷 사진 ──────────────────────────────────────────────────────── -->
+    <div id="panel-photo" class="panel" data-mode="photo" hidden>
+      <section class="card photo">
+        <div class="row between">
+          <h2>📷 사진 도슨트</h2>
+          <span id="photo-note" class="note inline">대기 꺼짐</span>
+        </div>
+        <p class="note">
+          “이거 뭐야”, “이 메뉴판 봐줘”처럼 물으면 안경이 카메라를 받을 준비를 자동으로 켜요. 아래 버튼으로 직접 켜고,
+          MacroDroid가 찍어 올린 사진도 같은 방식으로 해설합니다.
+        </p>
+        <div class="row">
+          <button id="photo-wait-btn" class="ghost" type="button">📡 사진 대기 켜기 (2분)</button>
+          <button id="photo-cancel-btn" class="ghost" type="button">⏹ 대기 끄기</button>
+        </div>
+        <!-- 1.4.5: while the Camera app is in front, Android freezes this WebView, so the
+             wearer comes back to “(대기 중)” with the photo already in the room. This
+             button takes one look at the room right here, with no app restart. -->
+        <button id="photo-check-btn" class="primary" type="button" hidden>📷 방금 찍은 사진 확인</button>
+        <label class="file">
+          앨범에서 사진 고르기
+          <input id="photo-file" type="file" accept="image/*" capture="environment" />
+        </label>
+        <div id="photo-preview-box" class="photo-preview" hidden>
+          <img id="photo-preview" alt="해설한 사진" />
+        </div>
+        <label>
+          MacroDroid에 넣을 사진 중계 주소
+          <span class="field">
+            <input id="photo-url" type="text" readonly autocomplete="off" spellcheck="false" />
+            <button id="photo-copy-btn" class="link" type="button">URL 복사</button>
+          </span>
+          <small>
+            MacroDroid 매크로는 <b>HTTP 요청</b>으로 이 주소를 반복 실행해 <code>"1"</code>이 오면 카메라로 찍어
+            같은 주소의 <code>poll</code>·<code>photo</code> 규칙으로 올리면 돼요. 자세한 규칙은 README에 있어요.
+          </small>
+        </label>
+        <small id="photo-help" class="note"></small>
+      </section>
+    </div>
+
+    <!-- ── 🌐 통역 ──────────────────────────────────────────────────────── -->
+    <div id="panel-trans" class="panel" data-mode="trans" hidden>
+      <section class="card trans">
+        <div class="row between">
+          <h2>🌐 통역</h2>
+          <span id="trans-state" class="note inline">꺼짐</span>
+        </div>
+        <button id="trans-btn" class="trans-btn" type="button" data-state="idle">
+          <span aria-hidden="true">🌐</span>
+          <b id="trans-label">통역 시작</b>
+          <small id="trans-sub">상대가 말하면 안경에 한국어로 떠요</small>
+        </button>
+        <div class="row">
+          <button id="trans-pause-btn" class="ghost" type="button" disabled>⏸ 멈춤</button>
+          <button id="trans-clear-btn" class="ghost" type="button">🧹 기록 지우기</button>
+        </div>
+        <p id="trans-note" class="note"></p>
+
+        <div class="trans-controls">
+          <label>
+            상대방 언어
+            <select id="set-trans-lang"></select>
+          </label>
+          <label>
+            통역 엔진
+            <select id="set-trans-engine">
+              <option value="groq">Groq (한 문장씩 · 무료)</option>
+              <option value="deepgram">Deepgram (실시간 인식)</option>
+              <option value="gemini-live">Gemini 4 Live (실시간 통역·음성)</option>
+              <option value="gemini">Gemini (한 문장씩)</option>
+            </select>
+          </label>
+          <label>
+            듣는 방식
+            <select id="set-trans-scene">
+              <option value="conversation">대화 모드 (앞사람)</option>
+              <option value="broadcast">방송 · 멀리 듣기 (TV·강연)</option>
+            </select>
+          </label>
+          <label class="check"><input id="set-trans-bilingual" type="checkbox" checked /> 안경에 원문 + 한국어 함께</label>
+          <label class="check"><input id="set-trans-krw" type="checkbox" checked /> 가격을 원화로 바꿔 표시 (35만 동 → 약 1.8만 원)</label>
+          <label class="check"><input id="set-trans-both" type="checkbox" /> 내 말(한국어)도 자동으로 상대 언어로 통역 (톡 말하기 모드는 항상)</label>
+          <label class="check">
+            <input id="set-trans-tts" type="checkbox" /> 번역을 폰 스피커로 읽어 주기 (한국어 번역 · 내 말의 상대 언어) <span class="note inline">(기본 꺼짐)</span>
+          </label>
+          <small class="note">
+            이어폰 읽기는 비서·사진 탭과 따로 켜고 꺼요. 대화 중에는 자막만 보는 쪽이 편해서 기본값이 꺼짐이에요.
+            켜면 Gemini 4 Live는 모델 목소리로, Groq·Deepgram은 폰 음성(MacroDroid 웹훅)으로 읽어요.
+          </small>
+        </div>
+
+        <small class="note">
+          안경 다리를 <b>한 번 톡</b>하면 맨 윗줄이 <b>● 말하세요 · 톡: 끝</b>로 바뀌고 한국어로 말할 수 있어요.
+          다시 톡 하거나 말이 끊기면 상대 언어 문장과 그 아래 <b>▶ 한글 발음</b>(베트남어·중국어 성조 화살표,
+          일본어 장음·촉음)을 안경에 띄웁니다. <b>두 번 톡</b>하거나 “그만”이라고 하면 통역을 끝내고 비서로
+          돌아갑니다. 안경 맨 윗줄이 <b>비서 사진 [통역] 뉴스 소리</b>예요.
+        </small>
+
+        <div id="trans-list" class="trans-list"></div>
+      </section>
+    </div>
+
+    <!-- ── 📰 뉴스 ──────────────────────────────────────────────────────── -->
+    <div id="panel-news" class="panel" data-mode="news" hidden>
+      <section class="card news">
+        <div class="row between">
+          <h2>📰 뉴스</h2>
+          <span id="news-note" class="note inline">불러오는 중…</span>
+        </div>
+        <div id="news-cats" class="news-cats" role="group" aria-label="뉴스 분류"></div>
+        <div class="row">
+          <button id="news-lens-btn" class="ghost" type="button">👓 안경에 띄우기</button>
+          <button id="news-read-btn" class="ghost" type="button">🔊 이어폰으로 읽기</button>
+          <button id="news-refresh-btn" class="ghost" type="button">🔄 새로고침</button>
+        </div>
+        <div id="news-list" class="news-list"></div>
+        <small class="note">
+          헤드라인은 중계 서버가 구글 뉴스에서 받아 5분 동안 나눠 줘요. 기사를 누르면 안경에 요약이 뜨고 이어폰으로 읽어 드립니다.
+          안경 맨 윗줄이 <b>[주요] 경제 IT 사회</b>이고, 안경 다리를 <b>한 번 톡</b>하면 다음 분류로 넘어가요(1.2.2). 뉴스 탭에서는 “경제”, “읽어줘”처럼 말로도 됩니다.
+        </small>
+      </section>
+    </div>
+
+    <!-- ── 🎵 소리 ──────────────────────────────────────────────────────── -->
+    <div id="panel-sound" class="panel" data-mode="sound" hidden>
+      <section class="card sound">
+        <div class="row between">
+          <h2>🎵 주변 소리 알아듣기</h2>
+          <span id="sound-note" class="note inline">준비됐어요</span>
+        </div>
+        <button id="sound-btn" class="sound-btn" type="button" data-state="idle">
+          <span aria-hidden="true">🎧</span>
+          <b id="sound-label">6초 듣기</b>
+          <small id="sound-sub">지금 나오는 노래·외국어를 알아봐요</small>
+        </button>
+        <p id="sound-result" class="note"></p>
+        <small class="note">
+          Gemini 키가 있으면 소리를 그대로 모델에 보내 곡명·가수·언어를 알아내고, 없거나 막히면 Groq Whisper가
+          들은 말을 받아적어 Groq이 뜻을 풀어 줍니다. 6초 동안 조용히 안경(또는 폰)을 소리 쪽으로 향해 주세요.
+        </small>
+      </section>
+    </div>
+
+    <details id="settings-box" class="card">
+      <summary>설정 · 목소리 인식과 AI</summary>
+      <form id="settings-form">
+        <label>
+          목소리 인식 (음성을 글자로)
+          <select id="set-stt">
+            <option value="auto">자동 (Groq → Deepgram → 폰 음성인식)</option>
+            <option value="groq">Groq Whisper (무료 · 추천)</option>
+            <option value="deepgram">Deepgram (무료 크레딧)</option>
+            <option value="browser">폰 음성인식 (키 없이)</option>
+          </select>
+          <small>
+            <b>Groq Whisper</b>는 무료이고 카드가 필요 없어요. 한국어도 영어도 알아서 구분해 받아쓰고 베트남에서도
+            그대로 됩니다. Deepgram 키가 있으면 그것도 쓸 수 있어요. 둘 다 없으면 폰의 음성인식으로 듣습니다. 녹음은
+            글자로 바꾸기 위해서만 Groq 또는 Deepgram으로 갑니다.
+          </small>
+        </label>
+
+        <details class="group">
+          <summary>🔑 API 키 (Groq · Deepgram · Gemini) — 한 번만 넣으면 돼요</summary>
+        <div id="groq-fields">
+          <label>
+            Groq API 키
+            <span class="field">
+              <input
+                id="set-groq-key"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="gsk_… (console.groq.com/keys)"
+              />
+              <button type="button" class="link key-toggle" data-for="set-groq-key">보기</button>
+            </span>
+            <small>
+              <b>console.groq.com/keys</b> 에서 구글 계정으로 로그인 → “Create API Key”. 카드 없이 무료이고, 이
+              키 하나로 알아듣기와 답변을 모두 해요. 키는 이 기기에만 저장됩니다.
+            </small>
+          </label>
+          <div class="row">
+            <button id="groq-check-btn" type="button" class="ghost">Groq 키 확인</button>
+            <span id="groq-check-note" class="note inline"></span>
+          </div>
+          <details class="sub">
+            <summary>Groq 모델 (보통 그대로)</summary>
+            <label>
+              음성인식 모델
+              <input id="set-groq-stt" type="text" autocomplete="off" spellcheck="false" />
+              <small>기본 <code>whisper-large-v3-turbo</code>. 이 모델을 못 쓰는 계정이면 쓸 수 있는 Whisper 모델로 자동 전환해요.</small>
+            </label>
+            <label>
+              답변 모델
+              <input id="set-groq-chat" type="text" autocomplete="off" spellcheck="false" />
+              <small>
+                기본 <code>openai/gpt-oss-120b</code>, 다음 <code>qwen/qwen3-32b</code>. 이 모델을 못 쓰는
+                계정이면 Groq 모델 목록에서 쓸 수 있는 답변 모델을 찾아 다시 시도해요. (Llama 4·Llama 3는
+                Groq에서 은퇴했거나 이 앱이 쓰지 않습니다.)
+              </small>
+            </label>
+          </details>
+        </div>
+
+        <div id="deepgram-fields">
+          <label>
+            Deepgram API 키 <span class="note inline">(선택)</span>
+            <span class="field">
+              <input
+                id="set-deepgram-key"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="Deepgram 키 (console.deepgram.com)"
+              />
+              <button type="button" class="link key-toggle" data-for="set-deepgram-key">보기</button>
+            </span>
+            <small>
+              <b>console.deepgram.com</b> 에서 구글 계정으로 로그인 → API Keys → Create Key. 무료 크레딧이 있고
+              카드는 필요 없어요. Groq 키가 있으면 굳이 넣지 않아도 됩니다.
+            </small>
+          </label>
+          <div class="row">
+            <button id="deepgram-check-btn" type="button" class="ghost">Deepgram 키 확인</button>
+            <span id="deepgram-check-note" class="note inline"></span>
+          </div>
+          <details class="sub">
+            <summary>Deepgram 모델 (보통 그대로)</summary>
+            <label>
+              음성인식 모델
+              <input id="set-deepgram-model" type="text" autocomplete="off" spellcheck="false" />
+              <small>기본 <code>nova-3</code> · 한국어 · 문장부호와 숫자를 정리해서 받아요.</small>
+            </label>
+          </details>
+        </div>
+
+        <div id="gemini-fields">
+          <label>
+            Gemini API 키
+            <span class="field">
+              <input
+                id="set-key"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="AIza… (aistudio.google.com/apikey)"
+              />
+              <button type="button" class="link key-toggle" data-for="set-key">보기</button>
+            </span>
+            <small>
+              구글 계정으로 <b>aistudio.google.com/apikey</b> 에서 무료로 받아요. Groq이 막힐 때의 예비용이고,
+              1.2.0에서는 <b>사진 해설</b>과 <b>주변 소리 알아듣기</b>도 이 키로 해요.
+            </small>
+          </label>
+          <div class="row">
+            <button id="check-btn" type="button" class="ghost">Gemini 키 확인</button>
+            <span id="check-note" class="note inline"></span>
+          </div>
+          <details class="sub">
+            <summary>Gemini 모델 (보통 그대로)</summary>
+            <label>
+              답변 모델
+              <input id="set-model" type="text" autocomplete="off" spellcheck="false" />
+              <small>기본 <code>gemini-3.5-flash-lite</code>(1.5.1 — 2.5 Flash는 2026-12-01에 종료). 안 되면 <code>gemini-flash-latest</code> → <code>gemini-3.8-flash</code> → <code>gemini-2.5-flash-lite</code> 순으로 넘어가고, 답한 모델은 세션 동안 기억합니다. 사진 해설은 더 잘 읽는 Flash를 먼저 씁니다 (1.5.0).</small>
+            </label>
+          </details>
+        </div>
+
+        </details>
+
+        <label>
+          답하는 AI
+          <select id="set-llm">
+            <option value="auto">자동 (Groq 먼저 · 실시간 질문은 Gemini 검색, 날씨는 무료 Open-Meteo)</option>
+            <option value="groq">Groq (무료 · 카드 불필요 · 베트남에서 잘 됨)</option>
+            <option value="gemini">Gemini (무료 · 베트남에서 지역 차단될 수 있음)</option>
+            <option value="live">Gemini Live (실시간 음성 · Gemini 키)</option>
+          </select>
+          <small>
+            <b>Gemini Live</b>는 녹음→글자→질문 단계를 건너뛰고 말소리를 그대로 보내며, 답도 목소리로 바로
+            들려줘요(1.1.4). 한도(429)나 연결 오류가 나면 그 말을 그대로 Groq·Gemini로 다시 물어 답해요.
+            사진 해설은 Gemini가 먼저 보고, 막히면 Groq이 봐요(1.2.0).
+          </small>
+        </label>
+
+        <label>
+          실시간 대화 목소리 (Gemini Live)
+          <select id="set-live-voice"></select>
+          <small>
+            <b>Gemini Live</b>로 실시간 대화할 때 이어폰에서 들리는 목소리예요(1.4.7). 여성(Kore·Aoede)과
+            남성(Charon·Puck·Fenrir·Orus) 중에 고르고 <b>저장</b>을 누르면 다음 대화부터 바뀌어요. 답은 항상
+            한국어로 하고, 안경 다리를 두 번 톡 누르면 멈춰요.
+            사진 해설·일반 답변을 읽어 주는 목소리는 폰의 기본 TTS(MacroDroid)라서 이 설정이 아니라 폰의
+            <b>설정 → 일반 → 텍스트 읽어주기(TTS)</b>에서 바꿔요.
+          </small>
+        </label>
+
+        <label class="check">
+          <input id="set-web" type="checkbox" checked /> 실시간 검색 (날씨는 무료 Open-Meteo, 나머지는 Gemini 검색)
+        </label>
+        <p class="note">
+          날씨와 기온은 키도 한도도 없는 Open-Meteo에서 바로 찾아요. 뉴스·환율·영업시간·오늘의 사실처럼 확인이
+          필요한 질문은 Gemini가 구글에서 먼저 찾고, Gemini 한도(429)나 지역 차단에 걸리면 Groq 검색이 이어받아요.
+          일반 질문은 그대로 Groq이 답합니다. 이 스위치를 끄면 실시간 자료를 전혀 쓰지 않아요.
+        </p>
+
+        <label class="check">
+          <input id="set-handsfree" type="checkbox" />
+          <span>연속 대화 (답변 후 자동 듣기)</span>
+        </label>
+        <small>
+          켜 두면 AI가 대답을 끝낸 뒤 안경 다리를 다시 누르지 않아도 자동으로 마이크를 엽니다. (끄고 싶을 땐 두 번
+          톡하거나 스위치를 끄세요. 배터리가 조금 더 빨리 닳을 수 있습니다.)
+        </small>
+
+        <label>
+          마이크
+          <select id="set-mic">
+            <option value="phone">휴대폰 마이크 (인식률 추천)</option>
+            <option value="glasses">안경 마이크 (G2)</option>
+          </select>
+          <small>시끄러운 길에서는 휴대폰 마이크가 훨씬 잘 들려요. 바꾸면 다음 질문부터 적용됩니다.</small>
+        </label>
+
+        <label>
+          안경 한 번 톡 (안경 다리 · R1 링)
+          <select id="set-tap"></select>
+          <small>Even R1 링도 같은 동작이에요. 톡 한 번과 두 번은 서로 다른 신호라 섞이지 않아요.</small>
+        </label>
+
+        <label>
+          안경 두 번 톡
+          <select id="set-double-tap"></select>
+          <small>답을 읽는 중이면 어떤 설정이든 두 번 톡은 먼저 <b>정지</b>예요. 기본값(대쉬보드 접기)이면 사진·뉴스·소리 탭에서 <b>두 번 톡 = 비서로 나가기</b>이고, 톡은 그 탭의 일(사진 대기·다음 뉴스 분류·6초 듣기)을 해요. 두 번 톡을 직접 고르면(소리·사진·뉴스) 그 설정이 먼저예요.</small>
+        </label>
+
+        <details class="group">
+          <summary>고급: 백그라운드 자동화 · 이어폰 웹훅 · 중계 서버 (MacroDroid)</summary>
+        <label>
+          사진 중계 토큰 (선택)
+          <input id="set-photo-token" type="text" autocomplete="off" spellcheck="false" placeholder="비우면 알림 토큰을 써요" />
+          <small>
+            📷 사진 대기와 MacroDroid 사진 매크로가 함께 쓰는 방 이름이에요. 비우면 이 기기의 알림 토큰(길고
+            무작위한 값)을 그대로 쓰니, 따로 정하지 않아도 안전해요. MacroDroid 매크로에 이미 다른 단어를
+            써 두었다면 여기에 같은 값을 넣으면 됩니다(6자 이상).
+          </small>
+        </label>
+
+        <label class="check">
+          <input id="set-autostop" type="checkbox" checked /> 말이 끝나면 알아서 보내기
+        </label>
+        <label class="rate">
+          <span id="silence-label">말이 끝난 뒤 0.8초 쉬면 보내기</span>
+          <input id="set-silence" type="range" min="600" max="2500" step="100" />
+        </label>
+
+        <label>
+          MacroDroid 이어폰 읽기 웹훅 주소 (선택)
+          <input
+            id="set-tts-webhook"
+            type="url"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="https://trigger.macrodroid.com/…"
+          />
+          <small>
+            Even 앱 화면에는 음성 엔진이 없습니다. 이 주소를 넣으면 답변 본문을 웹훅의 <b>POST 본문</b>(UTF-8
+            텍스트, <code>text=</code> 같은 꼬리표 없음)으로 보내고, MacroDroid가 폰의 음성으로 읽어 이어폰으로
+            들려줍니다. 매크로에서는 트리거의 <b>“문자열 변수에 본문 저장”</b>으로 받은 본문을 TTS로 읽게 해 주세요.
+            <b>정지</b>(또는 안경 두 번 톡)를 누르면 같은 주소로 본문이 <code>__STOP__</code> 으로 오니, 그때는
+            음성을 중지하는 동작을 넣어 주세요.
+            <br />
+            <b>지원 신호</b> — 같은 주소로 이런 본문이 그대로 옵니다. 본문이 같으면(<code>=</code>) 그 동작을
+            넣어 주세요. <code>__STOP__</code> 읽기 정지 · <code>__MEDIA_PLAY__</code> 재생 ·
+            <code>__MEDIA_PAUSE__</code> 일시정지 · <code>__MEDIA_NEXT__</code> 다음 곡 ·
+            <code>__MEDIA_PREV__</code> 이전 곡 · <code>__CAMERA__</code> 사진 대기 시작(카메라 열기).
+            답변은 마크다운·링크·이모지를 걷어 낸 <b>읽기용 문장</b>(약 180자, 1~2문장)으로 오고, “음악 틀어줘”
+            처럼 말하면 모델에 묻지 않고 곧바로 위 신호를 보냅니다.
+          </small>
+        </label>
+
+        <label>
+          시세 · 알림 · 뉴스 중계 서버 (보통 그대로)
+          <input id="set-relay" type="url" autocomplete="off" spellcheck="false" placeholder="https://txdenton.vercel.app/api/relay" />
+          <small>
+            시세·알림·뉴스·사진은 이 무료 중계 서버에서 받아요(직접 만든 Vercel 주소로 바꿀 수 있어요). 비우면 기본 주소를 써요. 이 주소로는
+            종목 이름과 알림 토큰만 가고, 평단·API 키는 가지 않아요.
+          </small>
+        </label>
+
+        </details>
+
+        <button type="submit" class="primary">저장</button>
+        <p id="save-note" class="note"></p>
+      </form>
+    </details>
+
+    <details id="lens-box" class="card">
+      <summary>렌즈 미리보기</summary>
+      <div id="lens-preview" title="클릭: 안경 다리 탭(또 묻기) · 더블클릭: 두 번 탭(답 접기·다시 펼치기) · 휠: 스크롤"></div>
+      <small>
+        이 칸은 안경 화면(<b>576×288</b>)을 그대로 줄여 그려요. 그래서 좌우 2칸·슬림 3줄이 안경에서 어디에 뜨는지,
+        시야를 얼마나 가리는지 여기서 보이는 그대로예요. 답은 화면보다 길면 안경테를 위아래로 쓸어 스크롤하고(1.0.8),
+        답이 뜬 뒤 정해 둔 시간(기본 30초)이 지나면 안경 화면이 비워져요. 안경 다리를 두 번 톡 하면 답은 접히고(다시 두 번:
+        다시 보기), 대기 화면에서는 대쉬보드가 접히거나 펼쳐져요(1.1.1).
+      </small>
+    </details>
+
+    <!-- ── 어디서나 닿는 두 버튼 (1.2.4) ─────────────────────────────────
+         페이지가 길면(렌즈 미리보기·설정) 화면 아래에 있어 사진 대기 끄기나
+         위쪽 탭으로 돌아가기 어렵습니다. 고정된 두 버튼은 스크롤과 상관없이
+         닿고, 지금 필요한 것만 보입니다. -->
+    <div id="quick-actions" class="quick-actions">
+      <button id="photo-stop-btn" class="quick" type="button" hidden>⏹ 사진 대기 취소</button>
+      <button id="scroll-top-btn" class="quick" type="button" hidden>↑ 맨 위로</button>
+    </div>
+
+    <footer class="ft-footer note">
+      <span id="footer-powered">Powered by <a href="https://www.fasttrackradar.com" target="_blank" rel="noopener">FastTrack Radar</a> (fasttrackradar.com) · 공항 혼잡도·날씨·환율·라운지 안내</span>
+      <br /><span id="footer-privacy">API 키는 이 기기에만 저장됩니다. · Your API keys stay on this device only.</span>
+    </footer>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

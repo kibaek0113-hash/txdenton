@@ -1,0 +1,48 @@
+{
+  "package_id": "com.fasttrackradar.evenaipublic",
+  "edition": "202601",
+  "name": "Even AI × FastTrack",
+  "version": "1.0.0",
+  "min_sdk_version": "0.0.16",
+  "entrypoint": "index.html",
+  "permissions": [
+    {
+      "name": "g2-microphone",
+      "desc": "Listens through the glasses microphone for a temple-tap question, the 🎵 sound tab's six seconds, and throughout 🌐 Trans once translation is started."
+    },
+    {
+      "name": "phone-microphone",
+      "desc": "Default microphone for questions, the 🎤 quick voice button and the 🎵 sound tab; 🌐 Trans listens through it while translation runs."
+    },
+    {
+      "name": "location",
+      "desc": "Reads the phone's location for the ✈️ Airport tab's nearest airport (GPS) and the weather on the idle lens. If the phone refuses, the last relay fix is used."
+    },
+    {
+      "name": "network",
+      "desc": "Reads airport arrivals, weather and exchange rates from FastTrack Radar (www.fasttrackradar.com); sends questions, photos and speech to Groq, Deepgram and Gemini only with the user's own free key; reads weather from Open-Meteo, rates from open.er-api.com and news/quotes from the free relay.",
+      "whitelist": [
+        "https://air-quality-api.open-meteo.com",
+        "https://api.deepgram.com",
+        "https://api.groq.com",
+        "https://api.mymemory.translated.net",
+        "https://api.open-meteo.com",
+        "https://generativelanguage.googleapis.com",
+        "https://geocoding-api.open-meteo.com",
+        "https://nominatim.openstreetmap.org",
+        "https://open.er-api.com",
+        "https://translate.googleapis.com",
+        "https://trigger.macrodroid.com",
+        "https://txdenton.vercel.app",
+        "https://www.fasttrackradar.com",
+        "https://fasttrackradar.com",
+        "wss://api.deepgram.com",
+        "wss://generativelanguage.googleapis.com"
+      ]
+    }
+  ],
+  "supported_languages": [
+    "en",
+    "ko"
+  ]
+}
