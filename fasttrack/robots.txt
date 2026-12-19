@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://kibaek0113-hash.github.io/txdenton/fasttrack/sitemap.xml

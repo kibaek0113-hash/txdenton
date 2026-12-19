@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>txdenton · 이븐 G2 앱</title>
+<style>
+  :root {
+    --bg: #0e1110;
+    --card: #161b19;
+    --line: #24302b;
+    --text: #e8efe9;
+    --muted: #93a29a;
+    --accent: #5fe08a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo",
+      "Noto Sans KR", Roboto, sans-serif;
+    -webkit-text-size-adjust: 100%;
+  }
+  main { max-width: 720px; margin: 0 auto; padding: 40px 20px 56px; }
+  header { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+  .glasses { width: 40px; height: 40px; flex: none; }
+  h1 { font-size: 1.35rem; margin: 0; letter-spacing: -0.01em; }
+  .lede { color: var(--muted); margin: 10px 0 28px; font-size: 0.95rem; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 20px;
+    margin-bottom: 16px;
+  }
+  .card h2 { font-size: 1.08rem; margin: 0 0 2px; }
+  .card .who { color: var(--accent); font-size: 0.82rem; letter-spacing: 0.02em; margin-bottom: 10px; }
+  .card p { margin: 0 0 10px; color: var(--muted); font-size: 0.93rem; }
+  .card ul { margin: 0 0 16px; padding-left: 18px; color: var(--muted); font-size: 0.9rem; }
+  .card li { margin: 3px 0; }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  .btn {
+    display: inline-block;
+    padding: 11px 18px;
+    border-radius: 10px;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 0.93rem;
+    border: 1px solid var(--line);
+  }
+  .btn.primary { background: var(--accent); color: #08130c; border-color: var(--accent); }
+  .btn.ghost { color: var(--text); }
+  .btn:active { opacity: 0.8; }
+  footer { color: #6f7d76; font-size: 0.82rem; margin-top: 32px; line-height: 1.7; }
+  code { background: #1d2422; padding: 1px 6px; border-radius: 6px; font-size: 0.85em; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <svg class="glasses" viewBox="0 0 32 32" aria-hidden="true">
+      <rect width="32" height="32" rx="8" fill="#161b19"/>
+      <g fill="none" stroke="#5fe08a" stroke-width="2.5">
+        <circle cx="11" cy="17" r="5"/><circle cx="21" cy="17" r="5"/>
+        <path d="M16 17h0M6 15l2-4h16l2 4"/>
+      </g>
+    </svg>
+    <h1>이븐 G2 앱 다섯 개</h1>
+  </header>
+  <p class="lede">Even Realities G2 안경에서 쓰는 앱입니다. 폰에서 열어 쓰거나, 아래 설치 파일을 Even 앱에 넣으세요.
+    <strong>Even AI Voice 1.2.2</strong>은 하나의 앱 안에 <strong>비서 · 사진 · 뉴스 · 소리</strong> 네 탭을 담고, 그 네 탭을 <strong>안경 렌즈 맨 위 줄</strong>에 늘 보여 줍니다. 📰 뉴스는 <strong>주요 · 경제 · IT · 사회</strong> 네 분류도 안경에 띄우고, <strong>톡으로 분류를 넘깁니다</strong>.</p>
+
+  <section class="card">
+    <h2>AI 카메라 도슨트</h2>
+    <div class="who">AI Lens Guide</div>
+    <p>무엇이든 사진으로 찍으면 <strong>안경 렌즈에는 짧은 요약</strong>, <strong>이어폰에는 긴 해설</strong>이 나옵니다.</p>
+    <ul>
+      <li>미술관 작품 · 건물·명소 — 작가·시대·양식, 먼저 볼 것</li>
+      <li>상품·메뉴·성분표 — 성분·가격·쓸 만한지</li>
+      <li>수학 문제 · 계약서·안내문 — 답과 단계별 풀이, 핵심만</li>
+      <li>안경 화면 자동 비우기 — 끄기 · 15초 · 30초 · 1분 · 2분</li>
+      <li>잠금 없이 사진 받기 — Vercel 중계 + MacroDroid로 폰을 잠근 채 찍기</li>
+      <li>이어폰 해설 · 정지 — Even 앱에서는 MacroDroid 웹훅(POST 본문)으로 읽고는 중 멈추기</li>
+    </ul>
+    <div class="actions">
+      <a class="btn primary" href="./guide/">앱 열기</a>
+      <a class="btn ghost" href="./guide/ai-lens-guide.ehpk" download>설치 파일 · .ehpk</a>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>올인원 비서 <span style="color:var(--accent);font-size:0.8rem">1.2.2</span></h2>
+    <div class="who">Even AI Voice</div>
+    <p>안경 다리(또는 R1 링)를 <strong>톡</strong> 누르고 말하면, 렌즈에 짧은 답이 뜨고 이어폰으로 읽어 줍니다.
+      폰 위쪽의 <strong>네 탭</strong>이 무엇을 할지 정합니다.</p>
+    <ul>
+      <li>🎙️ <strong>비서</strong> — 묻고 바로 답을 들음, 앞의 몇 마디를 기억, 안경테 쓸기로 스크롤</li>
+      <li>📷 <strong>사진</strong> — “이거 뭐야” 하면 안경 카메라 대기가 켜지고, 사진이 오면 메뉴판·간판을 해설·번역</li>
+      <li>📰 <strong>뉴스</strong> — 주요 속보·경제·IT·사회 헤드라인 5개. 안경 맨 윗줄이 <strong>[주요] 경제 IT 사회</strong>이고 <strong>톡이면 다음 분류</strong>, 말로도 전환</li>
+      <li>🎵 <strong>소리</strong> — 주변 음악·외국어를 6초 듣고 곡명·언어·뜻을 알아냄</li>
+      <li>가만히 있으면 시각·날씨·내 주식·환율 대쉬보드 (좌우 2칸 · 슬림 3줄, 두 번 톡으로 접기)</li>
+      <li>안경 맨 위 줄에 <strong>[비서] 사진 뉴스 소리</strong> — 열린 탭에 대괄호, 어느 화면에서나</li>
+      <li>탭에 들어가고 나오기 — 톡은 그 탭의 일, <strong>두 번 톡은 비서로 나가기</strong>, 말로도 “뉴스 열어줘”</li>
+      <li>📰 <strong>뉴스 분류 넘기기</strong> — 안경에서 톡 한 번에 <strong>[주요] → [경제] → [IT] → [사회]</strong>, 뉴스 탭에서는 말로도 “경제”, “읽어줘”</li>
+      <li>한 번 톡·두 번 톡 동작을 설정에서 고르기 — G2 안경 다리와 <strong>Even R1 링</strong> 모두</li>
+      <li>이어폰 읽기 · 정지 — Even 앱에서는 MacroDroid 웹훅, 두 번 톡으로 읽기 멈춤</li>
+    </ul>
+    <div class="actions">
+      <a class="btn primary" href="./ai/">앱 열기</a>
+      <a class="btn ghost" href="./ai/even-ai-voice.ehpk" download>설치 파일 · .ehpk</a>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>오늘의 뉴스</h2>
+    <div class="who">Even News</div>
+    <p>안경에 <strong>헤드라인 5줄</strong>이 뜹니다. 쓸기로 고르고 <strong>톡</strong>하면 제목과 핵심 3줄.</p>
+    <ul>
+      <li>주요 속보 · 경제·증시 · IT·테크 · 사회 — 네 가지, 폰에서 크게 고름</li>
+      <li>안경테 쓸기로 다음 기사, 기사 화면에서는 본문 스크롤</li>
+      <li>두 번 톡 — 제목과 3줄을 이어폰으로 읽기, 읽는 중이면 정지</li>
+      <li>새로고침 — 구글 뉴스 한국판에서 바로 받아 옴(무료·키 없음)</li>
+      <li>AI 요약은 선택 — Groq/Gemini 키를 넣으면 3줄이 더 매끄러워짐</li>
+    </ul>
+    <div class="actions">
+      <a class="btn primary" href="./news/">앱 열기</a>
+      <a class="btn ghost" href="./news/even-news.ehpk" download>설치 파일 · .ehpk</a>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>안경 길안내</h2>
+    <div class="who">Even Navi 1.1.4</div>
+    <p>목적지를 고르면 안경에 <strong>큰 방향 화살표와 세 칸 HUD</strong>가 함께 뜨는 길안내입니다. 왼쪽 그림 칸(200×144)은
+      <strong>다음에 어디로 꺾는지 보여 주는 큰 흰 화살표</strong>(직진·좌회전·우회전·유턴·도착),
+      위는 목적지와 남은 거리·시간, 가운데는 거리·회전·도로명, 아래는 그다음 회전과 조작 안내.</p>
+    <ul>
+      <li>화살표 — 다음 구간이나 미리보기가 바뀔 때 바로 바뀌고, 화살표가 바뀔 때만 안경으로 보내 BLE 링크를 지킴</li>
+      <li>검색 — 한국어·영어·베트남어, 국내 동네 가게 이름까지(OpenStreetMap · Photon · Nominatim · 중계의 카카오맵 검색, 무료·키 없음)</li>
+      <li>경로 — 도보·차량, 총 거리·시간·도착 시각, 단계별 한국어 안내(OSRM 무료)</li>
+      <li>안경테 쓸기 — 다음·이전 구간 미리보기 / 톡 — 안내 시작·위치 갱신 / 두 번 톡 — 중지</li>
+      <li>걷는 동안 회전 120m 전에 이어폰으로 한 마디(MacroDroid 웹훅 또는 폰 음성)</li>
+      <li>위치 — 폰 GPS, 막히면 MacroDroid 가 보낸 중계 위치로 4초마다 보조 · 화면 복귀 시 즉시 갱신</li>
+      <li>즐겨찾기(집·회사)·최근 목적지, 카카오맵·네이버지도·구글지도 버튼</li>
+    </ul>
+    <div class="actions">
+      <a class="btn primary" href="./nav/">앱 열기</a>
+      <a class="btn ghost" href="./nav/even-navi.ehpk" download>설치 파일 · .ehpk</a>
+    </div>
+  </section>
+
+
+  <section class="card">
+    <h2>버스·지하철 도착</h2>
+    <div class="who">Even Transit</div>
+    <p>즐겨찾기한 정류장·역의 <strong>실시간 도착</strong>이 안경 세 칸에 뜹니다. 위는 이름·갱신 시각,
+      가운데는 도착 4줄, 아래는 조작 안내.</p>
+    <ul>
+      <li>서울 버스 — 정류소의 모든 노선, <strong>남은 정거장까지</strong> (무료·키 없음)</li>
+      <li>수도권 지하철 — 호선·행선지·도착 문구, 지금 지나는 역</li>
+      <li>지방 버스 — 부산·대구·광주 등 TAGO 실시간 도시(정류소 ID 로 도시 코드를 알아서 물음)</li>
+      <li>정류장·역 이름 검색과 <strong>내 주변</strong> — 폰 GPS, 막히면 MacroDroid 위치</li>
+      <li>안경테 쓸기 — 다음 정류장 / 톡 — 새로고침 / 두 번 톡 — 자동 20·25·30초</li>
+      <li>즐겨찾기 10개, 이름표(집 앞 정류장), ARS 번호를 한 번만 찾아 저장</li>
+    </ul>
+    <div class="actions">
+      <a class="btn primary" href="./transit/">앱 열기</a>
+      <a class="btn ghost" href="./transit/even-transit.ehpk" download>설치 파일 · .ehpk</a>
+    </div>
+  </section>
+
+  <footer>
+    <p>처음 한 번 Groq 또는 Gemini API 키를 앱 설정에 넣으면 됩니다. 키는 기기 안에만 저장됩니다.<br>
+    사진·음성은 해설과 답을 만들기 위해 해당 서비스로만 전송됩니다. Even News · Even Transit 은 키 없이도 동작합니다.</p>
+    <p>소스: <a href="https://github.com/kibaek0113-hash/txdenton" style="color:#5fe08a">github.com/kibaek0113-hash/txdenton</a></p>
+  </footer>
+</main>
+</body>
+</html>

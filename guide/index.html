@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <meta name="theme-color" content="#0e1110" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e1110'/%3E%3Cg fill='none' stroke='%235fe08a' stroke-width='2.5'%3E%3Ccircle cx='11' cy='17' r='5'/%3E%3Ccircle cx='21' cy='17' r='5'/%3E%3Cpath d='M16 17h0M6 15l2-4h16l2 4'/%3E%3C/g%3E%3C/svg%3E"
+    />
+    <title>AI 카메라 도슨트 · AI Lens Guide</title>
+    <script type="module" crossorigin src="./assets/index-CkESvX33.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DuUL4BrH.css">
+  </head>
+  <body>
+    <header class="top">
+      <div>
+        <h1>AI 카메라 도슨트</h1>
+        <div id="status" data-kind="idle">시작하는 중…</div>
+      </div>
+    </header>
+
+    <p id="preview-note" class="note" hidden>
+      브라우저 미리보기입니다. 실제 안경 대신 아래 “렌즈 미리보기”에 해설이 나옵니다. 미리보기를 한 번 누르면 안경
+      다리 탭(화면 유지), 두 번 누르면 두 번 탭(읽기 정지), 휠을 굴리면 안경테 쓸기(위아래 스크롤)와 같습니다.
+    </p>
+
+    <section class="card modes">
+      <h2>무엇을 찍을까요</h2>
+      <div class="seg" role="tablist" aria-label="해설 모드">
+        <button id="mode-auto" class="seg-btn" type="button" role="tab" aria-selected="true">
+          <b>만능 해설</b>
+          <small>무엇이든 알아서 해설</small>
+        </button>
+        <button id="mode-art" class="seg-btn" type="button" role="tab" aria-selected="false">
+          <b>예술품 · 건물</b>
+          <small>미술관·명소 도슨트</small>
+        </button>
+        <button id="mode-product" class="seg-btn" type="button" role="tab" aria-selected="false">
+          <b>상품 · 메뉴 · 성분</b>
+          <small>가격·성분·쓰는 법</small>
+        </button>
+        <button id="mode-doc" class="seg-btn" type="button" role="tab" aria-selected="false">
+          <b>문제 풀이 · 문서</b>
+          <small>단계별 풀이·요약</small>
+        </button>
+      </div>
+      <p id="mode-desc" class="note"></p>
+    </section>
+
+    <section class="card capture">
+      <div class="row between">
+        <h2>찍기</h2>
+        <span id="capture-status" class="pill">대기</span>
+      </div>
+      <button id="photo-btn" class="primary photo-btn" type="button">📷 사진 찍어 해설</button>
+      <input id="photo-input" type="file" accept="image/*" capture="environment" hidden />
+      <button id="album-btn" class="ghost photo-btn album-btn" type="button">🖼️ 앨범에서 고르기</button>
+      <input id="album-input" type="file" accept="image/*" hidden />
+      <button id="live-btn" class="ghost live-btn" type="button">
+        👓 안경 다리로 셔터 · 라이브 카메라 켜기
+      </button>
+      <button id="relay-btn" class="ghost relay-btn" type="button" hidden>
+        📡 잠금없이 사진 받기 (2분 대기)
+      </button>
+      <div id="live-wrap" hidden>
+        <div class="live-frame">
+          <video id="live-video" playsinline muted autoplay></video>
+          <div id="live-hint" class="live-hint">안경 다리(또는 R1 링)를 톡 누르면 찍힙니다</div>
+        </div>
+        <div class="row">
+          <button id="shutter-btn" class="primary" type="button">📸 셔터</button>
+          <button id="live-off-btn" class="link" type="button">카메라 끄기</button>
+        </div>
+      </div>
+      <div id="shot-wrap" hidden>
+        <img id="shot-thumb" alt="찍은 사진" />
+      </div>
+      <p id="capture-note" class="note">
+        사진은 기기에서 줄여서 바로 해설합니다. 카메라가 열리지 않으면 “🖼️ 앨범에서 고르기”로 사진을 골라
+        주세요(Even 앱 화면에서 가장 확실한 방법입니다). 라이브 카메라를 켜 두면 폰을 주머니에 넣고 안경
+        다리만 톡 눌러 찍을 수 있습니다.
+      </p>
+    </section>
+
+    <section class="card lens-card">
+      <div class="row between">
+        <h2>안경 화면</h2>
+        <span id="auto-clear-note" class="note inline"></span>
+      </div>
+      <label>
+        안경 화면 자동 비우기
+        <select id="set-auto-clear">
+          <option value="0">끄기</option>
+          <option value="15">15초</option>
+          <option value="30">30초 (기본)</option>
+          <option value="60">1분</option>
+          <option value="120">2분</option>
+        </select>
+        <small>해설이 안경에 뜬 뒤 이 시간이 지나면 안경 화면을 비웁니다. 폰의 “지난 해설”은 그대로 남습니다.</small>
+      </label>
+      <div class="row">
+        <button id="clear-lens-btn" class="ghost" type="button">🧹 지금 안경 비우기</button>
+      </div>
+    </section>
+
+    <section id="result-card" class="card result" hidden>
+      <div class="row between">
+        <h2>해설</h2>
+        <span id="result-meta" class="pill"></span>
+      </div>
+      <h3 id="result-title"></h3>
+      <ul id="result-summary"></ul>
+      <details id="detail-box" open>
+        <summary>자세한 해설</summary>
+        <div id="result-detail"></div>
+      </details>
+      <details id="narration-box">
+        <summary>이어폰으로 읽는 해설</summary>
+        <p id="result-narration"></p>
+      </details>
+      <p id="result-narration-note" class="note"></p>
+    </section>
+
+    <section class="card tts">
+      <h2>이어폰으로 해설 듣기</h2>
+      <label class="check">
+        <input id="set-tts" type="checkbox" checked /> 해설 자동 읽기 (이어폰 · 스피커 · Chrome/Safari)
+      </label>
+      <label class="rate">
+        읽기 속도
+        <input id="set-tts-rate" type="range" min="0.6" max="1.4" step="0.05" />
+      </label>
+      <div class="row">
+        <button id="replay-btn" class="ghost" type="button">🔊 다시 듣기</button>
+        <button id="stop-btn" class="ghost" type="button">⏹ 정지</button>
+        <button id="tts-test-btn" class="ghost" type="button">소리 테스트</button>
+      </div>
+      <p id="tts-note" class="note">
+        안경에는 요약이, 이어폰에는 긴 해설이 나옵니다. Even 앱 화면에서는 음성 읽기가 지원되지 않아 해설을
+        안경과 폰 텍스트로 보여 드립니다.
+      </p>
+    </section>
+
+    <section class="card history">
+      <div class="row between">
+        <h2>지난 해설</h2>
+        <button id="clear-btn" class="link" type="button">지우기</button>
+      </div>
+      <div id="history-list" aria-live="polite"></div>
+    </section>
+
+    <details id="settings-box" class="card">
+      <summary>설정 · API 키 · 중계 서버</summary>
+      <form id="settings-form">
+        <label>
+          해설 엔진
+          <select id="set-engine">
+            <option value="auto">자동 (먼저 고른 엔진 → 실패하면 다른 엔진)</option>
+            <option value="groq">Groq만 (무료 · 카드 불필요 · 베트남에서 잘 됨)</option>
+            <option value="gemini">Gemini만 (무료 · 베트남에서 지역 차단될 수 있음)</option>
+          </select>
+          <small>
+            사진 해설은 무료 키로 충분합니다. <b>Gemini</b>는 한국어·베트남어 간판과 메뉴판 글씨를 훨씬 정확히
+            읽고(1.0.6 기본), <b>Groq</b>은 카드 없이 무료이며 베트남에서도 그대로 됩니다. 키는 이 기기에만
+            저장되고 저장소에는 올라가지 않습니다.
+          </small>
+        </label>
+
+        <label>
+          먼저 쓸 엔진 (“자동”일 때)
+          <select id="set-priority">
+            <option value="gemini">Gemini 먼저 · 실패하면 Groq (간판·메뉴판 추천)</option>
+            <option value="groq">Groq 먼저 · 실패하면 Gemini</option>
+          </select>
+          <small id="priority-note" class="note"></small>
+          <small>
+            Gemini 한도(429)·베트남 지역 차단·모델 오류가 나면 Groq이 이어받으므로, Gemini를 먼저 골라도
+            해설이 끊기지 않습니다.
+          </small>
+        </label>
+
+        <div id="groq-fields">
+          <label>
+            Groq API 키
+            <span class="field">
+              <input
+                id="set-groq-key"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="gsk_… (console.groq.com/keys)"
+              />
+              <button type="button" class="link key-toggle" data-for="set-groq-key">보기</button>
+            </span>
+            <small>
+              <b>console.groq.com/keys</b> 에서 구글 계정으로 로그인 → “Create API Key”. 카드 등록 없이
+              무료입니다.
+            </small>
+          </label>
+          <div class="row">
+            <button id="groq-check-btn" type="button" class="ghost">Groq 키 확인</button>
+            <span id="groq-check-note" class="note inline"></span>
+          </div>
+          <details class="sub">
+            <summary>Groq 사진 해설 모델 (보통 그대로)</summary>
+            <label>
+              모델
+              <input id="set-groq-model" type="text" autocomplete="off" spellcheck="false" />
+              <small>
+                기본 <code>qwen/qwen3.8-27b</code> (Groq의 현재 사진 해설 모델). 이 모델을 쓸 수 없는
+                계정이면 Groq 모델 목록에서 사진을 읽을 수 있는 모델을 찾아 자동으로 다시 시도합니다.
+              </small>
+            </label>
+          </details>
+        </div>
+
+        <div id="gemini-fields">
+          <label>
+            Gemini API 키
+            <span class="field">
+              <input
+                id="set-key"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="AIza… (aistudio.google.com/apikey)"
+              />
+              <button type="button" class="link key-toggle" data-for="set-key">보기</button>
+            </span>
+            <small>구글 계정으로 <b>aistudio.google.com/apikey</b> 에서 무료로 받습니다.</small>
+          </label>
+          <div class="row">
+            <button id="check-btn" type="button" class="ghost">Gemini 키 확인</button>
+            <span id="check-note" class="note inline"></span>
+          </div>
+          <details class="sub">
+            <summary>Gemini 모델 (보통 그대로)</summary>
+            <label>
+              모델
+              <input id="set-model" type="text" autocomplete="off" spellcheck="false" />
+              <small>기본 <code>gemini-2.5-flash</code>. 쓸 수 없으면 <code>gemini-flash-latest</code> 로 자동 전환합니다.</small>
+            </label>
+          </details>
+        </div>
+
+        <label class="check">
+          <input id="set-live-default" type="checkbox" /> 앱을 열면 라이브 카메라부터 켜기
+        </label>
+
+        <fieldset class="relay-fields">
+          <legend>중계 서버 · 잠금 없이 사진 받기 (선택)</legend>
+          <p class="note">
+            폰을 주머니에 넣거나 잠근 상태에서도 사진을 받아 해설합니다. Vercel에 올린
+            <code>api/relay.js</code> 주소와, 이 폰만의 토큰을 넣어 주세요. 둘 다 비우면 이 기능은 꺼집니다.
+          </p>
+          <label>
+            중계 서버 주소
+            <input
+              id="set-relay-url"
+              type="url"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="https://txdenton.vercel.app"
+            />
+            <small>주소 뒤의 <code>/api/relay</code> 는 붙여도 붙이지 않아도 됩니다.</small>
+          </label>
+          <label>
+            내 토큰
+            <span class="field">
+              <input
+                id="set-relay-token"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="6자 이상 · 토큰 만들기로 생성"
+              />
+              <button id="relay-token-gen" type="button" class="ghost">토큰 만들기</button>
+            </span>
+            <small>같은 토큰을 MacroDroid 매크로에도 넣으면, 그 폰만 사진을 올릴 수 있습니다.</small>
+          </label>
+          <div class="row">
+            <button id="relay-check-btn" type="button" class="ghost">중계 서버 확인</button>
+            <span id="relay-check-note" class="note inline"></span>
+          </div>
+          <label>
+            MacroDroid 이어폰 읽기 웹훅 주소 (선택)
+            <input
+              id="set-tts-webhook"
+              type="url"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="https://trigger.macrodroid.com/…"
+            />
+            <small>
+              Even 앱 화면에는 음성 엔진이 없습니다. 이 주소를 넣으면 해설 본문을 웹훅의 <b>POST 본문</b>(UTF-8
+              텍스트, <code>text=</code> 같은 꼬리표 없음)으로 보내고, MacroDroid가 폰의 음성으로 읽어 이어폰으로
+              들려줍니다. 매크로에서는 트리거의 <b>“문자열 변수에 본문 저장”</b>으로 받은 본문을 TTS로 읽게 해
+              주세요. <b>정지</b> 버튼을 누르면 같은 주소로 본문이 <code>__STOP__</code> 으로 오니, 그때는 음성을
+              중지하는 동작을 넣어 주세요.
+            </small>
+          </label>
+        </fieldset>
+        <button type="submit" class="primary">저장</button>
+        <p id="save-note" class="note"></p>
+      </form>
+    </details>
+
+    <details id="lens-box" class="card">
+      <summary>렌즈 미리보기</summary>
+      <div id="lens-preview" title="클릭: 안경 다리 탭(화면 유지) · 더블클릭: 두 번 탭(읽기 정지) · 휠: 안경테 쓸기(스크롤)">
+        <div class="lens-status"></div>
+        <div class="lens-body"></div>
+      </div>
+      <small>
+        렌즈는 576×288 픽셀이고 한 줄에 한글 40자 남짓이 들어갑니다. 해설은 제목·요약·자세한 설명을 이어 붙여 <b>한
+        번에</b> 띄우고, 화면보다 길면 <b>안경테를 위아래로 쓸어</b> 스크롤합니다(1.0.5). 라이브 카메라가 켜져 있을
+        때는 안경 다리 탭이 셔터가 됩니다. <b>두 번</b> 톡 누르면 이어폰 해설이 멈춥니다(Even 앱에서는 MacroDroid로
+        정지 신호가 갑니다).
+      </small>
+    </details>
+
+  </body>
+</html>
