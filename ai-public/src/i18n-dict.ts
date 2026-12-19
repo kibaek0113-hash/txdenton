@@ -354,7 +354,7 @@ export const EN_TEXT: Record<string, string> = {
   '시세·알림·뉴스·사진은 이 무료 중계 서버에서 받아요(직접 만든 Vercel 주소로 바꿀 수 있어요). 비우면 기본 주소를 써요. 이 주소로는 종목 이름과 알림 토큰만 가고, 평단·API 키는 가지 않아요.': 'Quotes, notifications, news and photos come from this free relay (you may point it at your own Vercel address). Empty uses the default. Only ticker names and the notify token go there — never average prices or API keys.',
   '렌즈 미리보기': 'Lens preview',
   '이 칸은 안경 화면(': 'This box draws the glasses screen (',
-  ')을 그대로 줄여 그려요. 메뉴는 안경의 네이티브 리스트라 위·아래로 쓸면 선택이 바로바로 움직이고, 한 번 톡으로 들어가기·길안내, 두 번 톡으로 뒤로 가기예요. 아래 ▲▼ 버튼·휠로 선택을 옮기고, 미리보기의 항목이나 톡 버튼을 눌러 실행해 볼 수 있어요. 답은 화면에 꽉 차게 7줄 안으로 정리되고, 정해 둔 시간(기본 30초)이 지나면 안경 화면이 비워져요.': ') scaled down. Menu screens are a native list on the glasses: swipe up/down and the highlight moves at once; tap to open or start directions, double-tap to go back. Use the ▲▼ buttons or the wheel to move the highlight, and tap a row or the 톡 button to run it. Answers are trimmed to seven lines that fill the screen, and the screen clears after the set time (default 30 s).',
+  ')을 그대로 줄여 그려요. 메뉴는 안경의 네이티브 리스트라 위·아래로 쓸면 선택이 바로바로 움직이고, 한 번 톡으로 들어가기·길안내, 두 번 톡으로 뒤로 가기예요. 아래 ▲▼ 버튼·휠로 선택을 옮기고, 미리보기의 항목이나 톡 버튼을 눌러 실행해 볼 수 있어요. 답은 화면에 꽉 차게 7줄 안으로 정리되고, 정해 둔 시간(기본 30초)이 지나면 안경 화면이 비워져요.': ') scaled down. Menu screens are a native list on the glasses: swipe up/down and the highlight moves at once; tap to open or start directions, double-tap to go back. Use the ▲▼ buttons or the wheel to move the highlight, then click a row or the “Tap” button below to run it. Answers are trimmed to seven lines that fill the screen, and the screen clears after the set time (default 30 s).',
   '▲ 위': '▲ Up',
   '▼ 아래': '▼ Down',
   '톡': 'Tap',
