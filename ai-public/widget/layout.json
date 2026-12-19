@@ -1,0 +1,122 @@
+{
+  "card": {
+    "containerTotalNum": 4,
+    "textObject": [
+      {
+        "containerID": 1,
+        "containerName": "stockSamsung",
+        "xPosition": 16,
+        "yPosition": 64,
+        "width": 320,
+        "height": 28,
+        "content": ""
+      },
+      {
+        "containerID": 2,
+        "containerName": "stockHlb",
+        "xPosition": 16,
+        "yPosition": 108,
+        "width": 320,
+        "height": 28,
+        "content": ""
+      },
+      {
+        "containerID": 3,
+        "containerName": "stockNvidia",
+        "xPosition": 16,
+        "yPosition": 152,
+        "width": 320,
+        "height": 28,
+        "content": ""
+      },
+      {
+        "containerID": 4,
+        "containerName": "glance",
+        "xPosition": 16,
+        "yPosition": 196,
+        "width": 320,
+        "height": 28,
+        "content": ""
+      }
+    ],
+    "imageObject": []
+  },
+  "expanded": {
+    "containerTotalNum": 8,
+    "textObject": [
+      {
+        "containerID": 1,
+        "containerName": "head",
+        "xPosition": 24,
+        "yPosition": 12,
+        "width": 528,
+        "height": 28,
+        "content": ""
+      },
+      {
+        "containerID": 2,
+        "containerName": "expSamsung",
+        "xPosition": 24,
+        "yPosition": 42,
+        "width": 528,
+        "height": 28,
+        "content": ""
+      },
+      {
+        "containerID": 3,
+        "containerName": "expHlb",
+        "xPosition": 24,
+        "yPosition": 72,
+        "width": 528,
+        "height": 28,
+        "content": ""
+      },
+      {
+        "containerID": 4,
+        "containerName": "expNvidia",
+        "xPosition": 24,
+        "yPosition": 102,
+        "width": 528,
+        "height": 28,
+        "content": ""
+      },
+      {
+        "containerID": 5,
+        "containerName": "expKospi",
+        "xPosition": 24,
+        "yPosition": 132,
+        "width": 528,
+        "height": 28,
+        "content": ""
+      },
+      {
+        "containerID": 6,
+        "containerName": "expWeather",
+        "xPosition": 24,
+        "yPosition": 168,
+        "width": 528,
+        "height": 28,
+        "content": ""
+      },
+      {
+        "containerID": 7,
+        "containerName": "expToday",
+        "xPosition": 24,
+        "yPosition": 198,
+        "width": 528,
+        "height": 28,
+        "content": ""
+      },
+      {
+        "containerID": 8,
+        "containerName": "expFx",
+        "xPosition": 24,
+        "yPosition": 228,
+        "width": 528,
+        "height": 28,
+        "content": ""
+      }
+    ],
+    "imageObject": []
+  }
+}
