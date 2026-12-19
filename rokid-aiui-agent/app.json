@@ -1,0 +1,12 @@
+{
+  "lifetime": "cut",
+  "pages": [
+    "pages/index/index"
+  ],
+  "window": {
+    "navigationBarTitleText": "FastTrack Radar"
+  },
+  "permissions": [
+    "INTERNET"
+  ]
+}

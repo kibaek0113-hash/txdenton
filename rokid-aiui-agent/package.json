@@ -1,0 +1,6 @@
+{
+  "name": "fasttrack-radar-agent",
+  "version": "1.0.0",
+  "description": "FastTrack Radar — airport congestion agent for Rokid Glasses (AIUI)",
+  "main": "app.js"
+}
