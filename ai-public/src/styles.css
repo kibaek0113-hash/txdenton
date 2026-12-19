@@ -624,6 +624,49 @@ input[type='range'] {
   opacity: 0.65;
 }
 
+/* Native list (menu layout): one row a line, the focused row reversed like the
+   firmware's selection border. */
+#lens-preview .lens-box.lens-list {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+}
+
+#lens-preview .lens-list-item {
+  height: 27px;
+  line-height: 27px;
+  padding: 0 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+#lens-preview .lens-list-item.selected {
+  background: #3cfa44;
+  color: #000;
+  font-weight: 600;
+  box-shadow: 0 0 0 2px #3cfa44;
+}
+
+.lens-controls {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.lens-controls button {
+  flex: 1;
+  min-height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  color: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
 /* 📈 종목 줄 편집기 (1.1.1) */
 .stock-editor {
   display: flex;

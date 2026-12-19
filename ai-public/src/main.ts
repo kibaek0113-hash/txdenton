@@ -18,6 +18,7 @@ import {
   BODY_ID,
   LEFT_ID,
   LENS_W,
+  LIST_ID,
   PAD,
   RIGHT_ID,
   STATUS_ID,
@@ -26,6 +27,7 @@ import {
   connectGlasses,
   lensContainers,
   type LensLayout,
+  type ListSelection,
 } from './glasses'
 import { buildAnswerDoc, buildFullLensText, lensStatus } from './lens'
 import { lensErrorNote } from './lenserror'
@@ -526,14 +528,11 @@ async function showAirportLens(): Promise<void> {
     error: base.error,
   }
   answerLensText = ''
-  await paintPage(
-    'page',
-    {
-      [STATUS_ID]: ftHud.airportLensStatus(lensState),
-      [BODY_ID]: padForSwipe(ftHud.airportLensBody(lensState), lensGeo.maxLines),
-    },
-    { swipeTabs: true },
-  )
+  // 네이티브 리스트 개편: 항공 페이지는 7줄 안으로만 두어 펌웨어가 스크롤하지 않는다(밀림 방지).
+  await paintPage('page', {
+    [STATUS_ID]: ftHud.airportLensStatus(lensState),
+    [BODY_ID]: ftHud.airportLensBody(lensState),
+  })
 }
 
 async function loadAirport(code?: string, opts: { silent?: boolean } = {}): Promise<void> {
@@ -658,7 +657,7 @@ function quickVoiceText(text: string): void {
   void ask(q, true)
 }
 
-// ── ▶ 안경 홈 메뉴 (쓸기: ▶ 커서 · 톡: 들어가기 · 두 번 톡: 상위 메뉴/종료) ────────
+// ── ▶ 안경 홈 메뉴 (네이티브 리스트: 쓸기=안경 펌웨어 고르기 · 톡=들어가기 · 두 번 톡=상위/종료) ──
 let lensMenu: menuUi.MenuState = { screen: 'home', cursor: 0, loungeIndex: 0 }
 let menuFlashTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -668,50 +667,74 @@ function menuAirport(): AirportInfo | null {
 
 function menuAirportLabel(): string {
   const ap = menuAirport()
-  return ap ? `${ftHud.airportName(ap)} ${ap.iata}` : ftCode
+  // Short name: the status line also holds the tab bar, and in English
+  // "Seoul Incheon Airport ICN" would push the airport off the line.
+  return ap ? `${ftHud.airportShortName(ap)} ${ap.iata}` : ftCode
 }
 
 function menuShown(): boolean {
   return mode === 'assistant' && idleNow() && (lensMenu.screen !== 'home' || !dashboardLive())
 }
 
-function menuBodyFor(): { body: string; status: string } {
+/**
+ * 네이티브 리스트 메뉴 화면(홈 · 시설 · 맛집 · 뉴스/통역): 상태줄 1줄 + 리스트 항목들.
+ * 안경 펌웨어가 선택 하이라이트와 스크롤을 맡으므로 여기서는 항목 이름만 보낸다.
+ * null 이면 page 레이아웃으로 그리는 상세 화면(라운지 · 흡연실 · 교통)이다.
+ */
+function menuListView(): { status: string; items: string[] } | null {
+  const ap = menuAirport()
+  const label = menuAirportLabel()
+  switch (lensMenu.screen) {
+    case 'home':
+      return { status: menuUi.homeStatus(label), items: menuUi.homeList() }
+    case 'facilities':
+      return { status: menuUi.facilitiesStatus(label), items: menuUi.facilityList() }
+    case 'food':
+      return { status: menuUi.foodStatus(ftCode, ap), items: menuUi.foodList(ftCode, ap) }
+    case 'news-trans':
+      return { status: menuUi.newsTransStatus(), items: menuUi.newsTransList() }
+    default:
+      return null
+  }
+}
+
+/** page 레이아웃으로 남는 상세 화면(7줄 안): 라운지 · 흡연실 · 교통. */
+function menuDetailFor(): { body: string; status: string } {
   const ap = menuAirport()
   const label = menuAirportLabel()
   const guide = ap ? ftGetGuide(ap.iata) : null
   switch (lensMenu.screen) {
-    case 'facilities':
-      return { body: menuUi.facilitiesBody(lensMenu.cursor, label), status: menuUi.facilitiesCursor(lensMenu.cursor) }
-    case 'food':
-      return { body: menuUi.foodBody(lensMenu.cursor, ftCode, ap), status: menuUi.foodCursor(lensMenu.cursor, ftCode) }
-    case 'news-trans':
-      return { body: menuUi.newsTransBody(lensMenu.cursor), status: menuUi.newsTransCursor(lensMenu.cursor) }
     case 'lounge':
-      return { body: menuUi.loungeBody(guide, lensMenu.loungeIndex, label), status: menuUi.loungeCursor(guide, lensMenu.loungeIndex, label) }
+      return {
+        body: menuUi.loungeBody(guide, lensMenu.loungeIndex, label),
+        status: menuUi.loungeCursor(guide, lensMenu.loungeIndex, label),
+      }
     case 'smoking':
       return {
         body: menuUi.smokingBody(guide, label),
         status: L(`흡연실 위치 · ${label}`, `Smoking rooms · ${label}`),
       }
-    case 'transit':
+    default:
       return {
         body: menuUi.transitBody(guide, label),
         status: L(`공항→시내 교통 · ${label}`, `Airport → city transport · ${label}`),
       }
-    default:
-      return { body: menuUi.homeBody(lensMenu.cursor, label), status: menuUi.homeCursor(lensMenu.cursor, label) }
   }
 }
 
 async function paintMenu(): Promise<void> {
   if (!idleNow() || mode !== 'assistant' || tabCursor) return
   answerLensText = ''
-  const { body, status } = menuBodyFor()
-  await paintPage(
-    'page',
-    { [STATUS_ID]: status, [BODY_ID]: padForSwipe(body, lensGeo.maxLines) },
-    { swipeTabs: true },
-  )
+  const view = menuListView()
+  if (view) {
+    // `menu`: 상단 상태줄 1줄 + 하단 네이티브 ListContainerProperty. 항목 글자는
+    // 바꿀 수 없어(no in-place updates) 바뀌면 paintPage 가 페이지를 다시 만든다.
+    await paintPage('menu', { [STATUS_ID]: view.status, [LIST_ID]: view.items.join('\n') })
+    return
+  }
+  const { body, status } = menuDetailFor()
+  // 상세 화면은 6~7줄 안으로만 두어 펌웨어가 스크롤하지 않는다(밀림 방지).
+  await paintPage('page', { [STATUS_ID]: status, [BODY_ID]: body })
 }
 
 /** 한 줄 알림을 안경에 잠깐 띄운 뒤 지금 메뉴 화면으로 돌아온다. */
@@ -719,14 +742,10 @@ async function flashMenu(text: string, ms = 1800): Promise<void> {
   if (!idleNow()) return
   if (menuFlashTimer) clearTimeout(menuFlashTimer)
   answerLensText = ''
-  await paintPage(
-    'page',
-    {
-      [STATUS_ID]: L('알림', 'Notice'),
-      [BODY_ID]: padForSwipe(`${text}\n\n${L('두 번 톡: 메뉴로', '2-tap: menu')}`, lensGeo.maxLines),
-    },
-    { swipeTabs: true },
-  )
+  await paintPage('page', {
+    [STATUS_ID]: L('알림', 'Notice'),
+    [BODY_ID]: `${text}\n\n${L('두 번 톡: 메뉴로', '2-tap: menu')}`,
+  })
   menuFlashTimer = setTimeout(() => {
     menuFlashTimer = null
     if (mode === 'assistant' && idleNow()) void paintMenu()
@@ -782,9 +801,9 @@ async function switchAirportByVoice(found: AirportInfo, said: string): Promise<v
   ui.setAskNote(L(`${found.ko}(${found.iata}) 공항으로 바꿨어요.`, `Switched to ${found.en} Airport (${found.iata}).`), 'ok')
 }
 
-/** ▶ 홈 메뉴에서 한 항목을 연다. */
-async function activateHomeItem(): Promise<void> {
-  const c = lensMenu.cursor
+/** ▶ 홈 메뉴에서 한 항목을 연다 (index = 안경 리스트가 알려 준 고른 줄). */
+async function activateHomeItem(index = lensMenu.cursor): Promise<void> {
+  const c = index
   if (c === 0) {
     if (settings.handsFree) followUp.begin()
     await startListening()
@@ -809,26 +828,27 @@ async function activateHomeItem(): Promise<void> {
   await paintMenu()
 }
 
-async function handleMenuTap(): Promise<void> {
+async function handleMenuTap(index = lensMenu.cursor): Promise<void> {
   const screen = lensMenu.screen
+  lensMenu = { ...lensMenu, cursor: index }
   const ap = menuAirport()
   const guide = ap ? ftGetGuide(ap.iata) : null
   if (screen === 'home') {
-    await activateHomeItem()
+    await activateHomeItem(index)
     return
   }
   if (screen === 'facilities') {
-    if (lensMenu.cursor === 0) {
+    if (index === 0) {
       lensMenu = { screen: 'lounge', cursor: 0, loungeIndex: 0 }
       await paintMenu()
       return
     }
-    if (lensMenu.cursor === 1) {
+    if (index === 1) {
       lensMenu = { screen: 'smoking', cursor: 0, loungeIndex: 0 }
       await paintMenu()
       return
     }
-    if (lensMenu.cursor === 2) {
+    if (index === 2) {
       lensMenu = { screen: 'transit', cursor: 0, loungeIndex: 0 }
       await paintMenu()
       return
@@ -844,20 +864,23 @@ async function handleMenuTap(): Promise<void> {
     return
   }
   if (screen === 'smoking' || screen === 'transit') {
-    lensMenu = { screen: 'facilities', cursor: screen === 'smoking' ? 1 : 2, loungeIndex: 0 }
+    lensMenu = { screen: 'facilities', cursor: 0, loungeIndex: 0 }
     await paintMenu()
     return
   }
   if (screen === 'food') {
     const spots = menuUi.foodSpots(ftCode)
-    const spot = spots[lensMenu.cursor]
+    const spot = spots[index]
     if (!spot) return
+    const view = menuUi.foodItemView(spot, ftCode, index)
     openMapOnPhone(menuUi.foodMapsUrl(spot, ftCode, ap))
-    await flashMenu(L(`${spot.n} — 폰에서 구글맵 도보 길안내를 열었어요.`, `${spot.n} — opened walking directions in Google Maps on the phone.`))
+    await flashMenu(
+      L(`${view.n} — 폰에서 구글맵 도보 길안내를 열었어요.`, `${view.n} — opened walking directions in Google Maps on the phone.`),
+    )
     return
   }
   if (screen === 'news-trans') {
-    if (lensMenu.cursor === 0) {
+    if (index === 0) {
       lensMenu = { screen: 'home', cursor: 4, loungeIndex: 0 }
       await setMode('news', true, { open: true })
       return
@@ -867,12 +890,30 @@ async function handleMenuTap(): Promise<void> {
   }
 }
 
+/**
+ * A tap on the native list row the firmware highlight is on (listEvent CLICK +
+ * currentSelectItemIndex): the wearer's own tap choice still wins, otherwise it
+ * opens that menu row at once — no cursor redraw, no wait.
+ */
+function handleListSelect(sel: ListSelection): void {
+  if (sel.event === 'doubleTap') {
+    void handleDoubleTap()
+    return
+  }
+  if (phase !== 'idle' || mode !== 'assistant' || !menuShown() || settings.tap === 'modes' || settings.tap === 'photo') {
+    void handleTap()
+    return
+  }
+  void handleMenuTap(Math.max(0, Math.trunc(sel.index)))
+}
+
 /** 두 번 톡: 상위 메뉴로 한 단계 올라간다. */
 async function menuBackOne(): Promise<void> {
+  // 리스트는 다시 그려지면 펌웨어 하이라이트가 첫 줄로 돌아가므로 cursor 는 0.
   if (lensMenu.screen === 'lounge' || lensMenu.screen === 'smoking' || lensMenu.screen === 'transit') {
-    lensMenu = { screen: 'facilities', cursor: lensMenu.screen === 'lounge' ? 0 : lensMenu.screen === 'smoking' ? 1 : 2, loungeIndex: 0 }
+    lensMenu = { screen: 'facilities', cursor: 0, loungeIndex: 0 }
   } else if (lensMenu.screen === 'facilities' || lensMenu.screen === 'food' || lensMenu.screen === 'news-trans') {
-    lensMenu = { screen: 'home', cursor: lensMenu.screen === 'facilities' ? 2 : lensMenu.screen === 'food' ? 3 : 4, loungeIndex: 0 }
+    lensMenu = { screen: 'home', cursor: 0, loungeIndex: 0 }
   } else {
     lensMenu = { screen: 'home', cursor: 0, loungeIndex: 0 }
   }
@@ -1035,7 +1076,7 @@ let popupTimer: ReturnType<typeof setTimeout> | null = null
 let pendingNotify: NotifyItem | null = null
 
 const HINT =
-  '안경 다리 한 번 톡: 고르기·말하기 · 위아래 쓸기: ▶ 메뉴 이동·스크롤 · 두 번 톡: 한 단계 위로(홈에선 앱 종료)·답 접기.'
+  '안경 다리 한 번 톡: 메뉴 열기·말하기 · 위아래 쓸기: 메뉴 고르기 · 두 번 톡: 한 단계 위로(홈에선 앱 종료)·답 접기.'
 
 // ── Lens ────────────────────────────────────────────────────────────────────
 /** The text area of one box of `layout`, in lens pixels. */
@@ -1056,16 +1097,20 @@ async function paintPage(
   texts: Record<number, string>,
   opts: { swipeTabs?: boolean } = {},
 ): Promise<boolean> {
+  const boxes = lensContainers(layout)
   const wanted: Record<number, string> = {}
-  for (const box of lensContainers(layout)) wanted[box.id] = texts[box.id] ?? ''
+  for (const box of boxes) wanted[box.id] = texts[box.id] ?? ''
   // 1.2.1: the four tabs ride at the head of the status bar on every screen the
   // wearer can be looking at. The slim strip has no status box — its header
   // carries the bar instead (see `showDashboardLens`).
-  if (layout === 'page' || layout === 'cols2') wanted[STATUS_ID] = modeStatus(wanted[STATUS_ID] ?? '')
+  if (layout === 'page' || layout === 'menu' || layout === 'cols2') wanted[STATUS_ID] = modeStatus(wanted[STATUS_ID] ?? '')
   // 1.3.1: this screen's swipe is the tab bar's. The answer, the headline list and
   // the subtitle leave it false, so their swipe stays the firmware's scroll.
   swipeSelectsTabs = opts.swipeTabs === true
-  if (layout !== lensLayout) {
+  // Native list rows cannot be rewritten in place (no in-place updates): when a
+  // list box's rows differ from what is on the lens, the page is rebuilt.
+  const listChanged = boxes.some((b) => b.kind === 'list' && wanted[b.id] !== lensTexts[b.id])
+  if (layout !== lensLayout || listChanged) {
     const ok = await glasses.setPage(layout, wanted)
     // 🔗 The header's badge follows the bridge's own answer (1.3.0): a create or
     // rebuild that comes back false is the glasses not answering.
@@ -1081,7 +1126,8 @@ async function paintPage(
     ui.previewLens(ok ? layout : (lensLayout ?? 'page'), lensTexts)
     return ok
   }
-  for (const box of lensContainers(layout)) {
+  for (const box of boxes) {
+    if (box.kind === 'list') continue
     const text = wanted[box.id]
     if (text === lensTexts[box.id]) continue
     await glasses.setText(box.id, box.name, text)
@@ -1178,14 +1224,13 @@ function doubleTapHint(which: Mode): string {
 }
 
 async function showAnswerLens(): Promise<void> {
-  // One overflowing body: Even G2 scrolls it itself on a temple swipe (1.0.8),
-  // so there is no page indicator and no page to turn.
+  // The answer body stays within seven wrapped lines (lens.ts), so the page fits
+  // the lens and the firmware never scrolls it away; there is no page to turn.
   await paintPage('page', {
-    [STATUS_ID]: lensStatus(['답변', '톡: 또 묻기', '쓸기: 스크롤']),
+    [STATUS_ID]: lensStatus(['답변', '톡: 또 묻기']),
     [BODY_ID]: answerLensText,
   })
-  // Looking at the answer (and every swipe that scrolls it) restarts the
-  // countdown to an empty lens.
+  // Looking at the answer restarts the countdown to an empty lens.
   if (phase === 'answer') armAutoClear()
 }
 
@@ -1589,8 +1634,8 @@ function answerHint(followUpComing = false): string {
   // With the dashboard on, the idle lens's double tap belongs to folding it
   // (1.1.1), so only a dashboard-free lens promises the answer back.
   return dashboardLive()
-    ? '안경 다리 한 번 톡: 또 묻기 · 안경테를 위아래로 쓸기: 답 스크롤 · 두 번 톡: 답 접기(지난 답은 폰에 있어요)'
-    : '안경 다리 한 번 톡: 또 묻기 · 안경테를 위아래로 쓸기: 답 스크롤 · 두 번 톡: 답 접기(다시 두 번: 다시 보기)'
+    ? '안경 다리 한 번 톡: 또 묻기 · 두 번 톡: 답 접기(지난 답은 폰에 있어요)'
+    : '안경 다리 한 번 톡: 또 묻기 · 두 번 톡: 답 접기(다시 두 번: 다시 보기)'
 }
 
 // ── 🗂️ 네 모드 (1.2.0) ────────────────────────────────────────────────────
@@ -3599,6 +3644,12 @@ glasses.onInput((input) => {
   }
 })
 
+// A native list row tap (listEvent CLICK + currentSelectItemIndex): the glasses
+// firmware owned the swipe, so this one event already carries the chosen row.
+glasses.onList?.((sel) => {
+  handleListSelect(sel)
+})
+
 // ── 🌐 Language · 🔑 quick AI key card · 🎤 quick voice (public build) ───────
 function quickNote(text: string, kind?: 'ok' | 'error'): void {
   const el = document.getElementById('quick-key-note') as HTMLElement | null
@@ -4024,12 +4075,20 @@ wirePublicUi()
 // lens uses, so a Vietnamese line breaks where the G2 actually runs out of room.
 setLensMeasure(getTextWidth)
 ui.setGlassesLink(glasses.isReal ? 'connecting' : 'preview')
-const created = await paintPage('page', {
-  [STATUS_ID]: '',
-  // The lens opens on the open tab: its six tabs on top, and the invitation
-  // that belongs to the tab the wearer left open.
-  [BODY_ID]: mode === 'assistant' ? idleBody('assistant') : modeInfo(mode).idle,
-})
+let created: boolean
+if (mode === 'assistant' && !dashboardLive()) {
+  // The home tab with the dashboard off opens straight on the native ▶ menu
+  // (status line + ListContainerProperty) — no invitation page to throw away.
+  await paintMenu()
+  created = lensLayout !== null
+} else {
+  created = await paintPage('page', {
+    [STATUS_ID]: '',
+    // The lens opens on the open tab: its six tabs on top, and the invitation
+    // that belongs to the tab the wearer left open.
+    [BODY_ID]: mode === 'assistant' ? idleBody('assistant') : modeInfo(mode).idle,
+  })
+}
 if (!created) {
   ui.setStatus('error', '안경 화면을 만들지 못했어요. 안경 연결을 확인해 주세요.')
   ui.setGlassesLink(glasses.isReal ? 'disconnected' : 'preview')

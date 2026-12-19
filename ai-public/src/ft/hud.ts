@@ -39,10 +39,11 @@ import {
   weatherShort,
   type AirportGuide,
 } from './guide'
-import { estimateWidth, truncateToWidth } from './lens'
+import { truncateToWidth } from './lens'
 
 export const AIRPORT_PAGE_COUNT = 4
-export const AIRPORT_LINE_MAX = 556
+/** 한 줄 최대 폭(안경 576px − 좌우 여백 − 양끝 안전 여유). 실제 pretext 폭으로 잰다. */
+export const AIRPORT_LINE_MAX = 552
 
 export interface AirportLensState {
   airport: AirportInfo
@@ -83,7 +84,7 @@ export function airportPageLabel(page: number): string {
 }
 
 function fit(text: string): string {
-  return truncateToWidth(text, AIRPORT_LINE_MAX, estimateWidth)
+  return truncateToWidth(text, AIRPORT_LINE_MAX, getTextWidth)
 }
 
 function title(a: AirportInfo, page: number): string {
@@ -135,30 +136,31 @@ function page1(state: AirportLensState): string[] {
   const { airport, analysis, departure, nowMinutes } = state
   const lines: string[] = [title(airport, 1)]
   if (state.status === 'loading') {
-    lines.push(L('입국·날씨·환율 불러오는 중…', 'Loading arrivals, weather, FX…'))
+    lines.push(fit(L('입국·날씨·환율 불러오는 중…', 'Loading arrivals, weather, FX…')))
   } else if (state.status === 'error') {
-    lines.push(L('공항 정보를 불러오지 못했어요', 'Could not load airport data'))
-    if (state.error) lines.push(state.error)
+    lines.push(fit(L('공항 정보를 불러오지 못했어요', 'Could not load airport data')))
+    if (state.error) lines.push(fit(state.error))
   } else {
     const arrNow = nowLine(L('입국', 'Arrival'), analysis, nowMinutes)
-    if (arrNow) lines.push(arrNow)
+    if (arrNow) lines.push(fit(arrNow))
     const arrPeak = peakLine(L('입국', 'Arrival'), analysis, nowMinutes)
     const advice = analysis && focusWindow(analysis, 'peak', nowMinutes) ? adviceLabel(focusWindow(analysis, 'peak', nowMinutes)!.flight.verdict, airport.ft) : ''
-    if (arrPeak) lines.push(advice ? `${arrPeak} · ${advice}` : arrPeak)
-    else lines.push(L('오늘 입국 항공편이 없어요', 'No international arrivals today'))
+    if (arrPeak) lines.push(fit(advice ? `${arrPeak} · ${advice}` : arrPeak))
+    else lines.push(fit(L('오늘 입국 항공편이 없어요', 'No international arrivals today')))
     const depPeak = peakLine(L('출국', 'Departure'), departure, nowMinutes)
     const depNow = nowLine(L('출국', 'Departure'), departure, nowMinutes)
-    if (depNow) lines.push(depNow)
-    else if (depPeak) lines.push(depPeak)
-    lines.push(weatherFxLine(state))
+    if (depNow) lines.push(fit(depNow))
+    else if (depPeak) lines.push(fit(depPeak))
+    lines.push(fit(weatherFxLine(state)))
   }
-  lines.push(L(`웹: 맛집·할인·마사지 보기 → fasttrackradar.com/airport/${airport.iata}`, `Web: food · deals · massage → fasttrackradar.com/airport/${airport.iata}`))
+  lines.push(fit(L(`웹: 맛집·할인·마사지 보기 → fasttrackradar.com/airport/${airport.iata}`, `Web: food · deals · massage → fasttrackradar.com/airport/${airport.iata}`)))
   lines.push(
     state.status === 'error'
       ? L('톡: 다시 시도 | 2톡: 메뉴', 'Tap: retry | 2-tap: menu')
-      : L('톡/쓸기: 다음 | 2톡: 메뉴', 'Tap/swipe: next | 2-tap: menu'),
+      : L('톡: 다음 | 2톡: 메뉴', 'Tap: next | 2-tap: menu'),
   )
-  return lines
+  // 7줄(제목·입국 지금·피크·출국·날씨/환율·웹·안내) 안으로만 둔다.
+  return lines.slice(0, 7)
 }
 
 /** 지금부터 다가오는 도착 항공편 — 코드셰어(같은 비행기 다른 편명)는 대표 편명만. */
@@ -197,21 +199,22 @@ function flightLine(f: EnrichedFlight): string {
 function page2(state: AirportLensState): string[] {
   const { airport, analysis, nowMinutes } = state
   const lines: string[] = [title(airport, 2)]
-  lines.push(L(`다음 도착 항공편 · 현지 ${fmtTime(nowMinutes)}`, `Next arrivals · local ${fmtTime(nowMinutes)}`))
+  lines.push(fit(L(`다음 도착 항공편 · 현지 ${fmtTime(nowMinutes)}`, `Next arrivals · local ${fmtTime(nowMinutes)}`)))
   if (!analysis || !analysis.flights.length) {
-    lines.push(state.status === 'loading' ? L('불러오는 중…', 'Loading…') : L('오늘 도착 항공편이 없어요', 'No arrivals left today'))
+    lines.push(fit(state.status === 'loading' ? L('불러오는 중…', 'Loading…') : L('오늘 도착 항공편이 없어요', 'No arrivals left today')))
   } else {
     const next = upcomingFlights(analysis, nowMinutes, 3)
-    if (next.length) for (const f of next) lines.push(flightLine(f))
-    else lines.push(L('남은 도착 항공편이 없어요', 'No more arrivals today'))
+    if (next.length) for (const f of next) lines.push(fit(flightLine(f)))
+    else lines.push(fit(L('남은 도착 항공편이 없어요', 'No more arrivals today')))
     const hours = topHours(analysis, 2)
     if (hours.length) {
       const parts = hours.map((h) => `${String(h.hour).padStart(2, '0')}${L('시', 'h')} ${h.score}${L('점', '')} ${verdictLabel(h.verdict)}`)
-      lines.push(L(`붐비는 시간 ${parts.join(' · ')}`, `Busiest ${parts.join(' · ')}`))
+      lines.push(fit(L(`붐비는 시간 ${parts.join(' · ')}`, `Busiest ${parts.join(' · ')}`)))
     }
   }
-  lines.push(L('톡: 라운지·교통 | 쓸기: 다음 | 2톡: 메뉴', 'Tap: facilities | Swipe: next | 2-tap: menu'))
-  return lines
+  lines.push(L('톡: 라운지·교통 | 2톡: 메뉴', 'Tap: facilities | 2-tap: menu'))
+  // 7줄(제목·머리·항공편 3·붐비는 시간·안내) 안으로만 둔다.
+  return lines.slice(0, 7)
 }
 
 function loungeLines(guide: AirportGuide | null): [string, string] {
@@ -221,7 +224,7 @@ function loungeLines(guide: AirportGuide | null): [string, string] {
   const where = [lounge.terminal, lounge.loc].filter(Boolean).join(' ')
   const prefix = L('라운지 ', 'Lounge ')
   const tail = where ? ` · ${where}` : ''
-  const name = truncateToWidth(lounge.name, 260, estimateWidth)
+  const name = truncateToWidth(lounge.name, 220, getTextWidth)
   const first = lounge.closed
     ? `${prefix}${name} (${L('휴관', 'closed')})`
     : `${prefix}${name}${tail}`
@@ -248,8 +251,9 @@ function page3(state: AirportLensState): string[] {
   if (taxi) lines.push(fit(taxi))
   if (rail) lines.push(fit(rail))
   if (!taxi && !rail) lines.push(L('교통 정보 없음', 'No transit info'))
-  lines.push(L('톡: 입국·신고 | 쓸기: 다음 | 2톡: 메뉴', 'Tap: entry info | Swipe: next | 2-tap: menu'))
-  return lines
+  lines.push(L('톡: 입국·신고 | 2톡: 메뉴', 'Tap: entry info | 2-tap: menu'))
+  // 7줄(제목·라운지 2·흡연실·교통 2·안내) 안으로만 둔다.
+  return lines.slice(0, 7)
 }
 
 function page4(state: AirportLensState): string[] {
@@ -263,12 +267,23 @@ function page4(state: AirportLensState): string[] {
   lines.push(fit(`${L('주의', 'Caution')}: ${scamLines(guide)}`))
   const caveat = customsShort(state) || (guide?.tips.atm.loc ? `ATM ${guide.tips.atm.loc}` : '')
   if (caveat) lines.push(fit(`  ${caveat}`))
+  // 네이티브 리스트 개편: 영사 번호(+82-2-3210-0404)가 잘리지 않게 한 줄에 통째로 둔다.
+  // 한국어는 긴급·영사를 한 줄에 합치고, 영어는 영사·안내를 한 줄에 둔다.
   const emg = emergencyLine(country) || L('현지 응급번호 확인', 'Check local emergency numbers')
-  lines.push(fit(`${L('긴급', 'Emergency')} ${emg}`))
-  lines.push(fit(`${L('영사콜센터', 'Consular helpline')} ${consular().phone}`))
-  lines.push(fit(`웹: fasttrackradar.com/airport/${airport.iata}`))
-  lines.push(L('톡: 요약 | 쓸기: 다음 | 2톡: 메뉴', 'Tap: summary | Swipe: next | 2-tap: menu'))
-  return lines
+  const emgLine = `${L('긴급', 'Emergency')} ${emg}`
+  const consularLine = `${L('영사', 'Consular')} ${consular().phone}`
+  const hint = L('톡: 요약 | 2톡: 메뉴', 'Tap: summary | 2-tap: menu')
+  const web = `fasttrackradar.com/airport/${airport.iata}`
+  const combined = getLang() === 'en' ? '' : `${emgLine} · ${consularLine}`
+  if (combined && getTextWidth(combined) <= AIRPORT_LINE_MAX) {
+    lines.push(combined)
+    lines.push(fit(`웹: ${web} · ${hint}`))
+  } else {
+    lines.push(fit(emgLine))
+    lines.push(fit(`${consularLine} · ${hint}`))
+  }
+  // 7줄(제목·입국신고 1~2·주의·세관·긴급/영사·안내) 안으로만 둔다.
+  return lines.slice(0, 7)
 }
 
 function scamLines(guide: AirportGuide | null): string {

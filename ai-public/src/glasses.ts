@@ -7,6 +7,8 @@
 import {
   AudioInputSource,
   CreateStartUpPageContainer,
+  ListContainerProperty,
+  ListItemContainerProperty,
   OsEventTypeList,
   RebuildPageContainer,
   TextContainerProperty,
@@ -32,6 +34,12 @@ export const LEFT_ID = 3
 export const LEFT_NAME = 'left'
 export const RIGHT_ID = 4
 export const RIGHT_NAME = 'right'
+/** The native list box of the `menu` layout (Even G2 firmware scrolls it). */
+export const LIST_ID = 5
+export const LIST_NAME = 'menu'
+/** Even Hub SDK limits for one native list (itemCount 1–20, itemName ≤ 64 chars). */
+export const LIST_MAX_ITEMS = 20
+export const LIST_ITEM_MAX = 64
 
 /**
  * One box on the lens. The geometry is fixed per layout (see LENS_LAYOUTS) and
@@ -55,16 +63,21 @@ export interface LensContainer {
   capture: boolean
   /** Text brightness 0–4; omitted means the device default (4). */
   textColor?: number
+  /** `list` is the firmware-drawn native list container (ListContainerProperty). */
+  kind?: 'text' | 'list'
 }
 
 /**
  * The page shapes the app uses (1.1.1):
  *  - `page` — a one-line status bar and one full body: answers, notifications,
  *    the invitation, the microphone states. 1.0's layout, unchanged.
+ *  - `menu` — a one-line status bar and one native ListContainerProperty: the
+ *    firmware itself moves the highlight and scrolls the list on a swipe, so
+ *    the app sends nothing per scroll and answers in a tap (CLICK_EVENT).
  *  - `cols2` / `slimTop` / `slimBottom` — the idle dashboard's three shapes.
  *  - `blank` — a folded dashboard: one empty box, a clear lens.
  */
-export type LensLayout = 'page' | 'cols2' | 'slimTop' | 'slimBottom' | 'blank'
+export type LensLayout = 'page' | 'menu' | 'cols2' | 'slimTop' | 'slimBottom' | 'blank'
 
 export const LENS_LAYOUTS: Record<LensLayout, readonly LensContainer[]> = {
   page: [
@@ -83,6 +96,32 @@ export const LENS_LAYOUTS: Record<LensLayout, readonly LensContainer[]> = {
     {
       id: BODY_ID,
       name: BODY_NAME,
+      x: 0,
+      y: STATUS_H,
+      width: LENS_W,
+      height: LENS_H - STATUS_H,
+      padding: PAD,
+      borderWidth: 0,
+      capture: true,
+    },
+  ],
+  menu: [
+    {
+      id: STATUS_ID,
+      name: STATUS_NAME,
+      x: 0,
+      y: 0,
+      width: LENS_W,
+      height: STATUS_H,
+      padding: PAD,
+      borderWidth: 0,
+      capture: false,
+      textColor: 2,
+    },
+    {
+      id: LIST_ID,
+      name: LIST_NAME,
+      kind: 'list',
       x: 0,
       y: STATUS_H,
       width: LENS_W,
@@ -228,12 +267,27 @@ export interface Glasses {
   onAudio(cb: (pcm: Uint8Array) => void): void
   onInput(cb: (input: GlassesInput) => void): void
   /**
+   * A tap on the native list of the `menu` layout: the listEvent carries the
+   * row the firmware highlight is on (`currentSelectItemIndex`). Optional so
+   * older test doubles and previews that only speak `GlassesInput` still fit.
+   */
+  onList?(cb: (sel: ListSelection) => void): void
+  /**
    * The glasses' battery percentage, when the host can tell (1.4.6). Optional:
    * a preview or a test double has no battery, and the left box then shows the
    * phone's alone.
    */
   battery?(): Promise<number | null>
   exit(): Promise<void>
+}
+
+/** One native-list selection: the row index the firmware reports on a tap. */
+export interface ListSelection {
+  /** currentSelectItemIndex (0-based; the host omits 0, read as the first row). */
+  index: number
+  /** currentSelectItemName when the host sends it. */
+  name: string
+  event: 'tap' | 'doubleTap'
 }
 
 /** Body area: below the one-line status bar. */
@@ -292,11 +346,26 @@ function makeQueue() {
   }
 }
 
+/**
+ * The rows a native list box shows: the box's text is one row per line
+ * (`\n`-joined). The Even Hub SDK accepts 20 rows of 64 characters.
+ */
+export function listItems(text: string): string[] {
+  return String(text ?? '')
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, LIST_MAX_ITEMS)
+    .map((s) => [...s].slice(0, LIST_ITEM_MAX).join(''))
+}
+
 function pageModel(layout: LensLayout, texts: Record<number, string>) {
   const boxes = lensContainers(layout)
+  const textBoxes = boxes.filter((b) => b.kind !== 'list')
+  const listBoxes = boxes.filter((b) => b.kind === 'list')
   return {
     containerTotalNum: boxes.length,
-    textObject: boxes.map(
+    textObject: textBoxes.map(
       (box) =>
         new TextContainerProperty({
           xPosition: box.x,
@@ -314,6 +383,33 @@ function pageModel(layout: LensLayout, texts: Record<number, string>) {
           isEventCapture: box.capture ? 1 : 0,
         }),
     ),
+    ...(listBoxes.length
+      ? {
+          listObject: listBoxes.map((box) => {
+            const items = listItems(texts[box.id] ?? '')
+            return new ListContainerProperty({
+              xPosition: box.x,
+              yPosition: box.y,
+              width: box.width,
+              height: box.height,
+              borderWidth: box.borderWidth,
+              ...(box.borderWidth && box.borderColor !== undefined ? { borderColor: box.borderColor } : {}),
+              ...(box.borderWidth && box.borderRadius !== undefined ? { borderRadius: box.borderRadius } : {}),
+              paddingLength: box.padding,
+              containerID: box.id,
+              containerName: box.name,
+              isEventCapture: box.capture ? 1 : 0,
+              itemContainer: new ListItemContainerProperty({
+                itemCount: items.length,
+                itemWidth: 0,
+                // The firmware draws the highlight border around the focused row.
+                isItemSelectBorderEn: 1,
+                itemName: items,
+              }),
+            })
+          }),
+        }
+      : {}),
   }
 }
 
@@ -472,6 +568,7 @@ export class RealGlasses implements Glasses {
   )
   private audioCbs: ((pcm: Uint8Array) => void)[] = []
   private inputCbs: ((i: GlassesInput) => void)[] = []
+  private listCbs: ((sel: ListSelection) => void)[] = []
   private created = false
 
   /** When the host last handed us audio, to detect a silently dead mic. */
@@ -490,6 +587,31 @@ export class RealGlasses implements Glasses {
         this.audioAt = Date.now()
         for (const cb of this.audioCbs) cb(pcm)
         return
+      }
+      // A native ListContainerProperty owns the swipe itself: moving the highlight
+      // fires no event, and the firmware reports only the boundary swipes
+      // (SCROLL_TOP/BOTTOM) and a tap on the highlighted row (CLICK_EVENT, with
+      // currentSelectItemIndex — the host omits 0). Those boundary swipes must
+      // not reach the app as a cursor move: the highlight is the firmware's.
+      const list = (event as { listEvent?: { eventType?: OsEventTypeList; currentSelectItemIndex?: number; currentSelectItemName?: string } }).listEvent
+      if (list) {
+        const type = list.eventType ?? OsEventTypeList.CLICK_EVENT
+        if (type === OsEventTypeList.CLICK_EVENT) {
+          const sel: ListSelection = {
+            index: Math.max(0, Math.trunc(Number(list.currentSelectItemIndex) || 0)),
+            name: String(list.currentSelectItemName ?? ''),
+            event: 'tap',
+          }
+          for (const cb of this.listCbs) cb(sel)
+          return
+        }
+        if (type === OsEventTypeList.DOUBLE_CLICK_EVENT) {
+          for (const cb of this.listCbs) cb({ index: Number(list.currentSelectItemIndex) || 0, name: '', event: 'doubleTap' })
+          return
+        }
+        // SCROLL_TOP / SCROLL_BOTTOM from the list: the highlight stopped at the
+        // edge — nothing for the app to do.
+        if (type === OsEventTypeList.SCROLL_TOP_EVENT || type === OsEventTypeList.SCROLL_BOTTOM_EVENT) return
       }
       const input = classifyEvent(event)
       if (!input) return
@@ -624,6 +746,10 @@ export class RealGlasses implements Glasses {
     this.inputCbs.push(cb)
   }
 
+  onList(cb: (sel: ListSelection) => void) {
+    this.listCbs.push(cb)
+  }
+
   /**
    * The G2's own level from the Even app's device info (1.4.6). A null here is a
    * missing number, not a broken lens: the phone's battery still shows.
@@ -651,9 +777,13 @@ class PreviewGlasses implements Glasses {
   readonly isReal = false
   private audioCbs: ((pcm: Uint8Array) => void)[] = []
   private inputCbs: ((i: GlassesInput) => void)[] = []
+  private listCbs: ((sel: ListSelection) => void)[] = []
   private stopAudio: (() => void) | null = null
   private texts: Record<number, string> = {}
   private wired = false
+  /** Rows of the native list on the lens (menu layout) and the highlighted row. */
+  private rows: string[] = []
+  private rowIndex = 0
 
   async getItem(key: string) {
     try {
@@ -672,22 +802,95 @@ class PreviewGlasses implements Glasses {
   }
 
   async setPage(layout: LensLayout, texts: Record<number, string>) {
-    void layout
     this.texts = { ...texts }
+    // A rebuild is a new page for the firmware too: the list highlight starts
+    // on the first row again.
+    this.rowIndex = 0
+    this.rows = layout === 'menu' ? listItems(texts[LIST_ID] ?? '') : []
+    this.wire()
     const lens = document.getElementById('lens-preview')
-    if (lens && !this.wired) {
-      this.wired = true
-      lens.addEventListener('click', () => this.inputCbs.forEach((cb) => cb('tap')))
-      lens.addEventListener('dblclick', () => this.inputCbs.forEach((cb) => cb('doubleTap')))
-      // A mouse/trackpad wheel stands in for the temple (or R1 ring) swipe.
-      const allowScroll = createScrollGate()
-      lens.addEventListener('wheel', (e) => {
-        if (!e.deltaY || !allowScroll()) return
+    if (lens) lens.dataset.listIndex = '0'
+    return true
+  }
+
+  private wire() {
+    const lens = document.getElementById('lens-preview')
+    if (!lens || this.wired) return
+    this.wired = true
+    // A mouse/trackpad wheel stands in for the temple (or R1 ring) swipe: on a
+    // native list row it moves the highlight exactly like the firmware does on
+    // the glasses (no event goes to the app), elsewhere it walks the tabs (1.3.1).
+    const allowScroll = createScrollGate()
+    lens.addEventListener('click', (e) => {
+      if (this.rows.length) {
+        const row = (e.target as HTMLElement | null)?.closest?.('.lens-list-item') as HTMLElement | null
+        if (row) this.selectRow(Number(row.dataset.index ?? 0))
+        return
+      }
+      this.inputCbs.forEach((cb) => cb('tap'))
+    })
+    lens.addEventListener('dblclick', () => this.inputCbs.forEach((cb) => cb('doubleTap')))
+    lens.addEventListener(
+      'wheel',
+      (e) => {
+        if (!e.deltaY) return
+        if (this.rows.length) {
+          e.preventDefault()
+          this.moveRow(e.deltaY > 0 ? 1 : -1)
+          return
+        }
+        if (!allowScroll()) return
         const input: GlassesInput = e.deltaY > 0 ? 'scrollDown' : 'scrollUp'
         this.inputCbs.forEach((cb) => cb(input))
-      })
+      },
+      { passive: false },
+    )
+    // ▲ / ▼ / 톡 below the preview test the same gestures without a wheel.
+    document.getElementById('lens-up')?.addEventListener('click', () => this.stepRowOrScroll(-1))
+    document.getElementById('lens-down')?.addEventListener('click', () => this.stepRowOrScroll(1))
+    document.getElementById('lens-tap')?.addEventListener('click', () => this.tapPreview())
+  }
+
+  private paintRows() {
+    const lens = document.getElementById('lens-preview')
+    if (!lens) return
+    lens.dataset.listIndex = String(this.rowIndex)
+    lens.querySelectorAll<HTMLElement>('.lens-list-item').forEach((el) => {
+      el.classList.toggle('selected', Number(el.dataset.index ?? 0) === this.rowIndex)
+    })
+  }
+
+  /** Moves the list highlight the way the firmware does on a swipe. */
+  private moveRow(dir: -1 | 1) {
+    if (!this.rows.length) return
+    const next = Math.max(0, Math.min(this.rows.length - 1, this.rowIndex + dir))
+    if (next === this.rowIndex) return
+    this.rowIndex = next
+    this.paintRows()
+  }
+
+  /** A tap on the highlighted row: listEvent CLICK carrying its index. */
+  private selectRow(index: number) {
+    if (!this.rows.length) return
+    const i = Math.max(0, Math.min(this.rows.length - 1, Math.trunc(index) || 0))
+    this.rowIndex = i
+    this.paintRows()
+    const sel: ListSelection = { index: i, name: this.rows[i] ?? '', event: 'tap' }
+    if (this.listCbs.length) this.listCbs.forEach((cb) => cb(sel))
+    else this.inputCbs.forEach((cb) => cb('tap'))
+  }
+
+  private stepRowOrScroll(dir: -1 | 1) {
+    if (this.rows.length) {
+      this.moveRow(dir)
+      return
     }
-    return true
+    this.inputCbs.forEach((cb) => cb(dir < 0 ? 'scrollUp' : 'scrollDown'))
+  }
+
+  private tapPreview() {
+    if (this.rows.length) this.selectRow(this.rowIndex)
+    else this.inputCbs.forEach((cb) => cb('tap'))
   }
 
   async setText(id: number, text: string) {
@@ -717,6 +920,10 @@ class PreviewGlasses implements Glasses {
 
   onInput(cb: (i: GlassesInput) => void) {
     this.inputCbs.push(cb)
+  }
+
+  onList(cb: (sel: ListSelection) => void) {
+    this.listCbs.push(cb)
   }
 
   async exit() {

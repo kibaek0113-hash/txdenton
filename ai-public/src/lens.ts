@@ -221,15 +221,24 @@ export function clampLensText(text: string, maxChars = LENS_TEXT_MAX): string {
 }
 
 /**
+ * The most lines a `page` layout body should carry. The box fits nine lines, but
+ * a body taller than that is scrolled by the glasses firmware — and that drags
+ * the whole page along with the swipe. Detail screens (airport pages, lounge
+ * details, AI answers) stay within seven wrapped lines so nothing scrolls.
+ */
+export const LENS_PAGE_MAX_LINES = 7
+
+/**
  * The whole answer as one lens body: the headline, every short line, then the
- * spoken part, each pre-wrapped to the lens width. Sent as one piece into the
- * TextContainer so its content is taller than the container and Even G2 scrolls
- * it itself on a temple swipe (1.0.8).
+ * spoken part, each pre-wrapped to the lens width — kept within seven lines so
+ * the page fits the lens without the firmware scrolling it. The full answer
+ * stays on the phone.
  */
 export function buildFullLensText(
   doc: LensDoc,
   geo: Pick<LensGeometry, 'maxWidth' | 'measure'>,
   maxChars = LENS_TEXT_MAX,
+  maxLines = LENS_PAGE_MAX_LINES,
 ): string {
   const blocks: string[] = []
   const titleLines = doc.title ? wrap(doc.title, geo.maxWidth, geo.measure) : []
@@ -244,7 +253,16 @@ export function buildFullLensText(
       .flatMap((p) => wrap(p, geo.maxWidth, geo.measure))
     if (detailLines.length) blocks.push(detailLines.join('\n'))
   }
-  return clampLensText(blocks.join('\n\n'), maxChars)
+  let out = clampLensText(blocks.join('\n\n'), maxChars)
+  const lines = out.split('\n')
+  if (lines.length > maxLines) {
+    const kept = lines.slice(0, maxLines)
+    let tail = kept[maxLines - 1].trimEnd()
+    while (tail && geo.measure(`${tail}…`) > geo.maxWidth) tail = [...tail].slice(0, -1).join('').trimEnd()
+    kept[maxLines - 1] = `${tail}…`
+    out = kept.join('\n')
+  }
+  return out
 }
 
 /**

@@ -4,6 +4,7 @@ import { bodyGeometry } from '../src/glasses'
 import {
   EMPTY_LENS,
   HANG,
+  LENS_PAGE_MAX_LINES,
   LENS_TEXT_MAX,
   MAX_TITLE_LINES,
   bulletLines,
@@ -185,7 +186,7 @@ describe('buildFullLensText (1.0.8)', () => {
     expect(text.indexOf('· 약국에서')).toBeLessThan(text.indexOf('편의점은 조금'))
   })
 
-  it('keeps a long answer whole long enough to overflow the lens', () => {
+  it('keeps a long answer within seven lens lines so the firmware never scrolls it', () => {
     const doc = buildAnswerDoc({
       headline: '오늘 할 일',
       lines: Array.from({ length: 14 }, (_, i) => `${i + 1}번째 할 일이에요`),
@@ -193,18 +194,21 @@ describe('buildFullLensText (1.0.8)', () => {
     })
     const text = buildFullLensText(doc, real())
     const lines = text.split('\n')
-    // More lines than the nine the container shows at once: the firmware has
-    // something to scroll instead of a page that already fits.
-    expect(lines.length).toBeGreaterThan(9)
-    expect(text).toContain('· 14번째 할 일이에요')
+    // 7줄 안: 상자가 9줄이라 펌웨어가 스크롤하지 않고, 페이지가 따라 밀리지 않는다.
+    expect(LENS_PAGE_MAX_LINES).toBe(7)
+    expect(lines.length).toBeLessThanOrEqual(7)
+    expect(text).toContain('· 1번째 할 일이에요')
+    expect(text).not.toContain('· 14번째 할 일이에요')
+    expect(text.endsWith('…')).toBe(true)
   })
 
-  it('does not cut a long line at three lens lines like a page does', () => {
+  it('wraps a long line past three lens lines, still within the seven-line page', () => {
     const long = '가'.repeat(200) + ' 끝'
     expect(bulletLines(long, real()).length).toBeLessThanOrEqual(3)
     const text = buildFullLensText({ title: '', lines: [long] }, real())
-    expect(text).toContain('끝')
-    expect(text.split('\n').length).toBeGreaterThan(3)
+    const lines = text.split('\n')
+    expect(lines.length).toBeGreaterThan(3)
+    expect(lines.length).toBeLessThanOrEqual(7)
   })
 
   it('stays under 950 characters, keeping whole lines and marking the cut', () => {

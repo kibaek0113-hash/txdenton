@@ -136,7 +136,7 @@
           <button id="ask-btn" class="ghost" type="submit">보내기</button>
         </form>
         <p id="ask-note" class="note">
-          안경 다리 한 번 톡: 고르기·말하기 · 위아래 쓸기: ▶ 메뉴 이동·스크롤 · 두 번 톡: 한 단계 위로(홈에선 앱 종료)·답 접기.
+          안경 다리 한 번 톡: 메뉴 열기·말하기 · 위아래 쓸기: 메뉴 고르기 · 두 번 톡: 한 단계 위로(홈에선 앱 종료)·답 접기.
         </p>
       </section>
 
@@ -358,7 +358,7 @@
         <div id="ft-chips" class="ft-chips"></div>
         <div id="ft-current" class="ft-current"></div>
         <p id="ft-lens-hint" class="note">
-          안경에서는 입국 혼잡도·대기·날씨·환율을 4페이지로 보여 줘요. 톡/쓸기: 다음 페이지 · 두 번 톡: 메뉴로.
+          안경에서는 입국 혼잡도·대기·날씨·환율을 4페이지로 보여 줘요. 톡: 다음 페이지 · 두 번 톡: 메뉴로.
         </p>
       </section>
       <section class="card ft-web">
@@ -769,12 +769,16 @@
 
     <details id="lens-box" class="card">
       <summary>렌즈 미리보기</summary>
-      <div id="lens-preview" title="클릭: 안경 다리 탭(또 묻기) · 더블클릭: 두 번 탭(답 접기·다시 펼치기) · 휠: 스크롤"></div>
+      <div id="lens-preview" title="클릭: 항목 선택·들어가기(안경 다리 톡) · 더블클릭: 두 번 톡(뒤로·답 접기) · 휠: 위아래 고르기"></div>
+      <div class="lens-controls">
+        <button id="lens-up" type="button" aria-label="위로 고르기">▲ 위</button>
+        <button id="lens-down" type="button" aria-label="아래로 고르기">▼ 아래</button>
+        <button id="lens-tap" type="button" aria-label="선택 실행">톡</button>
+      </div>
       <small>
-        이 칸은 안경 화면(<b>576×288</b>)을 그대로 줄여 그려요. 그래서 좌우 2칸·슬림 3줄이 안경에서 어디에 뜨는지,
-        시야를 얼마나 가리는지 여기서 보이는 그대로예요. 답은 화면보다 길면 안경테를 위아래로 쓸어 스크롤하고(1.0.8),
-        답이 뜬 뒤 정해 둔 시간(기본 30초)이 지나면 안경 화면이 비워져요. 안경 다리를 두 번 톡 하면 답은 접히고(다시 두 번:
-        다시 보기), 대기 화면에서는 대쉬보드가 접히거나 펼쳐져요(1.1.1).
+        이 칸은 안경 화면(<b>576×288</b>)을 그대로 줄여 그려요. 메뉴는 안경의 네이티브 리스트라 위·아래로 쓸면 선택이 바로바로 움직이고,
+        한 번 톡으로 들어가기·길안내, 두 번 톡으로 뒤로 가기예요. 아래 ▲▼ 버튼·휠로 선택을 옮기고, 미리보기의 항목이나 톡 버튼을 눌러 실행해 볼 수 있어요.
+        답은 화면에 꽉 차게 7줄 안으로 정리되고, 정해 둔 시간(기본 30초)이 지나면 안경 화면이 비워져요.
       </small>
     </details>
 

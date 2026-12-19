@@ -54,7 +54,7 @@ vi.mock('../src/glasses', async () => {
       bridge.layout = layout
       bridge.texts = texts
       bridge.status = texts[1] ?? ''
-      bridge.body = texts[2] ?? ''
+      bridge.body = texts[2] ?? texts[5] ?? ''
       bridge.left = texts[3] ?? ''
       bridge.right = texts[4] ?? ''
       bridge.pages++

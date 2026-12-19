@@ -2,7 +2,7 @@
   "package_id": "com.fasttrackradar.evenaipublic",
   "edition": "202601",
   "name": "Even AI × FastTrack",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [

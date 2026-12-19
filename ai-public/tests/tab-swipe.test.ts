@@ -29,6 +29,7 @@ const bridge = vi.hoisted(() => ({
   exits: 0,
   audioCbs: [] as ((pcm: Uint8Array) => void)[],
   inputCbs: [] as ((i: GlassesInput) => void)[],
+  listCbs: [] as ((sel: { index: number; name: string; event: 'tap' | 'doubleTap' }) => void)[],
 }))
 
 vi.mock('../src/glasses', async () => {
@@ -53,7 +54,7 @@ vi.mock('../src/glasses', async () => {
       bridge.layout = layout
       bridge.texts = texts
       bridge.status = texts[1] ?? ''
-      bridge.body = texts[2] ?? ''
+      bridge.body = texts[2] ?? texts[5] ?? ''
       bridge.history.push(bridge.body)
       bridge.pages++
       bridge.bodyWrites++
@@ -79,6 +80,9 @@ vi.mock('../src/glasses', async () => {
     },
     onInput(cb: (i: GlassesInput) => void) {
       bridge.inputCbs.push(cb)
+    },
+    onList(cb: (sel: { index: number; name: string; event: 'tap' | 'doubleTap' }) => void) {
+      bridge.listCbs.push(cb)
     },
     async exit() {
       bridge.exits++
@@ -175,6 +179,8 @@ const doubleTap = () => bridge.inputCbs.forEach((cb) => cb('doubleTap'))
 /** A temple swipe: `scrollDown` is the next tab, `scrollUp` the previous one. */
 const swipeDown = () => bridge.inputCbs.forEach((cb) => cb('scrollDown'))
 const swipeUp = () => bridge.inputCbs.forEach((cb) => cb('scrollUp'))
+/** A tap on the native list row the firmware highlight is on (listEvent CLICK). */
+const listTap = (index: number) => bridge.listCbs.forEach((cb) => cb({ index, name: '', event: 'tap' }))
 const tab = (mode: string) => document.querySelector<HTMLButtonElement>(`#mode-tabs .tab[data-mode="${mode}"]`)
 const selected = (mode: string) => tab(mode)?.getAttribute('aria-selected') === 'true'
 const bodyLines = () => bridge.body.split('\n').length
@@ -200,6 +206,7 @@ async function boot(settings: Record<string, unknown> = {}): Promise<void> {
   bridge.exits = 0
   bridge.audioCbs = []
   bridge.inputCbs = []
+  bridge.listCbs = []
   calls.length = 0
   room.armed = false
   localStorage.clear()
@@ -219,93 +226,79 @@ async function boot(settings: Record<string, unknown> = {}): Promise<void> {
   await until(() => bridge.pages >= 1, 'the first page')
 }
 
-describe('▶ cursor menu on the glasses (public build)', () => {
+describe('▶ native list menu on the glasses (public build)', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn(fakeFetch))
   })
 
-  it('opens on the five-item ▶ home menu with the current airport', async () => {
+  it('opens on the five-row native home list with the current airport', async () => {
     await boot()
-    expect(bridge.body).toContain('▶ 1. AI 비서 (말로 묻기 · 공항 변경)')
+    expect(bridge.layout).toBe('menu')
+    expect(bridge.body).toContain('1. AI 비서 (말로 묻기 · 공항 변경)')
     expect(bridge.body).toContain('2. 내 공항 (혼잡도·환율·날씨)')
     expect(bridge.body).toContain('3. 라운지 · 흡연실 · 길안내')
     expect(bridge.body).toContain('4. 근처 맛집 · 길찾기')
     expect(bridge.body).toContain('5. 실시간 뉴스 · 통역')
-    expect(bridge.body).toContain('[내 공항] 인천공항 ICN')
-    expect(bridge.body).toContain('쓸기: 메뉴 · 톡: 들어가기 · 두 번 톡: 종료')
-    expect(bridge.status).toContain('▶ 1. AI 비서')
-    // The body is taller than the box (padForSwipe) so a swipe reaches the app.
-    const lines = bridge.body.split('\n')
-    expect(lines.length).toBeGreaterThan(9)
-    expect(lines.slice(9).join('').trim()).toBe('·')
+    expect(bridge.status).toContain('[비서] 공항 뉴스 통역 사진 소리')
+    expect(bridge.status).toContain('내 공항 · 인천공항 ICN')
+    // A native list (ListContainerProperty): five rows, no text padding to make
+    // a swipe reach the app — the firmware owns the highlight and its scroll.
+    expect(bridge.body.split('\n').filter(Boolean)).toHaveLength(5)
   })
 
-  it('swipe moves the ▶ cursor and a tap opens 내 공항', async () => {
+  it('opens 내 공항 from the row a native list tap names', async () => {
     await boot()
-    swipeDown()
-    await until(() => bridge.body.includes('▶ 2. 내 공항'), 'the cursor on My Airport')
-    expect(bridge.status).toContain('▶ 2. 내 공항')
     expect(selected('assistant')).toBe(true)
-    tap()
+    // listEvent CLICK + currentSelectItemIndex 1 → 2. 내 공항
+    listTap(1)
     await until(() => selected('airport'), 'the airport tab')
     await until(() => bridge.status.includes('[공항]'), 'the airport bracket')
     await until(() => bridge.body.includes('인천공항 ICN [1/4]'), 'the airport page')
-    // Two taps go back up to the menu (the cursor rests on item 2).
+    // Two taps go back up to the home menu (the rebuilt list starts on row 1).
     doubleTap()
     await until(() => selected('assistant'), 'back on the home menu')
-    await until(() => bridge.body.includes('▶ 2. 내 공항'), 'the cursor back on item 2')
+    await until(() => bridge.layout === 'menu' && bridge.body.includes('1. AI 비서'), 'the home list again')
   })
 
   it('opens 라운지 · 흡연실 · 길안내 with walking locations and transit', async () => {
     await boot()
-    swipeDown()
-    swipeDown()
-    await until(() => bridge.body.includes('▶ 3. 라운지 · 흡연실 · 길안내'), 'item 3')
-    tap()
-    await until(() => bridge.body.includes('▶ 라운지 위치'), 'the facilities submenu')
+    listTap(2) // 3. 라운지 · 흡연실 · 길안내
+    await until(() => bridge.layout === 'menu' && bridge.body.includes('라운지 위치'), 'the facilities list')
     expect(bridge.body).toContain('흡연실 위치')
     expect(bridge.body).toContain('공항→시내 교통')
     expect(bridge.body).toContain('구글맵 열기')
 
-    // 톡 → 라운지 위치: terminal, floor and gate of the first lounge.
-    tap()
-    await until(() => bridge.body.includes('라운지 위치 · 인천공항 ICN'), 'the lounge detail')
+    // 톡 → 라운지 위치 (row 1): terminal, floor and gate of the first lounge.
+    listTap(0)
+    await until(() => bridge.layout === 'page' && bridge.body.includes('라운지 위치 · 인천공항 ICN'), 'the lounge detail')
     expect(bridge.body).toContain('톡: 다음 라운지 · 두 번 톡: 뒤로')
+    // The detail page stays within seven lines: nothing for the firmware to scroll.
+    expect(bridge.body.split('\n').length).toBeLessThanOrEqual(7)
 
-    // 두 번 톡 → back to the facilities submenu, cursor on 라운지 위치.
+    // 두 번 톡 → back to the facilities submenu (list rebuilt from row 1).
     doubleTap()
-    await until(() => bridge.body.includes('▶ 라운지 위치'), 'back to facilities')
-    swipeDown()
-    await until(() => bridge.body.includes('▶ 흡연실 위치'), 'smoking item')
-    tap()
+    await until(() => bridge.layout === 'menu' && bridge.body.includes('라운지 위치'), 'back to facilities')
+    listTap(1) // 2. 흡연실 위치
     await until(() => bridge.body.includes('흡연실 위치 · 인천공항 ICN'), 'the smoking detail')
     expect(bridge.body).toContain('국제선')
+    expect(bridge.body.split('\n').length).toBeLessThanOrEqual(7)
     // 한 번 톡 → back to the facilities submenu.
     tap()
-    await until(() => bridge.body.includes('▶ 흡연실 위치'), 'back to facilities after smoking')
-    swipeDown()
-    await until(() => bridge.body.includes('▶ 공항→시내 교통'), 'transit item')
-    tap()
+    await until(() => bridge.layout === 'menu' && bridge.body.includes('라운지 위치'), 'back to facilities after smoking')
+    listTap(2) // 3. 공항→시내 교통
     await until(() => bridge.body.includes('공항→시내 교통 · 인천공항 ICN'), 'the transit detail')
     doubleTap()
-    await until(() => bridge.body.includes('▶ 공항→시내 교통'), 'facilities from transit')
+    await until(() => bridge.layout === 'menu' && bridge.body.includes('라운지 위치'), 'facilities from transit')
     doubleTap()
-    await until(() => bridge.body.includes('▶ 3. 라운지 · 흡연실 · 길안내'), 'home from facilities')
+    await until(() => bridge.layout === 'menu' && bridge.body.includes('3. 라운지 · 흡연실 · 길안내'), 'home from facilities')
   })
 
   it('opens Google Maps walking directions from 구글맵 열기', async () => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null)
     await boot()
-    swipeDown()
-    swipeDown()
-    await until(() => bridge.body.includes('▶ 3.'), 'item 3')
-    tap()
-    await until(() => bridge.body.includes('▶ 라운지 위치'), 'facilities')
-    swipeDown()
-    swipeDown()
-    swipeDown()
-    await until(() => bridge.body.includes('▶ 구글맵 열기'), 'the maps item')
-    tap()
+    listTap(2)
+    await until(() => bridge.layout === 'menu' && bridge.body.includes('라운지 위치'), 'facilities')
+    listTap(3) // 4. 구글맵 열기
     await until(() => bridge.body.includes('폰에서 구글맵 길안내를 열었어요'), 'the maps notice')
     expect(open).toHaveBeenCalled()
     const url = String(open.mock.calls.at(-1)?.[0] ?? '')
@@ -314,36 +307,33 @@ describe('▶ cursor menu on the glasses (public build)', () => {
     open.mockRestore()
   })
 
-  it('shows nearby food and opens walking directions on a tap', async () => {
+  it('shows nearby food in Korean and opens walking directions on a tap', async () => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null)
     await boot()
-    swipeDown()
-    swipeDown()
-    swipeDown()
-    await until(() => bridge.body.includes('▶ 4. 근처 맛집 · 길찾기'), 'item 4')
-    tap()
-    await until(() => bridge.body.includes('▶ 1. Sinpo International Market'), 'the food list')
-    expect(bridge.body).toContain('근처 맛집 · 서울')
-    tap()
+    listTap(3) // 4. 근처 맛집 · 길찾기
+    await until(() => bridge.layout === 'menu' && bridge.body.includes('신포국제시장'), 'the Korean food list')
+    expect(bridge.status).toContain('근처 맛집 · 서울(인천)')
+    expect(bridge.body).toContain('1. 신포국제시장 · 월미만두 · 단팥죽 · 인천')
+    expect(bridge.body).toContain('2. 광장시장 · 빈대떡 · 김밥 · 서울 종로')
+    expect(bridge.body).not.toContain('Sinpo')
+    listTap(0) // 1. 신포국제시장
     await until(() => bridge.body.includes('도보 길안내를 열었어요'), 'the directions notice')
     const url = String(open.mock.calls.at(-1)?.[0] ?? '')
     expect(url).toContain('google.com/maps/dir/')
-    expect(url).toContain('Sinpo')
+    expect(url).toContain('Sinpo') // Google Maps gets the local name
     expect(url).toContain('travelmode=walking')
     open.mockRestore()
-    // Two taps go back to the home menu, cursor on item 4.
+    // Two taps go back to the home menu (the list starts on row 1).
     doubleTap()
-    await until(() => bridge.body.includes('▶ 4. 근처 맛집 · 길찾기'), 'home menu')
+    await until(() => bridge.layout === 'menu' && bridge.body.includes('4. 근처 맛집 · 길찾기'), 'home menu')
   })
 
-  it('opens 실시간 뉴스 from item 5', async () => {
+  it('opens 실시간 뉴스 from row 5', async () => {
     await boot()
-    for (let i = 0; i < 4; i++) swipeDown()
-    await until(() => bridge.body.includes('▶ 5. 실시간 뉴스 · 통역'), 'item 5')
-    tap()
-    await until(() => bridge.body.includes('▶ 실시간 뉴스'), 'the news/trans submenu')
-    expect(bridge.body).toContain('통역 시작')
-    tap()
+    listTap(4) // 5. 실시간 뉴스 · 통역
+    await until(() => bridge.layout === 'menu' && bridge.body.includes('통역 시작'), 'the news/trans list')
+    expect(bridge.body).toContain('실시간 뉴스')
+    listTap(0) // 1. 실시간 뉴스
     await until(() => selected('news'), 'the news tab')
     await until(() => bridge.body.includes('1. 삼성전자'), 'the headlines')
     // Two taps from the news view come back home to the ▶ menu.
@@ -352,18 +342,22 @@ describe('▶ cursor menu on the glasses (public build)', () => {
     await until(() => bridge.body.includes('1. AI 비서'), 'the home menu')
   })
 
-  it('opens 🌐 통역 from item 5, and says which key is missing rather than listening', async () => {
+  it('opens 🌐 통역 from row 5, and says which key is missing rather than listening', async () => {
     await boot({ groqKey: '', geminiKey: '' })
-    for (let i = 0; i < 4; i++) swipeDown()
-    await until(() => bridge.body.includes('▶ 5.'), 'item 5')
-    tap()
-    await until(() => bridge.body.includes('▶ 실시간 뉴스'), 'submenu')
-    swipeDown()
-    await until(() => bridge.body.includes('▶ 통역 시작'), 'trans item')
-    tap()
+    listTap(4)
+    await until(() => bridge.layout === 'menu' && bridge.body.includes('통역 시작'), 'submenu')
+    listTap(1) // 2. 통역 시작
     await until(() => selected('trans'), 'the trans tab')
     await until(() => bridge.body.includes('통역에 쓸 키가 없어요'), 'the missing key')
     expect(bridge.micStarts).toBe(0)
+  })
+
+  it('still honours the wearer’s tap gesture when the tap lands on the native list', async () => {
+    await boot({ tap: 'modes' })
+    expect(bridge.layout).toBe('menu')
+    // tap: 다음 탭 — a list tap cycles tabs instead of opening row 1.
+    listTap(0)
+    await until(() => selected('airport'), 'the airport tab by the tap gesture')
   })
 
   it('closes the glasses page on a double tap at the home menu (shutDownPageContainer)', async () => {

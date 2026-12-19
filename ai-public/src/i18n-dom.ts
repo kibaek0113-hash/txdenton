@@ -28,8 +28,11 @@ export const EN_ATTR: Record<string, string> = {
   '뉴스 분류': 'News categories',
   'Deepgram 키 (console.deepgram.com)': 'Deepgram key (console.deepgram.com)',
   '비우면 알림 토큰을 써요': 'Empty uses the notify token',
-  '클릭: 안경 다리 탭(또 묻기) · 더블클릭: 두 번 탭(답 접기·다시 펼치기) · 휠: 스크롤':
-    'Click: temple tap (ask again) · Double-click: double tap (fold / reopen) · Wheel: scroll',
+  '클릭: 항목 선택·들어가기(안경 다리 톡) · 더블클릭: 두 번 톡(뒤로·답 접기) · 휠: 위아래 고르기':
+    'Click: pick a row / open it (temple tap) · Double-click: double tap (back / fold answer) · Wheel: move up and down',
+  '위로 고르기': 'Move the highlight up',
+  '아래로 고르기': 'Move the highlight down',
+  '선택 실행': 'Run the highlighted row',
   'AIza… (aistudio.google.com/apikey)': 'AIza… (aistudio.google.com/apikey)',
   'gsk_… (console.groq.com/keys)': 'gsk_… (console.groq.com/keys)',
   'https://trigger.macrodroid.com/…': 'https://trigger.macrodroid.com/…',

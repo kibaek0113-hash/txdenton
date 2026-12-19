@@ -45,7 +45,7 @@ vi.mock('../src/glasses', async () => {
       bridge.layout = layout
       bridge.texts = texts
       bridge.status = texts[1] ?? ''
-      bridge.body = texts[2] ?? ''
+      bridge.body = texts[2] ?? texts[5] ?? ''
       bridge.left = texts[3] ?? ''
       bridge.right = texts[4] ?? ''
       bridge.pages++
@@ -347,7 +347,7 @@ describe('the app end to end', () => {
     )
     expect(phase()).toBe('idle')
     // The lens opens on the ▶ home menu; the restored answer stays on the phone.
-    await until(() => (bridge.body ?? '').includes('▶ 1. AI 비서'), 'the home menu on the lens')
+    await until(() => (bridge.body ?? '').includes('1. AI 비서'), 'the home menu on the lens')
     expect(bridge.status).toContain('[AI]'.length ? '[비서]' : '[비서]')
     expect(document.querySelector('#answer-title')?.textContent).toBe('다낭은 지금 선선해요')
 

@@ -11,6 +11,7 @@ import {
   bodyGeometry,
   boxGeometry,
   lensContainers,
+  type LensContainer,
   type LensLayout,
 } from './glasses'
 import {
@@ -954,13 +955,17 @@ function flash(sel: string, text: string): void {
 }
 
 /** Draws the current page in the preview box (browser/mirror view). */
-export function previewLens(layout: LensLayout, texts: Record<number, string>): void {
+export function previewLens(layout: LensLayout, texts: Record<number, string>, cursor?: number): void {
   const canvas = lensCanvas()
   if (!canvas) return
   const lens = canvas.parentElement as HTMLElement
   lens.dataset.layout = layout
+  const selected = cursor ?? Number(lens.dataset.listIndex ?? 0)
   canvas.replaceChildren(
     ...lensContainers(layout).map((box) => {
+      // The native list (`menu` layout): one row per item, the focused row
+      // highlighted the way the firmware draws its selection border.
+      if (box.kind === 'list') return previewListBox(box, texts[box.id] ?? '', selected)
       const el = document.createElement('div')
       el.className = 'lens-box'
       el.dataset.id = String(box.id)
@@ -979,6 +984,30 @@ export function previewLens(layout: LensLayout, texts: Record<number, string>): 
       return el
     }),
   )
+}
+
+/** One ListContainerProperty drawn in the preview: rows + highlighted row. */
+function previewListBox(box: LensContainer, text: string, selected: number): HTMLElement {
+  const el = document.createElement('div')
+  el.className = 'lens-box lens-list'
+  el.dataset.id = String(box.id)
+  el.style.left = `${box.x}px`
+  el.style.top = `${box.y}px`
+  el.style.width = `${box.width}px`
+  el.style.height = `${box.height}px`
+  el.style.padding = `${box.padding}px`
+  const rows = String(text ?? '')
+    .split('\n')
+    .map((row) => row.trim())
+    .filter(Boolean)
+  rows.forEach((row, i) => {
+    const item = document.createElement('div')
+    item.className = `lens-list-item${i === selected ? ' selected' : ''}`
+    item.dataset.index = String(i)
+    item.textContent = row
+    el.append(item)
+  })
+  return el
 }
 
 /**

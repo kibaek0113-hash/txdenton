@@ -561,6 +561,37 @@ describe('phone screen', () => {
     expect(box.textContent).toBe('')
     expect(box.classList.contains('bordered')).toBe(false)
   })
+
+  it('draws the native list of the menu layout with the focused row highlighted', () => {
+    mount()
+    previewLens('menu', {
+      1: '[비서] 공항 뉴스 통역 사진 소리 · 내 공항 · 인천공항 ICN',
+      5: '1. AI 비서 (말로 묻기 · 공항 변경)\n2. 내 공항 (혼잡도·환율·날씨)\n3. 라운지 · 흡연실 · 길안내\n4. 근처 맛집 · 길찾기\n5. 실시간 뉴스 · 통역',
+    })
+    const lens = document.getElementById('lens-preview')!
+    expect(lens.dataset.layout).toBe('menu')
+    const boxes = [...lens.querySelectorAll<HTMLElement>('.lens-box')]
+    expect(boxes).toHaveLength(2)
+    // The status line stays on top; the list fills the rest of the lens.
+    expect(boxes[0].dataset.id).toBe('1')
+    expect(boxes[0].style.height).toBe('34px')
+    expect(boxes[1].classList.contains('lens-list')).toBe(true)
+    expect([boxes[1].style.top, boxes[1].style.height]).toEqual(['34px', '254px'])
+    const rows = [...boxes[1].querySelectorAll<HTMLElement>('.lens-list-item')]
+    expect(rows.map((r) => r.textContent)).toEqual([
+      '1. AI 비서 (말로 묻기 · 공항 변경)',
+      '2. 내 공항 (혼잡도·환율·날씨)',
+      '3. 라운지 · 흡연실 · 길안내',
+      '4. 근처 맛집 · 길찾기',
+      '5. 실시간 뉴스 · 통역',
+    ])
+    expect(rows.filter((r) => r.classList.contains('selected')).map((r) => r.dataset.index)).toEqual(['0'])
+
+    // An explicit cursor (or the preview's own highlight) moves the selection.
+    previewLens('menu', { 1: '상태', 5: 'a\nb\nc' }, 1)
+    const rows2 = [...lens.querySelectorAll<HTMLElement>('.lens-list-item')]
+    expect(rows2.filter((r) => r.classList.contains('selected')).map((r) => r.dataset.index)).toEqual(['1'])
+  })
 })
 
 // 1.2.4: the phone page is long (the lens preview, the whole settings form), so

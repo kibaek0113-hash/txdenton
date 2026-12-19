@@ -50,7 +50,7 @@ vi.mock('../src/glasses', async () => {
       bridge.layout = layout
       bridge.texts = texts
       bridge.status = texts[1] ?? ''
-      bridge.body = texts[2] ?? ''
+      bridge.body = texts[2] ?? texts[5] ?? ''
       bridge.left = texts[3] ?? ''
       bridge.right = texts[4] ?? ''
       bridge.pages++
@@ -396,7 +396,8 @@ describe('the idle dashboard on the lens', () => {
   it('keeps the lens blank when the wearer turns the dashboard off, and brings it back', async () => {
     await boot({ dashMode: 'off', dashStocks: STOCK_LIST })
     await waitFor(() => bridge.body.includes('AI 비서'), 'the home menu')
-    expect(bridge.layout).toBe('page')
+    // The public build's home is the native list menu (menu layout, 2026-12-19).
+    expect(bridge.layout).toBe('menu')
     expect(net.quoteUrls).toHaveLength(0)
 
     const mode = document.querySelector<HTMLSelectElement>('#set-dash-mode')!

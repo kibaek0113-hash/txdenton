@@ -1,5 +1,6 @@
 // 🌐 한국어 / English — the public build's two languages.
 import { afterEach, describe, expect, it } from 'vitest'
+import { getTextWidth } from '@evenrealities/pretext'
 import { detectLang, getLang, initLang, L, setLang, toggleLang } from '../src/i18n'
 import { translateString } from '../src/i18n-dom'
 import { MODES, modeBar, modeFromCommand, modeInfo } from '../src/modes'
@@ -13,16 +14,26 @@ import { getAirport } from '../src/ft/airports'
 import { AIRPORT_LIST } from '../src/ft/airports'
 import {
   facilitiesBody,
+  facilitiesStatus,
+  facilityList,
   foodBody,
+  foodList,
   foodMapsUrl,
   foodSpots,
+  foodStatus,
   homeBody,
   homeItems,
+  homeList,
+  homeStatus,
+  newsTransList,
+  newsTransStatus,
   stepCursor,
   airportMapsUrl,
   loungeBody,
 } from '../src/menu'
 import { getGuide } from '../src/ft/guide'
+import { DINING } from '../src/ft/diningData'
+import { DINING_KO } from '../src/ft/diningDataKo'
 
 afterEach(() => setLang('ko'))
 
@@ -104,12 +115,12 @@ describe('✈️ FastTrack airport lens pages', () => {
   it('shows a loading page, then the summary in Korean and English', () => {
     expect(airportLensBody(state())).toContain('다낭공항 DAD [1/4]')
     expect(airportLensBody(state())).toContain('fasttrackradar.com/airport/DAD')
-    expect(airportLensBody(state())).toContain('톡/쓸기: 다음')
+    expect(airportLensBody(state())).toContain('톡: 다음')
     setLang('en')
     const en = airportLensBody(state())
     expect(en).toContain('Da Nang Airport DAD [1/4]')
     expect(en).toContain('fasttrackradar.com/airport/DAD')
-    expect(en).toContain('Tap/swipe: next')
+    expect(en).toContain('Tap: next')
     expect(airportLensStatus(state({ status: 'ready' }))).toContain('DAD')
   })
 
@@ -117,18 +128,25 @@ describe('✈️ FastTrack airport lens pages', () => {
     const ko = airportLensBody(state({ page: 4, status: 'ready' }))
     expect(ko).toContain('입국신고')
     expect(ko).toContain('prearrival.immigration.gov.vn')
+    // The consular number stays whole (영사 +82-2-3210-0404).
+    expect(ko).toContain('영사 +82-2-3210-0404')
     setLang('en')
     const en = airportLensBody(state({ page: 4, status: 'ready' }))
     expect(en).toContain('FREE arrival card')
-    expect(en).toContain('Consular helpline')
+    expect(en).toContain('Consular +82-2-3210-0404')
     expect(en).not.toMatch(/[가-힣]{2,}/)
   })
 
-  it('never exceeds the lens width (≤ 9 lines of 6–8)', () => {
+  it('fits every detail page in at most 7 wrapped lines, inside the lens width', () => {
     for (const page of [1, 2, 3, 4]) {
-      const lines = airportLensBody(state({ page, status: 'ready' })).split('\n')
-      expect(lines.length).toBeLessThanOrEqual(10)
+      for (const lang of ['ko', 'en'] as const) {
+        setLang(lang)
+        const lines = airportLensBody(state({ page, status: 'ready' })).split('\n')
+        expect(lines.length).toBeLessThanOrEqual(7)
+        for (const line of lines) expect(getTextWidth(line)).toBeLessThanOrEqual(552)
+      }
     }
+    setLang('ko')
   })
 })
 
@@ -164,13 +182,102 @@ describe('▶ cursor menu (public build)', () => {
   it('lists nearby food from FastTrack Radar and builds walking directions', () => {
     const spots = foodSpots('DAD')
     expect(spots.length).toBeGreaterThan(0)
-    expect(foodBody(0, 'DAD', getAirport('DAD'))).toContain('▶ 1. ' + spots[0].n)
+    // Korean mode: the Korean dining names/menus/areas (2026-12-19).
+    expect(foodBody(0, 'DAD', getAirport('DAD'))).toContain('▶ 1. 마담 란 · 반쎄오 · 까오러우 · 한강')
+    expect(foodList('ICN', getAirport('ICN'))).toEqual([
+      '1. 신포국제시장 · 월미만두 · 단팥죽 · 인천',
+      '2. 광장시장 · 빈대떡 · 김밥 · 서울 종로',
+      '3. 명동교자 · 칼국수 · 만두 · 서울 명동',
+    ])
     setLang('en')
+    expect(foodBody(0, 'DAD', getAirport('DAD'))).toContain('▶ 1. ' + spots[0].n)
+    expect(foodList('ICN', getAirport('ICN'))[0]).toContain('1. Sinpo International Market · Wolmi dumplings')
+    expect(foodList('ICN', getAirport('ICN'))[0].endsWith('…')).toBe(true)
     expect(foodBody(0, 'DAD', getAirport('DAD'))).toContain('Nearby food')
     const url = foodMapsUrl(spots[0], 'DAD', getAirport('DAD'))
     expect(url).toContain('google.com/maps/dir/')
     expect(url).toContain('travelmode=walking')
     expect(decodeURIComponent(url)).toContain('Da Nang')
     expect(airportMapsUrl(getAirport('DAD'))).toContain('travelmode=walking')
+  })
+})
+
+describe('native list menu (menu layout)', () => {
+  it('builds the home, facilities, food and news rows for the firmware list', () => {
+    expect(homeList()).toEqual([
+      '1. AI 비서 (말로 묻기 · 공항 변경)',
+      '2. 내 공항 (혼잡도·환율·날씨)',
+      '3. 라운지 · 흡연실 · 길안내',
+      '4. 근처 맛집 · 길찾기',
+      '5. 실시간 뉴스 · 통역',
+    ])
+    expect(facilityList()).toEqual(['라운지 위치', '흡연실 위치', '공항→시내 교통', '구글맵 열기'])
+    expect(newsTransList()).toEqual(['실시간 뉴스', '통역 시작'])
+    expect(foodList('ICN', getAirport('ICN'))).toHaveLength(3)
+    // Status lines carry the airport, without a second bracket pair (the tab bar owns it).
+    expect(homeStatus('인천공항 ICN')).toBe('내 공항 · 인천공항 ICN')
+    expect(facilitiesStatus('인천공항 ICN')).toBe('공항 · 인천공항 ICN')
+    expect(foodStatus('ICN', getAirport('ICN'))).toBe('근처 맛집 · 서울(인천)')
+    expect(newsTransStatus()).toBe('실시간 뉴스 · 통역')
+    for (const line of [...homeList(), ...facilityList(), ...newsTransList(), ...foodList('ICN', getAirport('ICN'))]) {
+      expect(getTextWidth(line)).toBeLessThanOrEqual(552)
+      expect([...line].length).toBeLessThanOrEqual(64)
+    }
+  })
+
+  it('switches the rows to English with the language', () => {
+    setLang('en')
+    expect(homeList()[0]).toBe('1. AI Assistant (voice · change airport)')
+    expect(facilityList()).toEqual(['Lounge locations', 'Smoking rooms', 'Airport → city transport', 'Open Google Maps'])
+    expect(newsTransList()).toEqual(['Live news', 'Start translation'])
+    expect(homeStatus('Seoul Incheon ICN')).toBe('My airport · Seoul Incheon ICN')
+    expect(facilitiesStatus('Seoul Incheon ICN')).toBe('Airport · Seoul Incheon ICN')
+    expect(foodStatus('ICN', getAirport('ICN'))).toBe('Nearby food · Seoul Incheon')
+  })
+})
+
+describe('Korean dining names (2026-12-19)', () => {
+  it('has a Korean name, dish and area for every airport and every spot', () => {
+    const codes = Object.keys(DINING)
+    expect(codes.length).toBeGreaterThanOrEqual(104)
+    expect(Object.keys(DINING_KO).sort()).toEqual(codes.slice().sort())
+    for (const code of codes) {
+      const en = DINING[code]
+      const ko = DINING_KO[code]
+      expect(ko.q.trim()).toBeTruthy()
+      expect(ko.spots).toHaveLength(en.spots.length)
+      ko.spots.forEach((s, i) => {
+        expect(s.n.trim(), `${code} ${i} name`).toBeTruthy()
+        expect(s.d.trim(), `${code} ${i} dish`).toBeTruthy()
+        expect(s.a.trim(), `${code} ${i} area`).toBeTruthy()
+        // Korean rows actually read as Korean.
+        expect(/[가-힣]/.test(s.n + s.d + s.a), `${code} ${i}`).toBe(true)
+      })
+    }
+  })
+
+  it('shows Korean in ko mode and English in en mode, spot for spot', () => {
+    const codes = Object.keys(DINING)
+    for (const code of codes) {
+      const ap = getAirport(code)
+      const ko = foodList(code, ap)
+      const enSpots = DINING[code].spots
+      expect(ko).toHaveLength(enSpots.length)
+      ko.forEach((row, i) => {
+        expect(row.startsWith(`${i + 1}. `)).toBe(true)
+        expect(row).toContain(DINING_KO[code].spots[i].n)
+      })
+    }
+    setLang('en')
+    for (const code of codes) {
+      const ap = getAirport(code)
+      const en = foodList(code, ap)
+      const spots = DINING[code].spots
+      en.forEach((row, i) => {
+        expect(row).toContain(spots[i].n)
+        expect(row).not.toContain(DINING_KO[code].spots[i].n)
+      })
+    }
+    setLang('ko')
   })
 })

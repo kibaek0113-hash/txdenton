@@ -44,7 +44,7 @@ vi.mock('../src/glasses', async () => {
       bridge.layout = layout
       bridge.texts = texts
       bridge.status = texts[1] ?? ''
-      bridge.body = texts[2] ?? ''
+      bridge.body = texts[2] ?? texts[5] ?? ''
       bridge.history.push(bridge.body)
       bridge.pages++
       return true
@@ -388,9 +388,9 @@ describe('one app, four tabs', () => {
     doubleTap()
     await until(() => selected('assistant'), 'home on the phone')
     expect(bridge.status.startsWith('[비서] 공항 뉴스 통역 사진 소리')).toBe(true)
-    expect(bridge.body).toContain('▶ 1. AI 비서')
+    expect(bridge.body).toContain('1. AI 비서')
     // And not stuck: a tap starts asking again from home.
-    expect(bridge.layout).toBe('page')
+    expect(bridge.layout).toBe('menu')
   })
 
   it('puts a showing answer away before it leaves the tab', async () => {
@@ -566,7 +566,7 @@ describe('one app, four tabs', () => {
     doubleTap()
     await until(() => selected('assistant'), 'home')
     expect(bridge.status.startsWith('[비서] 공항 뉴스 통역 사진 소리')).toBe(true)
-    expect(bridge.body).toContain('▶ 1. AI 비서')
+    expect(bridge.body).toContain('1. AI 비서')
   })
 
   it('names 사진 대기 in the news hint when that is what the tap means', async () => {

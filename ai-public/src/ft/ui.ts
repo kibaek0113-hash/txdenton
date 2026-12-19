@@ -417,7 +417,7 @@ export function syncAirportChrome(): void {
     ),
   )
   set('ft-summary-title', L('공항 정보', 'Airport details'))
-  set('ft-lens-hint', L('안경에서는 입국 혼잡도·대기·날씨·환율을 4페이지로 보여 줘요. 톡/쓸기: 다음 페이지 · 두 번 톡: 메뉴로.', 'On the glasses: arrival congestion, waits, weather and FX across 4 pages. Tap/swipe: next page · double tap: back to menu.'))
+  set('ft-lens-hint', L('안경에서는 입국 혼잡도·대기·날씨·환율을 4페이지로 보여 줘요. 톡: 다음 페이지 · 두 번 톡: 메뉴로.', 'On the glasses: arrival congestion, waits, weather and FX across 4 pages. Tap: next page · double tap: back to menu.'))
 }
 
 /** 검색어 하나로 공항을 고른다. */
